@@ -1,0 +1,157 @@
+{
+  "entities": {
+    "Lead": {
+      "title": "Lead",
+      "description": "A sales lead tracking prospective buyers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "nama": { "type": "string" },
+        "nomorWa": { "type": "string" },
+        "pekerjaan": { "type": "string" },
+        "domisili": { "type": "string" },
+        "email": { "type": "string" },
+        "namaProyek": { "type": "string" },
+        "typeMinat": { "type": "string" },
+        "sumberLeads": { "type": "string" },
+        "pembayaran": { "type": "string", "enum": ["KPR", "Cash Bertahap", "Cash Keras"] },
+        "status": { "type": "string" },
+        "kategoriLeads": { "type": "string", "enum": ["Database Baru", "Database Lama", "Walk-In", "Event"] },
+        "followUpStage": { "type": "number" },
+        "catatan": { "type": "string" },
+        "assignedSalesId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastFollowUpDate": { "type": "string", "format": "date-time" },
+        "nextFollowUpDate": { "type": "string", "format": "date-time" },
+        "followUpHistory": { "type": "array" }
+      },
+      "required": ["id", "nama", "nomorWa", "namaProyek", "status", "assignedSalesId"]
+    },
+    "TeamMember": {
+      "title": "TeamMember",
+      "description": "An employee or team member with permissions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "password": { "type": "string" },
+        "role": { "type": "string" },
+        "phone": { "type": "string" },
+        "avatar": { "type": "string" },
+        "assignedProject": { "type": "string" },
+        "kpiTarget": { "type": "object" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "permissions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLogin": { "type": "string" },
+        "isDeleted": { "type": "boolean" }
+      },
+      "required": ["id", "name", "email", "role"]
+    },
+    "DailyActivity": {
+      "title": "DailyActivity",
+      "description": "Daily activities tracked for KPI metrics",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "salesId": { "type": "string" },
+        "tanggal": { "type": "string" },
+        "kontenHarian": { "type": "number" },
+        "listingAktif": { "type": "number" },
+        "hunterIg": { "type": "number" },
+        "hunterTiktok: ": { "type": "number" },
+        "affiliateAgen": { "type": "number" },
+        "referral": { "type": "number" },
+        "fuDatabaseLama": { "type": "number" },
+        "postingSosmed": { "type": "number" },
+        "waBlast": { "type": "number" },
+        "liveTiktok": { "type": "number" }
+      },
+      "required": ["id", "salesId", "tanggal"]
+    },
+    "PropertyProject": {
+      "title": "PropertyProject",
+      "description": "A real estate development project",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "location": { "type": "string" },
+        "typeUnits": { "type": "array" },
+        "totalUnits": { "type": "number" },
+        "unitAvailable": { "type": "number" },
+        "unitBooking": { "type": "number" },
+        "unitSold": { "type": "number" },
+        "priceStart": { "type": "number" },
+        "priceListUrl": { "type": "string" },
+        "marketingKitUrl": { "type": "string" },
+        "description": { "type": "string" }
+      },
+      "required": ["id", "name", "location"]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Attendance clock-ins and daily sales outcomes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "salesId": { "type": "string" },
+        "salesName": { "type": "string" },
+        "tanggal": { "type": "string" },
+        "checkInTime": { "type": "string" },
+        "checkInGPS": { "type": "string" },
+        "checkInSelfie": { "type": "string" },
+        "checkOutTime": { "type": "string" },
+        "checkOutGPS": { "type": "string" },
+        "catatanAktivitas": { "type": "string" },
+        "status": { "type": "string", "enum": ["Hadir", "Terlambat", "Sakit", "Izin", "Alpa"] },
+        "leadsFollowUp": { "type": "number" },
+        "surveyCount": { "type": "number" },
+        "bookingCount": { "type": "number" }
+      },
+      "required": ["id", "salesId", "salesName", "tanggal", "status"]
+    },
+    "UserActivityLog": {
+      "title": "UserActivityLog",
+      "description": "Audit logging for CRM application activities",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "action": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "details": { "type": "string" }
+      },
+      "required": ["id", "userId", "userName", "action", "timestamp", "details"]
+    }
+  },
+  "firestore": {
+    "leads/{leadId}": {
+      "schema": "Lead",
+      "description": "Registered and prospective leads"
+    },
+    "team_members/{memberId}": {
+      "schema": "TeamMember",
+      "description": "Internal staff list"
+    },
+    "activities/{activityId}": {
+      "schema": "DailyActivity",
+      "description": "KPI activities logged per day"
+    },
+    "projects/{projectId}": {
+      "schema": "PropertyProject",
+      "description": "Managed Real estate projects"
+    },
+    "attendances/{attendanceId}": {
+      "schema": "Attendance",
+      "description": "Daily staff attendance records"
+    },
+    "user_activity_logs/{logId}": {
+      "schema": "UserActivityLog",
+      "description": "Audit trails for actions done"
+    }
+  }
+}

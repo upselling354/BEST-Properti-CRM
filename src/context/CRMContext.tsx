@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance } from "../types";
 import { initialLeads, initialActivities, initialProjects, initialTeamMembers } from "../dummyData";
+import { collection, doc, getDocs, getDoc, setDoc, deleteDoc } from "firebase/firestore";
+import { db } from "../firebase";
 
 interface CRMContextType {
   leads: Lead[];
@@ -108,36 +110,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem("best_crm_team_members", JSON.stringify(teamMembers));
   }, [teamMembers]);
 
-  const [userActivityLogs, setUserActivityLogs] = useState<UserActivityLog[]>(() => {
-    const saved = localStorage.getItem("best_crm_user_activity_logs");
-    if (saved) return JSON.parse(saved);
-    return [
-      {
-        id: "log-1",
-        userId: "user-4",
-        userName: "Bambang Sudiro",
-        action: "Login",
-        timestamp: "2026-06-21T08:00:22Z",
-        details: "Melakukan login sistem via Desktop Web"
-      },
-      {
-        id: "log-2",
-        userId: "user-1",
-        userName: "Dhelia Amanda",
-        action: "Perubahan Status Lead",
-        timestamp: "2026-06-21T09:12:00Z",
-        details: "Mengubah status lead Roni Wijaya menjadi Warm Leads"
-      },
-      {
-        id: "log-3",
-        userId: "user-2",
-        userName: "Adit Nugroho",
-        action: "Tambah Aktivitas",
-        timestamp: "2026-06-21T10:15:22Z",
-        details: "Melaporkan kunjungan survei unit perumahan Arcadia Townhouse"
-      }
-    ];
-  });
+  const [userActivityLogs, setUserActivityLogs] = useState<UserActivityLog[]>([]);
 
   useEffect(() => {
     localStorage.setItem("best_crm_user_activity_logs", JSON.stringify(userActivityLogs));
@@ -205,6 +178,224 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [isDarkMode]);
 
+  // Sync state data with Firebase Firestore asynchronously on mount
+  useEffect(() => {
+    const loadFromFirestore = async () => {
+      try {
+        // 1. Leads
+        const leadsSnapshot = await getDocs(collection(db, "leads"));
+        if (leadsSnapshot.empty) {
+          for (const item of initialLeads) {
+            await setDoc(doc(db, "leads", item.id), item);
+          }
+        } else {
+          const loadedLeads = leadsSnapshot.docs.map(d => d.data() as Lead);
+          setLeads(loadedLeads);
+        }
+
+        // 2. Activities
+        const activitiesSnapshot = await getDocs(collection(db, "activities"));
+        if (activitiesSnapshot.empty) {
+          for (const item of initialActivities) {
+            await setDoc(doc(db, "activities", item.id), item);
+          }
+        } else {
+          const loadedActivities = activitiesSnapshot.docs.map(d => d.data() as DailyActivity);
+          setActivities(loadedActivities);
+        }
+
+        // 3. Projects
+        const projectsSnapshot = await getDocs(collection(db, "projects"));
+        if (projectsSnapshot.empty) {
+          for (const item of initialProjects) {
+            await setDoc(doc(db, "projects", item.id), item);
+          }
+        } else {
+          const loadedProjects = projectsSnapshot.docs.map(d => d.data() as PropertyProject);
+          setProjects(loadedProjects);
+        }
+
+        // 4. Team Members
+        const teamSnapshot = await getDocs(collection(db, "team_members"));
+        if (teamSnapshot.empty) {
+          for (const item of initialTeamMembers) {
+            await setDoc(doc(db, "team_members", item.id), item);
+          }
+        } else {
+          const loadedTeam = teamSnapshot.docs.map(d => d.data() as TeamMember);
+          setTeamMembers(loadedTeam);
+        }
+
+        // 5. User Activity Logs
+        const logsSnapshot = await getDocs(collection(db, "user_activity_logs"));
+        if (logsSnapshot.empty) {
+          const defaultLogs: UserActivityLog[] = [
+            {
+              id: "log-1",
+              userId: "user-4",
+              userName: "Bambang Sudiro",
+              action: "Login",
+              timestamp: "2026-06-21T08:00:22Z",
+              details: "Melakukan login sistem via Desktop Web"
+            },
+            {
+              id: "log-2",
+              userId: "user-1",
+              userName: "Dhelia Amanda",
+              action: "Perubahan Status Lead",
+              timestamp: "2026-06-21T09:12:00Z",
+              details: "Mengubah status lead Roni Wijaya menjadi Warm Leads"
+            },
+            {
+              id: "log-3",
+              userId: "user-2",
+              userName: "Adit Nugroho",
+              action: "Tambah Aktivitas",
+              timestamp: "2026-06-21T10:15:22Z",
+              details: "Melaporkan kunjungan survei unit perumahan Arcadia Townhouse"
+            }
+          ];
+          for (const item of defaultLogs) {
+            await setDoc(doc(db, "user_activity_logs", item.id), item);
+          }
+          setUserActivityLogs(defaultLogs);
+        } else {
+          const loadedLogs = logsSnapshot.docs.map(d => d.data() as UserActivityLog);
+          loadedLogs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+          setUserActivityLogs(loadedLogs);
+        }
+
+        // 6. Attendances
+        const attSnapshot = await getDocs(collection(db, "attendances"));
+        if (attSnapshot.empty) {
+          const defaultAtts: Attendance[] = [
+            {
+              id: "att-1",
+              salesId: "user-2",
+              salesName: "Adit Nugroho",
+              tanggal: "2026-06-20",
+              checkInTime: "08:14:20",
+              checkInGPS: "-7.75111, 110.37220 (Showroom Sleman)",
+              checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
+              checkOutTime: "17:15:00",
+              checkOutGPS: "-7.75120, 110.37250 (Showroom Sleman)",
+              status: "Hadir",
+              leadsFollowUp: 35,
+              surveyCount: 2,
+              bookingCount: 1,
+              catatanAktivitas: "Pendampingan survey Budi Santoso berjalan lancar, dilanjut follow up leads Facebook Ads harian."
+            },
+            {
+              id: "att-2",
+              salesId: "user-3",
+              salesName: "Sheli Clarissa",
+              tanggal: "2026-06-20",
+              checkInTime: "08:25:12",
+              checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+              checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+              checkOutTime: "17:05:00",
+              checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+              status: "Hadir",
+              leadsFollowUp: 45,
+              surveyCount: 0,
+              bookingCount: 0,
+              catatanAktivitas: "Follow up database lama lewat WA blast, kirim promo subsidi DP 0%."
+            },
+            {
+              id: "att-3",
+              salesId: "user-2",
+              salesName: "Adit Nugroho",
+              tanggal: "2026-06-21",
+              checkInTime: "08:48:33",
+              checkInGPS: "-7.75151, 110.37190 (Showroom Sleman)",
+              checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
+              checkOutTime: "17:30:00",
+              checkOutGPS: "-7.75160, 110.37210 (Showroom Sleman)",
+              status: "Terlambat",
+              leadsFollowUp: 28,
+              surveyCount: 1,
+              bookingCount: 0,
+              catatanAktivitas: "Survey lokasi dengan Dr. Dewi. Terlambat bbrp menit ke kantor karena macet parah di Ringroad utara."
+            },
+            {
+              id: "att-4",
+              salesId: "user-3",
+              salesName: "Sheli Clarissa",
+              tanggal: "2026-06-21",
+              checkInTime: "08:12:10",
+              checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+              checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+              checkOutTime: "17:00:20",
+              checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+              status: "Hadir",
+              leadsFollowUp: 50,
+              surveyCount: 0,
+              bookingCount: 0,
+              catatanAktivitas: "Fokus input database prospek baru dari event mall pameran mingguan."
+            },
+            {
+              id: "att-5",
+              salesId: "user-3",
+              salesName: "Sheli Clarissa",
+              tanggal: "2026-06-22",
+              checkInTime: "08:15:30",
+              checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+              checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+              status: "Hadir"
+            }
+          ];
+          for (const item of defaultAtts) {
+            await setDoc(doc(db, "attendances", item.id), item);
+          }
+          setAttendances(defaultAtts);
+        } else {
+          const loadedAtts = attSnapshot.docs.map(d => d.data() as Attendance);
+          setAttendances(loadedAtts);
+        }
+
+        // 7. Settings
+        const targetsDoc = await getDoc(doc(db, "settings", "daily_targets"));
+        if (targetsDoc.exists()) {
+          setDailyTargets(targetsDoc.data());
+        } else {
+          const defaultTargets = {
+            waBlast: 100,
+            hunterIg: 15,
+            hunterTiktok: 10,
+            fuDatabaseLama: 20,
+            kontenHarian: 1,
+            postingSosmed: 2,
+            listingAktif: 10,
+            affiliateAgen: 3,
+            referral: 1,
+            liveTiktok: 1,
+          };
+          await setDoc(doc(db, "settings", "daily_targets"), defaultTargets);
+          setDailyTargets(defaultTargets);
+        }
+
+        const weightsDoc = await getDoc(doc(db, "settings", "kpi_weights"));
+        if (weightsDoc.exists()) {
+          setKpiWeights(weightsDoc.data());
+        } else {
+          const defaultWeights = {
+            waBlast: 0.1,
+            postingSosmed: 5,
+            liveTiktok: 15,
+            calls: 2,
+            fuDatabaseLama: 1,
+          };
+          await setDoc(doc(db, "settings", "kpi_weights"), defaultWeights);
+          setKpiWeights(defaultWeights);
+        }
+
+      } catch (e) {
+        console.error("Gagal sinkronisasi data dari Firebase:", e);
+      }
+    };
+    loadFromFirestore();
+  }, []);
+
   const addActivityLog = (userId: string, userName: string, action: string, details: string) => {
     const newLog: UserActivityLog = {
       id: "log-" + Date.now(),
@@ -215,6 +406,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       details,
     };
     setUserActivityLogs((prev) => [newLog, ...prev]);
+    setDoc(doc(db, "user_activity_logs", newLog.id), newLog).catch(e => console.error("Gagal simpan log:", e));
   };
 
   // Handle simulations
@@ -237,6 +429,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const updatedMember = { ...member, lastLogin: now };
 
     setTeamMembers((prev) => prev.map((m) => (m.id === member.id ? updatedMember : m)));
+    setDoc(doc(db, "team_members", member.id), updatedMember).catch(e => console.error(e));
     setCurrentUser(updatedMember);
 
     addActivityLog(member.id, member.name, "Login", "Melakukan login sistem via Desktop Web");
@@ -257,6 +450,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const updatedMember = { ...member, lastLogin: now };
       
       setTeamMembers((prev) => prev.map((m) => (m.id === member.id ? updatedMember : m)));
+      setDoc(doc(db, "team_members", member.id), updatedMember).catch(e => console.error(e));
       setCurrentUser(updatedMember);
       
       addActivityLog(member.id, member.name, "Role Switch", `Beralih peran hak akses menjadi: ${role}`);
@@ -293,6 +487,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setLeads((prev) => [newLead, ...prev]);
+    setDoc(doc(db, "leads", newLead.id), newLead).catch(e => console.error(e));
 
     // Dispatch real-time notification
     setNotifications((prev) => [
@@ -310,11 +505,14 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setProjects((prevProjects) =>
       prevProjects.map((p) => {
         if (p.name === newLead.namaProyek) {
+          let updatedP = { ...p };
           if (newLead.status === "Booking") {
-            return { ...p, unitBooking: p.unitBooking + 1, unitAvailable: Math.max(0, p.unitAvailable - 1) };
+            updatedP = { ...p, unitBooking: p.unitBooking + 1, unitAvailable: Math.max(0, p.unitAvailable - 1) };
           } else if (newLead.status === "Closing") {
-            return { ...p, unitSold: p.unitSold + 1, unitAvailable: Math.max(0, p.unitAvailable - 1) };
+            updatedP = { ...p, unitSold: p.unitSold + 1, unitAvailable: Math.max(0, p.unitAvailable - 1) };
           }
+          setDoc(doc(db, "projects", p.id), updatedP).catch(e => console.error(e));
+          return updatedP;
         }
         return p;
       })
@@ -326,14 +524,17 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (oldLead && oldLead.status !== updatedLead.status) {
       handleProjectCountTransition(updatedLead.namaProyek, oldLead.status, updatedLead.status);
     }
+    const finalLead = { ...updatedLead, updatedAt: new Date().toISOString() };
     setLeads((prev) =>
-      prev.map((l) => (l.id === updatedLead.id ? { ...updatedLead, updatedAt: new Date().toISOString() } : l))
+      prev.map((l) => (l.id === updatedLead.id ? finalLead : l))
     );
+    setDoc(doc(db, "leads", updatedLead.id), finalLead).catch(e => console.error(e));
   };
 
   const deleteLead = (id: string) => {
     const leadToDelete = leads.find((l) => l.id === id);
     setLeads((prev) => prev.filter((l) => l.id !== id));
+    deleteDoc(doc(db, "leads", id)).catch(e => console.error(e));
 
     if (leadToDelete) {
       setNotifications((prev) => [
@@ -351,20 +552,35 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const bulkAddLeads = (newLeadsList: Lead[]) => {
     setLeads((prev) => [...newLeadsList, ...prev]);
+    for (const l of newLeadsList) {
+      setDoc(doc(db, "leads", l.id), l).catch(e => console.error(e));
+    }
   };
 
   const bulkUpdateLeads = (updatedLeadsList: Lead[]) => {
     setLeads((prev) =>
       prev.map((l) => {
         const matching = updatedLeadsList.find((update) => update.id === l.id);
-        return matching ? { ...matching, updatedAt: new Date().toISOString() } : l;
+        if (matching) {
+          const finalLead = { ...matching, updatedAt: new Date().toISOString() };
+          setDoc(doc(db, "leads", l.id), finalLead).catch(e => console.error(e));
+          return finalLead;
+        }
+        return l;
       })
     );
   };
 
   const bulkAssignLeads = (leadIds: string[], salesId: string) => {
     setLeads((prev) =>
-      prev.map((l) => (leadIds.includes(l.id) ? { ...l, assignedSalesId: salesId, updatedAt: new Date().toISOString() } : l))
+      prev.map((l) => {
+        if (leadIds.includes(l.id)) {
+          const finalLead = { ...l, assignedSalesId: salesId, updatedAt: new Date().toISOString() };
+          setDoc(doc(db, "leads", l.id), finalLead).catch(e => console.error(e));
+          return finalLead;
+        }
+        return l;
+      })
     );
     const salesMember = teamMembers.find(t => t.id === salesId);
     const nameStr = salesMember ? salesMember.name : "Sales";
@@ -383,7 +599,9 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (l.status !== status) {
             handleProjectCountTransition(l.namaProyek, l.status, status);
           }
-          return { ...l, status, updatedAt: new Date().toISOString() };
+          const finalLead = { ...l, status, updatedAt: new Date().toISOString() };
+          setDoc(doc(db, "leads", l.id), finalLead).catch(e => console.error(e));
+          return finalLead;
         }
         return l;
       })
@@ -398,7 +616,14 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const bulkUpdateLeadsCategory = (leadIds: string[], category: "Database Baru" | "Database Lama" | "Walk-In" | "Event") => {
     setLeads((prev) =>
-      prev.map((l) => (leadIds.includes(l.id) ? { ...l, kategoriLeads: category, updatedAt: new Date().toISOString() } : l))
+      prev.map((l) => {
+        if (leadIds.includes(l.id)) {
+          const finalLead = { ...l, kategoriLeads: category, updatedAt: new Date().toISOString() };
+          setDoc(doc(db, "leads", l.id), finalLead).catch(e => console.error(e));
+          return finalLead;
+        }
+        return l;
+      })
     );
     addActivityLog(
       currentUser?.id || "system",
@@ -410,6 +635,9 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const bulkDeleteLeads = (leadIds: string[]) => {
     setLeads((prev) => prev.filter((l) => !leadIds.includes(l.id)));
+    for (const id of leadIds) {
+      deleteDoc(doc(db, "leads", id)).catch(e => console.error(e));
+    }
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -420,6 +648,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addProject = (proj: PropertyProject) => {
     setProjects((prev) => [...prev, proj]);
+    setDoc(doc(db, "projects", proj.id), proj).catch(e => console.error(e));
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -441,6 +670,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteProject = (id: string) => {
     const projectToDelete = projects.find((p) => p.id === id);
     setProjects((prev) => prev.filter((p) => p.id !== id));
+    deleteDoc(doc(db, "projects", id)).catch(e => console.error(e));
     if (projectToDelete) {
       addActivityLog(
         currentUser?.id || "system",
@@ -463,6 +693,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateProject = (proj: PropertyProject) => {
     setProjects((prev) => prev.map((p) => (p.id === proj.id ? proj : p)));
+    setDoc(doc(db, "projects", proj.id), proj).catch(e => console.error(e));
   };
 
   const addActivity = (actData: Omit<DailyActivity, "id">) => {
@@ -472,20 +703,22 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     if (existingIndex > -1) {
-      // Overwrite or add harian activity
+      const updatedAct = { ...activities[existingIndex], ...actData };
       setActivities((prev) =>
         prev.map((a, idx) =>
           idx === existingIndex
-            ? { ...a, ...actData }
+            ? updatedAct
             : a
         )
       );
+      setDoc(doc(db, "activities", updatedAct.id), updatedAct).catch(e => console.error(e));
     } else {
       const newAct: DailyActivity = {
         ...actData,
         id: "act-" + Date.now(),
       };
       setActivities((prev) => [newAct, ...prev]);
+      setDoc(doc(db, "activities", newAct.id), newAct).catch(e => console.error(e));
     }
 
     setNotifications((prev) => [
@@ -506,6 +739,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     nextStatus?: LeadStatus,
     nextStageChange?: number
   ) => {
+    let updatedLeadObj: Lead | null = null;
     setLeads((prev) =>
       prev.map((l) => {
         if (l.id === leadId) {
@@ -520,30 +754,32 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const finalStatus = nextStatus || l.status;
           const finalStage = nextStageChange || l.followUpStage;
 
-          // If transitioning to booking/closing, update project quantity counts in context
           if (finalStatus !== l.status) {
             handleProjectCountTransition(l.namaProyek, l.status, finalStatus);
           }
 
-          return {
+          const res = {
             ...l,
             status: finalStatus,
             followUpStage: finalStage,
             lastFollowUpDate: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
             followUpHistory: updatedHistoryList,
-            // Automatically calculate the next follow up window
-            nextFollowUpDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), // next 24 Hours default
+            nextFollowUpDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
           };
+          updatedLeadObj = res;
+          return res;
         }
         return l;
       })
     );
 
-    // Create a real notifications indicator
+    if (updatedLeadObj) {
+      setDoc(doc(db, "leads", leadId), updatedLeadObj).catch(e => console.error(e));
+    }
+
     const leadObj = leads.find((l) => l.id === leadId);
     if (leadObj) {
-      // Automatic log with precise timestamp and category for managers
       addActivityLog(
         currentUser?.id || "unknown",
         currentUser?.name || "System",
@@ -572,7 +808,6 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         let diffBooking = 0;
         let diffSold = 0;
 
-        // roll back old status effect on project counts
         if (oldStatus === "Booking") {
           diffBooking -= 1;
           diffAvailable += 1;
@@ -581,7 +816,6 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           diffAvailable += 1;
         }
 
-        // apply new status effect on project counts
         if (newStatus === "Booking") {
           diffBooking += 1;
           diffAvailable -= 1;
@@ -590,12 +824,14 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           diffAvailable -= 1;
         }
 
-        return {
+        const updatedProj = {
           ...p,
           unitAvailable: Math.max(0, p.unitAvailable + diffAvailable),
           unitBooking: Math.max(0, p.unitBooking + diffBooking),
           unitSold: Math.max(0, p.unitSold + diffSold),
         };
+        setDoc(doc(db, "projects", p.id), updatedProj).catch(e => console.error(e));
+        return updatedProj;
       })
     );
   };
@@ -610,6 +846,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       permissions: memberData.permissions || [],
     };
     setTeamMembers((prev) => [...prev, newMember]);
+    setDoc(doc(db, "team_members", newMember.id), newMember).catch(e => console.error(e));
 
     addActivityLog(
       currentUser?.id || "system",
@@ -618,7 +855,6 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       `Mendaftarkan user baru: ${newMember.name} (Role: ${newMember.role})`
     );
 
-    // Send a real-time notification
     setNotifications((prev) => [
       {
         id: "notif-" + Date.now(),
@@ -635,6 +871,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTeamMembers((prev) =>
       prev.map((m) => (m.id === updatedMember.id ? updatedMember : m))
     );
+    setDoc(doc(db, "team_members", updatedMember.id), updatedMember).catch(e => console.error(e));
     if (currentUser && currentUser.id === updatedMember.id) {
       setCurrentUser(updatedMember);
     }
@@ -651,7 +888,9 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTeamMembers((prev) =>
       prev.map((m) => {
         if (m.id === id) {
-          return { ...m, isDeleted: true, status: "inactive" as const };
+          const updated = { ...m, isDeleted: true, status: "inactive" as const };
+          setDoc(doc(db, "team_members", id), updated).catch(e => console.error(e));
+          return updated;
         }
         return m;
       })
@@ -709,6 +948,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }) => {
     setDailyTargets(newTargets);
     localStorage.setItem("best_crm_daily_targets", JSON.stringify(newTargets));
+    setDoc(doc(db, "settings", "daily_targets"), newTargets).catch(e => console.error(e));
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -726,6 +966,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }) => {
     setKpiWeights(newWeights);
     localStorage.setItem("best_crm_kpi_weights", JSON.stringify(newWeights));
+    setDoc(doc(db, "settings", "kpi_weights"), newWeights).catch(e => console.error(e));
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -850,6 +1091,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setAttendances(prev => [newRecord, ...prev]);
+    setDoc(doc(db, "attendances", newRecord.id), newRecord).catch(e => console.error(e));
     addActivityLog(
       currentUser.id,
       currentUser.name,
@@ -866,7 +1108,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setAttendances(prev => prev.map(att => {
       if (att.salesId === currentUser.id && att.tanggal === todayStr) {
-        return {
+        const updated = {
           ...att,
           checkOutTime: timeStr,
           checkOutGPS: gpsString || "Lokasi tersimpan otomatis (-7.7512, 110.3725)",
@@ -875,6 +1117,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           bookingCount,
           catatanAktivitas
         };
+        setDoc(doc(db, "attendances", att.id), updated).catch(e => console.error(e));
+        return updated;
       }
       return att;
     }));
@@ -902,9 +1146,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     if (existsIndex >= 0) {
-      setAttendances(prev => prev.map((att, i) => i === existsIndex ? leaveRecord : att));
+      const existingId = attendances[existsIndex].id;
+      const updatedRecord = { ...leaveRecord, id: existingId };
+      setAttendances(prev => prev.map((att, i) => i === existsIndex ? updatedRecord : att));
+      setDoc(doc(db, "attendances", existingId), updatedRecord).catch(e => console.error(e));
     } else {
       setAttendances(prev => [leaveRecord, ...prev]);
+      setDoc(doc(db, "attendances", leaveRecord.id), leaveRecord).catch(e => console.error(e));
     }
 
     addActivityLog(
