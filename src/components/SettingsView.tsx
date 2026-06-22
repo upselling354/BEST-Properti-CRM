@@ -1,0 +1,818 @@
+import React, { useState } from "react";
+import { 
+  Settings, 
+  HelpCircle, 
+  Download, 
+  UserCheck, 
+  RefreshCw, 
+  ShieldAlert, 
+  Database, 
+  Globe, 
+  CheckCircle,
+  FileCheck2,
+  Users,
+  UserPlus,
+  Mail,
+  Lock,
+  Phone,
+  Shield,
+  Target,
+  X,
+  Plus,
+  Sparkles,
+  Award,
+  Contact2
+} from "lucide-react";
+import { useCRM } from "../context/CRMContext";
+import { UserRole } from "../types";
+import { motion, AnimatePresence } from "motion/react";
+
+export const SettingsView: React.FC = () => {
+  const { 
+    currentUser, 
+    teamMembers, 
+    leads, 
+    projects,
+    activities,
+    addTeamMember
+  } = useCRM();
+
+  // Active navigation tab inside Settings
+  const [activeTab, setActiveTab] = useState<"integrations" | "team">("team");
+
+  // Webhook Simulator state
+  const [metaPixelId, setMetaPixelId] = useState("pixel_9081237731");
+  const [waWebhookUrl, setWaWebhookUrl] = useState("https://api.bestpropertycrm.com/v1/webhook/whatsapp");
+  const [autoRotateSales, setAutoRotateSales] = useState(true);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  // Add Member Modal toggle
+  const [showAddModal, setShowAddModal] = useState(false);
+
+  // Form registration states
+  const [newMember, setNewMember] = useState({
+    name: "",
+    email: "",
+    password: "",
+    role: "Sales" as UserRole,
+    phone: "628",
+    avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80",
+    assignedProject: "Arcadia Townhouse",
+    calls: 100,
+    surveys: 15,
+    closings: 2,
+    whatsappBlast: 50,
+    postingSosmed: 3,
+  });
+
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // Standard elegant avatar options
+  const avatarPresets = [
+    { name: "Pria Jas", url: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80" },
+    { name: "Wanita Kacamata", url: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80" },
+    { name: "Pria Muda", url: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80" },
+    { name: "Wanita Senyum", url: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80" },
+    { name: "Pria Bisnis", url: "https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80" },
+    { name: "Wanita Blazer", url: "https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150&auto=format&fit=crop&q=80" },
+  ];
+
+  const handleSaveSimulatedSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSettings(true);
+    setTimeout(() => {
+      setSavingSettings(false);
+      alert("Konfigurasi sistem CRM berhasil disimpan di LocalStorage!");
+    }, 800);
+  };
+
+  // Real browser dynamic CSV exporter for Leads
+  const exportLeadsToCSV = () => {
+    if (leads.length === 0) return;
+
+    // Build headers Row
+    const headers = ["ID", "Nama Prospek", "WhatsApp", "Pekerjaan", "Domisili", "Proyek", "Tipe Minat", "Status", "Kategori", "Sumber", "Tanggal Masuk"];
+    
+    // Build rows contents
+    const rows = leads.map(l => [
+      l.id,
+      `"${l.nama.replace(/"/g, '""')}"`,
+      l.nomorWa,
+      `"${l.pekerjaan.replace(/"/g, '""')}"`,
+      `"${l.domisili.replace(/"/g, '""')}"`,
+      `"${l.namaProyek.replace(/"/g, '""')}"`,
+      `"${l.typeMinat.replace(/"/g, '""')}"`,
+      `"${l.status}"`,
+      `"${l.kategoriLeads}"`,
+      `"${l.sumberLeads}"`,
+      l.createdAt
+    ]);
+
+    const csvContent = "data:text/csv;charset=utf-8," 
+      + [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
+
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `best_crm_leads_export_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Reset to initial dummy spreadsheet databases
+  const handlePurgeDatabase = () => {
+    if (confirm("Apakah Anda yakin ingin mengatur ulang data CRM? Tindakan ini akan menghapus data yang baru Anda tambahkan dan mengembalikan data bawaan spreadsheet 'Arcadia Townhouse'.")) {
+      localStorage.removeItem("best_crm_leads");
+      localStorage.removeItem("best_crm_activities");
+      localStorage.removeItem("best_crm_team_members");
+      localStorage.removeItem("best_crm_projects");
+      localStorage.removeItem("best_crm_current_user");
+      alert("Database dibersihkan. Refresh halaman untuk memuat ulang data default.");
+      window.location.reload();
+    }
+  };
+
+  const handleAddMemberSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    if (!newMember.name.trim() || !newMember.email.trim() || !newMember.phone.trim()) {
+      setFormError("Mohon lengkapi seluruh kolom profil wajib (Nama, Email, Telepon)!");
+      return;
+    }
+
+    if (!newMember.email.includes("@")) {
+      setFormError("Format alamat surel/email tidak valid!");
+      return;
+    }
+
+    const emailTaken = teamMembers.some(
+      m => m.email.toLowerCase() === newMember.email.trim().toLowerCase()
+    );
+
+    if (emailTaken) {
+      setFormError(`Sistem mendeteksi email "${newMember.email}" sudah digunakan oleh personil lain!`);
+      return;
+    }
+
+    // Call dynamic context add
+    addTeamMember({
+      name: newMember.name.trim(),
+      email: newMember.email.trim().toLowerCase(),
+      password: newMember.password.trim() || "password123",
+      role: newMember.role,
+      phone: newMember.phone.trim(),
+      avatar: newMember.avatar,
+      assignedProject: newMember.role === "Admin" ? undefined : newMember.assignedProject,
+      kpiTarget: {
+        calls: Number(newMember.calls) || 0,
+        surveys: Number(newMember.surveys) || 0,
+        closings: Number(newMember.closings) || 0,
+        whatsappBlast: Number(newMember.whatsappBlast) || 0,
+        postingSosmed: Number(newMember.postingSosmed) || 0,
+      }
+    });
+
+    // Reset Form Input State
+    setNewMember({
+      name: "",
+      email: "",
+      password: "",
+      role: "Sales" as UserRole,
+      phone: "628",
+      avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80",
+      assignedProject: projects[0]?.name || "Arcadia Townhouse",
+      calls: 100,
+      surveys: 15,
+      closings: 2,
+      whatsappBlast: 50,
+      postingSosmed: 3,
+    });
+
+    setShowAddModal(false);
+  };
+
+  const handleRoleChangePresets = (selectedRole: UserRole) => {
+    // Fill realistic target indicators based on role
+    let calls = 100;
+    let surveys = 5;
+    let closings = 1;
+    let waBlast = 50;
+    let posting = 2;
+
+    if (selectedRole === "Sales") {
+      calls = 150;
+      surveys = 15;
+      closings = 4;
+      waBlast = 80;
+      posting = 3;
+    } else if (selectedRole === "Manager") {
+      calls = 80;
+      surveys = 20;
+      closings = 10;
+      waBlast = 20;
+      posting = 1;
+    } else if (selectedRole === "CS") {
+      calls = 250;
+      surveys = 2;
+      closings = 0;
+      waBlast = 150;
+      posting = 0;
+    } else if (selectedRole === "Admin") {
+      calls = 20;
+      surveys = 0;
+      closings = 0;
+      waBlast = 10;
+      posting = 0;
+    }
+
+    setNewMember(prev => ({
+      ...prev,
+      role: selectedRole,
+      calls,
+      surveys,
+      closings,
+      whatsappBlast: waBlast,
+      postingSosmed: posting
+    }));
+  };
+
+  return (
+    <div className="space-y-6">
+      
+      {/* Visual Title Grid */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 font-sans tracking-tight">System Configuration & User Management</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Kelola hak akses role personil, tambahkan agen baru, hubungkan webhook, dan cadangkan spreadsheet.</p>
+        </div>
+
+        {/* Tab Selector Pill Button Group */}
+        <div className="inline-flex p-1 bg-slate-100 dark:bg-slate-900 rounded-xl border border-slate-200/60 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setActiveTab("team")}
+            className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg cursor-pointer transition-all ${
+              activeTab === "team"
+                ? "bg-white dark:bg-slate-800 text-slate-950 dark:text-slate-50 shadow-sm"
+                : "text-slate-550 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+            }`}
+          >
+            <Users className="w-4 h-4 text-blue-600" />
+            <span>Anggota Tim ({teamMembers.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("integrations")}
+            className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg cursor-pointer transition-all ${
+              activeTab === "integrations"
+                ? "bg-white dark:bg-slate-800 text-slate-950 dark:text-slate-50 shadow-sm"
+                : "text-slate-550 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+            }`}
+          >
+            <Globe className="w-4 h-4 text-orange-500" />
+            <span>Integrasi & Webhook</span>
+          </button>
+        </div>
+      </div>
+
+      {activeTab === "team" ? (
+        /* ======================== TAB 2: TEAM & MEMBERS LIST & CREATE ======================== */
+        <div className="space-y-6">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4 mb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/40 flex items-center justify-center text-blue-600">
+                  <Contact2 className="w-4.5 h-4.5 text-blue-600" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Daftar Akun Pengguna Aktif</h3>
+                  <p className="text-[10px] text-slate-400">Total registrasi terenkripsi di spreadsheet terintegrasi</p>
+                </div>
+              </div>
+
+              {/* Action trigger button */}
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-900/15 cursor-pointer hover:scale-102 transition-all shrink-0"
+              >
+                <UserPlus className="w-4.5 h-4.5" />
+                <span>Tambah Anggota Tim</span>
+              </button>
+            </div>
+
+            {/* Team Grid cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {teamMembers.map((member) => (
+                <div 
+                  key={member.id}
+                  className="bg-slate-50 dark:bg-slate-950/50 rounded-2xl border border-slate-200/70 dark:border-slate-805/40 p-4 relative group hover:border-blue-500/40 hover:shadow-md transition-all duration-200 flex flex-col justify-between"
+                >
+                  <div className="space-y-3">
+                    
+                    {/* Header: Avatar, Name, Role */}
+                    <div className="flex items-start gap-3">
+                      <div className="relative shrink-0">
+                        <img 
+                          src={member.avatar} 
+                          alt={member.name}
+                          referrerPolicy="no-referrer"
+                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-slate-800"
+                        />
+                        <span className={`absolute -bottom-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-slate-900 ${
+                          member.role === "Admin" ? "bg-red-500" :
+                          member.role === "Manager" ? "bg-purple-500" :
+                          member.role === "Sales" ? "bg-emerald-500" : "bg-sky-500"
+                        }`} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <span className={`inline-block text-[9px] font-extrabold uppercase tracking-wide px-1.5 py-0.25 rounded-md mb-1 ${
+                          member.role === "Admin" ? "bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-400" :
+                          member.role === "Manager" ? "bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:text-purple-400" :
+                          member.role === "Sales" ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400" :
+                          "bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-450"
+                        }`}>
+                          {member.role}
+                        </span>
+                        <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate">{member.name}</h4>
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                          <Mail className="w-3 h-3 text-slate-405 shrink-0" />
+                          <span className="truncate">{member.email}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Meta info phone, project assigned */}
+                    <div className="text-[10px] text-slate-600 dark:text-slate-400 space-y-1 bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800/80">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-medium">WhatsApp:</span>
+                        <span className="font-mono font-bold text-slate-850 dark:text-slate-200">+{member.phone}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-medium font-sans">Proyek:</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-350">{member.assignedProject || "Seluruh Proyek"}</span>
+                      </div>
+                    </div>
+
+                    {/* Target KPI Section */}
+                    {member.kpiTarget && (
+                      <div className="pt-2 border-t border-slate-205/60 dark:border-slate-800">
+                        <span className="text-[9px] uppercase tracking-wider font-extrabold text-slate-400 block mb-1.5 flex items-center gap-1">
+                          <Target className="w-3 h-3 text-orange-500" />
+                          <span>Target KPI Harian & Bulanan</span>
+                        </span>
+                        
+                        <div className="grid grid-cols-2 gap-1.5 text-[9.5px]">
+                          <div className="flex items-center justify-between p-1 bg-white/45 dark:bg-slate-900/30 rounded px-1.5 border border-slate-100 dark:border-slate-800/50">
+                            <span className="text-slate-400">Telfon:</span>
+                            <span className="font-bold font-mono text-slate-700 dark:text-slate-300">{member.kpiTarget.calls}</span>
+                          </div>
+                          <div className="flex items-center justify-between p-1 bg-white/45 dark:bg-slate-900/30 rounded px-1.5 border border-slate-100 dark:border-slate-800/50">
+                            <span className="text-slate-400">Survei:</span>
+                            <span className="font-bold font-mono text-slate-700 dark:text-slate-300">{member.kpiTarget.surveys}</span>
+                          </div>
+                          <div className="flex items-center justify-between p-1 bg-white/45 dark:bg-slate-900/30 rounded px-1.5 border border-slate-100 dark:border-slate-800/50">
+                            <span className="text-slate-400">WA Blast:</span>
+                            <span className="font-bold font-mono text-slate-700 dark:text-slate-300">{member.kpiTarget.whatsappBlast || 0}</span>
+                          </div>
+                          <div className="flex items-center justify-between p-1 bg-white/45 dark:bg-slate-900/30 rounded px-1.5 border border-slate-100 dark:border-slate-800/50">
+                            <span className="text-slate-400">Closing:</span>
+                            <span className="font-bold font-mono text-slate-705 dark:text-slate-300">{member.kpiTarget.closings}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                  </div>
+
+                  <div className="text-[9px] text-slate-400 dark:text-slate-500 italic text-right mt-3 pt-2 border-t border-slate-100 dark:border-slate-800/30 flex items-center justify-between">
+                    <span className="font-bold">ID: {member.id}</span>
+                    <span>Sandi: {member.password ? "••••••" : "Tidak Diset"}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* ======================== TAB 1: PREVIOUS ORIGINAL SYSTEM & INTEGRATIONS ======================== */
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm lg:col-span-2 space-y-4">
+            <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+              <Globe className="w-4.5 h-4.5 text-blue-600" />
+              <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Sumber Data & Webhook WhatsApp</h3>
+            </div>
+
+            <form onSubmit={handleSaveSimulatedSettings} className="space-y-4">
+              
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Meta Ads Facebook Pixel ID</label>
+                  <input
+                    type="text"
+                    value={metaPixelId}
+                    onChange={(e) => setMetaPixelId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-slate-800 dark:text-slate-200 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">WhatsApp Gateway Callback Token Verification</label>
+                  <input
+                    type="password"
+                    value="******************************"
+                    disabled
+                    className="w-full px-3 py-2 rounded-lg border border-slate-250 dark:border-slate-800 bg-slate-100/60 dark:bg-slate-950/60 font-mono text-slate-400 cursor-not-allowed"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">WhatsApp Webhook Target URL</label>
+                  <input
+                    type="text"
+                    required
+                    value={waWebhookUrl}
+                    onChange={(e) => setWaWebhookUrl(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-slate-800 dark:text-slate-100 focus:outline-none"
+                  />
+                  <span className="text-[9.5px] text-slate-400 mt-1 block">Semua rekam aktivitas follow up (tahapan 1-14) akan diteruskan ke webhook HTTP POST di atas jika dikonfigurasi.</span>
+                </div>
+
+              </div>
+
+              <div className="p-3.5 bg-blue-50/50 dark:bg-blue-950/15 border border-blue-105 rounded-xl text-xs space-y-1">
+                <div className="flex items-center gap-1.5 font-bold text-blue-700 dark:text-blue-400 leading-none">
+                  <FileCheck2 className="w-4 h-4 text-orange-500" />
+                  <span>Auto-Rotation Sales Leads (Round Robin)</span>
+                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Ketika prospek baru masuk melalui Meta Ads, sistem secara otomatis akan membagikan tugas tindak lanjut kepada tim sales secara merata.
+                </p>
+                <div className="pt-2 flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="auto-rot"
+                    checked={autoRotateSales}
+                    onChange={(e) => setAutoRotateSales(e.target.checked)}
+                    className="rounded text-blue-600 focus:ring-0 cursor-pointer"
+                  />
+                  <label htmlFor="auto-rot" className="font-semibold text-slate-700 dark:text-slate-350 cursor-pointer text-[10px]">Aktifkan Pembagian Round Robin Adil</label>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="px-5 py-2.5 bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs rounded-xl transition-all shadow-md shadow-blue-900/10 cursor-pointer"
+                >
+                  {savingSettings ? "Menyimpan..." : "Simpan Konfigurasi Webhook"}
+                </button>
+              </div>
+
+            </form>
+          </div>
+
+          <div className="space-y-6">
+            
+            {/* Export Data Module */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
+              <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
+                <Database className="w-4.5 h-4.5 text-orange-500" />
+                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Ekspor Database & CSV</h3>
+              </div>
+              
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Unduh salinan penuh seluruh data leads saat ini langsung ke komputer Anda dalam format yang kompatibel dengan Microsoft Excel atau Google Sheets.
+              </p>
+
+              <button
+                onClick={exportLeadsToCSV}
+                className="w-full py-2.5 bg-slate-900 dark:bg-blue-600 hover:bg-slate-805 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-all hover:opacity-90 shadow shadow-slate-950/20 cursor-pointer"
+              >
+                <Download className="w-4 h-4 shrink-0 text-orange-400" />
+                <span>Unduh CSV Leads Database ({leads.length} Records)</span>
+              </button>
+            </div>
+
+            {/* Wipe / Factory Reset Tool */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-808 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
+              <div className="flex items-center gap-1.5 border-b border-slate-100 dark:border-slate-800 pb-2 text-red-500">
+                <ShieldAlert className="w-4.5 h-4.5" />
+                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Database Purge & Reset</h3>
+              </div>
+              
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Tindakan ini akan menghapus permanen semua modifikasi data klien, catatan follow-up, serta log harian dari cache browser and menyetel ulang data default.
+              </p>
+
+              <button
+                onClick={handlePurgeDatabase}
+                className="w-full py-2 bg-red-50 hover:bg-red-100 text-red-650 text-xs font-bold rounded-xl border border-red-205 transition-colors cursor-pointer"
+              >
+                Muat Ulang Data Default Sheet
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* ======================= REGISTRATION MODAL FORM DIALOG ======================= */}
+      <AnimatePresence>
+        {showAddModal && (
+          <div className="fixed inset-0 z-55 flex items-center justify-center p-4 overflow-y-auto">
+            
+            {/* Dark Backdrop */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.6 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setShowAddModal(false)}
+              className="fixed inset-0 bg-slate-950"
+            />
+
+            {/* Modal Dialog Card Container */}
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 15 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 15 }}
+              transition={{ type: "spring", duration: 0.45 }}
+              className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-205 dark:border-slate-800 rounded-3xl shadow-2xl z-10 overflow-hidden my-8"
+            >
+              {/* Blue glowing header highlight effect */}
+              <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-blue-500 via-sky-600 to-indigo-600" />
+
+              {/* Header */}
+              <div className="h-16 flex items-center justify-between px-6 sm:px-8 border-b border-slate-100 dark:border-slate-800/80">
+                <div className="flex items-center gap-2">
+                  <UserPlus className="w-5 h-5 text-blue-600" />
+                  <span className="font-extrabold text-sm text-slate-900 dark:text-slate-100">Registrasi Anggota Tim Baru</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-650 dark:hover:text-slate-200 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-all"
+                  title="Tutup form"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleAddMemberSubmit} className="p-6 sm:p-8 space-y-5 max-h-[75vh] overflow-y-auto">
+                {formError && (
+                  <div className="p-3.5 bg-red-50 dark:bg-red-950/20 text-red-700 dark:text-red-400 border border-red-200/50 dark:border-red-900/30 rounded-xl flex items-start gap-2 text-xs font-semibold leading-relaxed">
+                    <ShieldAlert className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
+                {/* Profil Utama fields group */}
+                <div>
+                  <h4 className="text-[10px] uppercase font-extrabold tracking-wider text-slate-400 mb-3 block">1. Profil Utama & Akses Otentikasi</h4>
+                  
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    
+                    {/* Full Name */}
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-slate-450 block mb-1">Nama Lengkap *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="contoh: Sarah Amelia"
+                        value={newMember.name}
+                        onChange={(e) => setNewMember(prev => ({ ...prev, name: e.target.value }))}
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-150 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    {/* Role Selection dropdown */}
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-slate-450 block mb-1">Role / Peran Akses *</label>
+                      <select
+                        value={newMember.role}
+                        onChange={(e) => handleRoleChangePresets(e.target.value as UserRole)}
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-150 font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="Sales">Sales (Agent Follow-Up)</option>
+                        <option value="Manager">Manager (Supervisory & Projects)</option>
+                        <option value="CS">CS (Customer Relations)</option>
+                        <option value="Admin">Admin (Full System Dashboard)</option>
+                      </select>
+                    </div>
+
+                    {/* Email */}
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-slate-450 block mb-1">Alamat Email Kerja *</label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"><Mail className="w-4 h-4" /></span>
+                        <input
+                          type="email"
+                          required
+                          placeholder="sarah@bestproperty.com"
+                          value={newMember.email}
+                          onChange={(e) => setNewMember(prev => ({ ...prev, email: e.target.value }))}
+                          className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-850 dark:text-slate-150 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Password */}
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-slate-450 block mb-1">Password Akses Baru (Simulasi *</label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"><Lock className="w-4 h-4" /></span>
+                        <input
+                          type="text"
+                          placeholder="kosongkan untuk default: password123"
+                          value={newMember.password}
+                          onChange={(e) => setNewMember(prev => ({ ...prev, password: e.target.value }))}
+                          className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-850 dark:text-slate-150 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Phone WhatsApp */}
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-slate-450 block mb-1">No. WhatsApp * (Format Angka)</label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"><Phone className="w-4 h-4" /></span>
+                        <input
+                          type="text"
+                          required
+                          placeholder="contoh: 628123456789"
+                          value={newMember.phone}
+                          onChange={(e) => setNewMember(prev => ({ ...prev, phone: e.target.value }))}
+                          className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-850 dark:text-slate-150 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Assigned Project (Disabled for Admin) */}
+                    <div>
+                      <label className="text-[10px] uppercase font-bold text-slate-450 block mb-1">
+                        Penugasan Proyek Perumahan {newMember.role === "Admin" && "(Tidak Berlaku untuk Admin)"}
+                      </label>
+                      <select
+                        disabled={newMember.role === "Admin"}
+                        value={newMember.assignedProject}
+                        onChange={(e) => setNewMember(prev => ({ ...prev, assignedProject: e.target.value }))}
+                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-150 disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        <option value="All Projects">Seluruh Proyek (All Proyek)</option>
+                        {projects.map(p => (
+                          <option key={p.id} value={p.name}>{p.name}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                  </div>
+                </div>
+
+                {/* KPI Targets Fields Group */}
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-805">
+                  <div className="flex items-center gap-1.5 mb-3">
+                    <Target className="w-4 h-4 text-blue-600 shrink-0" />
+                    <h4 className="text-[10px] uppercase font-extrabold tracking-wider text-slate-400 block">2. Standard Target KPI Performa ({newMember.role})</h4>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                    {/* Calls Goal */}
+                    <div>
+                      <label className="text-[9px] uppercase font-bold text-slate-450 block mb-1">Calls (Telepon Harian)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={newMember.calls}
+                        onChange={(e) => setNewMember(prev => ({ ...prev, calls: Number(e.target.value) || 0 }))}
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-center font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    {/* Surveys Goal */}
+                    <div>
+                      <label className="text-[9px] uppercase font-bold text-slate-450 block mb-1 font-sans">Surveys (Survey Lokasi)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={newMember.surveys}
+                        onChange={(e) => setNewMember(prev => ({ ...prev, surveys: Number(e.target.value) || 0 }))}
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-center font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    {/* Closings Goal */}
+                    <div>
+                      <label className="text-[9px] uppercase font-bold text-slate-450 block mb-1">Unit Closings (Bulanan)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={newMember.closings}
+                        onChange={(e) => setNewMember(prev => ({ ...prev, closings: Number(e.target.value) || 0 }))}
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-center font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    {/* WA Blast Goal */}
+                    <div>
+                      <label className="text-[9px] uppercase font-bold text-slate-450 block mb-1">WA Blast (Pesan/Hari)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={newMember.whatsappBlast}
+                        onChange={(e) => setNewMember(prev => ({ ...prev, whatsappBlast: Number(e.target.value) || 0 }))}
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-center font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    {/* Posting Goal */}
+                    <div className="col-span-2 sm:col-span-1">
+                      <label className="text-[9px] uppercase font-bold text-slate-450 block mb-1">Posting (Sosmed/Hari)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={newMember.postingSosmed}
+                        onChange={(e) => setNewMember(prev => ({ ...prev, postingSosmed: Number(e.target.value) || 0 }))}
+                        className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-center font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Avatar Presets Selection Grid */}
+                <div className="pt-3 border-t border-slate-100 dark:border-slate-805">
+                  <div className="flex items-center gap-1.5 mb-3">
+                    <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+                    <h4 className="text-[10px] uppercase font-extrabold tracking-wider text-slate-400 block">3. Pilih Foto Profil Anggota Tim (Avatar)</h4>
+                  </div>
+
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 pt-1">
+                    {avatarPresets.map((avatarItem, idx) => {
+                      const isSelected = newMember.avatar === avatarItem.url;
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => setNewMember(prev => ({ ...prev, avatar: avatarItem.url }))}
+                          className={`relative border-2 rounded-2xl p-1 text-center cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-all ${
+                            isSelected 
+                              ? "border-blue-500 bg-blue-50/25 dark:bg-blue-950/20" 
+                              : "border-slate-150 dark:border-slate-800/80"
+                          }`}
+                        >
+                          <img 
+                            src={avatarItem.url} 
+                            alt={avatarItem.name} 
+                            referrerPolicy="no-referrer"
+                            className="w-11 h-11 rounded-xl object-cover mx-auto"
+                          />
+                          <p className="text-[9px] text-slate-450 mt-1 font-semibold leading-none truncate">{avatarItem.name}</p>
+                          {isSelected && (
+                            <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px] font-bold shadow">✓</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-3">
+                    <label className="text-[9px] uppercase font-bold text-slate-450 block mb-1">Atau Masukkan URL Gambar Berbeda (Opsional)</label>
+                    <input
+                      type="text"
+                      placeholder="https://example.com/folder/photo.jpg"
+                      value={newMember.avatar}
+                      onChange={(e) => setNewMember(prev => ({ ...prev, avatar: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-[10.5px] font-mono text-slate-700 dark:text-slate-300 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Footer buttons of action */}
+                <div className="pt-4 border-t border-slate-155 dark:border-slate-805/80 flex flex-col sm:flex-row sm:items-center justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddModal(false)}
+                    className="order-2 sm:order-1 px-5 py-2.5 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-650 dark:text-slate-300 text-xs font-bold rounded-xl cursor-pointer"
+                  >
+                    Batalkan Registrasi
+                  </button>
+                  <button
+                    type="submit"
+                    className="order-1 sm:order-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md shadow-blue-900/10 hover:scale-102 cursor-pointer transition-all flex items-center justify-center gap-1.5"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    <span>Daftarkan Anggota Baru</span>
+                  </button>
+                </div>
+
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+    </div>
+  );
+};

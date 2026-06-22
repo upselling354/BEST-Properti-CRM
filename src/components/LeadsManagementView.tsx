@@ -1,0 +1,1763 @@
+import React, { useState } from "react";
+import { 
+  Plus, 
+  Search, 
+  Filter, 
+  UserCheck, 
+  SlidersHorizontal,
+  Phone,
+  Building,
+  CreditCard,
+  Briefcase,
+  MapPin,
+  Calendar,
+  Layers,
+  Sparkles,
+  Share2,
+  Trash2,
+  X,
+  PlusCircle,
+  Clock,
+  ExternalLink,
+  Download,
+  ChevronDown
+} from "lucide-react";
+import { useCRM } from "../context/CRMContext";
+import { ImportLeadsModal } from "./ImportLeadsModal";
+import { Lead, LeadStatus, TeamMember } from "../types";
+
+interface LeadsManagementViewProps {
+  selectedLeadExternal: any;
+  setSelectedLeadExternal: (lead: any) => void;
+}
+
+export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({ 
+  selectedLeadExternal, 
+  setSelectedLeadExternal 
+}) => {
+  const { 
+    leads, 
+    addLead, 
+    updateLead, 
+    deleteLead, 
+    projects, 
+    teamMembers, 
+    addFollowUp,
+    currentUser,
+    currentFilterProject,
+    bulkAssignLeads,
+    bulkUpdateLeadsStatus,
+    bulkUpdateLeadsCategory,
+    bulkDeleteLeads
+  } = useCRM();
+
+  // Search/Filter state
+  const [searchTerm, setSearchTerm] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [sourceFilter, setSourceFilter] = useState("All");
+  const [categoryFilter, setCategoryFilter] = useState("All");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [showExportDropdown, setShowExportDropdown] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  
+  // Modals state
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [leadToEdit, setLeadToEdit] = useState<Lead | null>(null);
+
+  // Custom delete confirmation modal state
+  const [deleteConfirmation, setDeleteConfirmation] = useState<{
+    isOpen: boolean;
+    type: "single" | "bulk" | "none";
+    targetId?: string;
+    targetName?: string;
+  }>({
+    isOpen: false,
+    type: "none",
+  });
+
+  // Detail Slide-over Drawer
+  const [showDetailDrawer, setShowDetailDrawer] = useState(false);
+  const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+
+  // Active drawer tab: 'profile' | 'followup' | 'timeline' | 'ai'
+  const [drawerTab, setDrawerTab] = useState<'profile' | 'followup' | 'timeline' | 'ai'>('profile');
+
+  // Quick Follow Up logging form inside drawer
+  const [fuStage, setFuStage] = useState(1);
+  const [fuNote, setFuNote] = useState("");
+  const [fuType, setFuType] = useState<'whatsapp' | 'call' | 'visit'>('whatsapp');
+  const [nextStatus, setNextStatus] = useState<LeadStatus | "">("");
+
+  // Create Form State
+  const [newLead, setNewLead] = useState({
+    nama: "",
+    nomorWa: "",
+    pekerjaan: "",
+    domisili: "",
+    namaProyek: "",
+    typeMinat: "",
+    sumberLeads: "Meta Ads Facebook",
+    pembayaran: "KPR" as const,
+    status: "Cold Leads" as LeadStatus,
+    kategoriLeads: "Database Baru" as const,
+    followUpStage: 1,
+    catatan: "",
+    assignedSalesId: "",
+  });
+
+  // Handle external lead selection from main dashboard
+  React.useEffect(() => {
+    if (selectedLeadExternal) {
+      setSelectedLeadId(selectedLeadExternal.id);
+      setDrawerTab('profile');
+      setShowDetailDrawer(true);
+      setSelectedLeadExternal(null); // clear after consumption
+    }
+  }, [selectedLeadExternal]);
+
+  // Sync Form when editing lead
+  const openEditModal = (lead: Lead, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setLeadToEdit(lead);
+    setShowEditModal(true);
+  };
+
+  // Export/Download handlers
+  const exportToCSV = () => {
+    const headers = [
+      "Nama Prospek",
+      "Nomor WhatsApp",
+      "Pekerjaan",
+      "Domisili",
+      "Proyek",
+      "Tipe Unit",
+      "Skema Pembayaran",
+      "Status",
+      "Kategori",
+      "Follow Up Stage",
+      "Catatan",
+      "Tanggal Masuk"
+    ];
+
+    const rows = filteredList.map(lead => [
+      lead.nama,
+      `+${lead.nomorWa}`,
+      lead.pekerjaan || "-",
+      lead.domisili || "-",
+      lead.namaProyek,
+      lead.typeMinat,
+      lead.pembayaran,
+      lead.status,
+      lead.kategoriLeads,
+      `Tahap ${lead.followUpStage}`,
+      (lead.catatan || "-").replace(/"/g, '""'),
+      lead.createdAt ? lead.createdAt.split("T")[0] : "-"
+    ]);
+
+    const csvContent = "data:text/csv;charset=utf-8," 
+      + [headers.join(","), ...rows.map(e => e.map(val => `"${val}"`).join(","))].join("\n");
+    
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `best_crm_database_leads_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setShowExportDropdown(false);
+  };
+
+  const exportToExcel = () => {
+    const headers = [
+      "Nama Prospek",
+      "Nomor WhatsApp",
+      "Pekerjaan",
+      "Domisili",
+      "Proyek",
+      "Tipe/Unit",
+      "Skema Pembayaran",
+      "Status",
+      "Kategori",
+      "Tahapan Follow Up",
+      "Catatan",
+      "Tanggal Masuk"
+    ];
+
+    const rows = filteredList.map(lead => [
+      lead.nama,
+      `+${lead.nomorWa}`,
+      lead.pekerjaan || "-",
+      lead.domisili || "-",
+      lead.namaProyek,
+      lead.typeMinat,
+      lead.pembayaran,
+      lead.status,
+      lead.kategoriLeads,
+      `Tahap ${lead.followUpStage}`,
+      lead.catatan || "-",
+      lead.createdAt ? lead.createdAt.split("T")[0] : "-"
+    ]);
+
+    const contentLines = [headers.join("\t"), ...rows.map(row => row.join("\t"))].join("\n");
+    const blob = new Blob(["\ufeff" + contentLines], { type: 'application/vnd.ms-excel;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", `best_crm_database_leads_${new Date().toISOString().split('T')[0]}.xls`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setShowExportDropdown(false);
+  };
+
+  const exportToPDF = () => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert("Popup blocker menghalangi ekspor PDF. Harap izinkan popup untuk situs ini.");
+      return;
+    }
+    
+    const htmlContent = `
+      <html>
+        <head>
+          <title>Laporan Database Leads - BEST Property CRM</title>
+          <style>
+            body { font-family: 'Inter', system-ui, sans-serif; color: #0f172a; padding: 30px; margin: 0; }
+            .header { display: flex; justify-content: space-between; border-bottom: 2px solid #e2e8f0; padding-bottom: 15px; margin-bottom: 25px; }
+            .title { font-size: 20px; font-weight: bold; color: #1e3a8a; text-transform: uppercase; letter-spacing: 0.5px; }
+            .subtitle { font-size: 11px; color: #64748b; margin-top: 4px; }
+            .stats { display: flex; gap: 15px; margin-bottom: 25px; background-color: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0; }
+            .stat-box { flex: 1; }
+            .stat-label { font-size: 9px; text-transform: uppercase; color: #94a3b8; font-weight: bold; letter-spacing: 0.5px; }
+            .stat-val { font-size: 16px; font-weight: bold; color: #1e3a8a; margin-top: 2px; }
+            table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 10px; }
+            th { background-color: #1e3a8a; color: white; padding: 8px 10px; text-align: left; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+            td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; color: #334155; }
+            tr:nth-child(even) { background-color: #f8fafc; }
+            .badge { display: inline-block; padding: 2px 6px; font-size: 8px; font-weight: bold; border-radius: 4px; text-transform: uppercase; }
+            .badge-cold { background-color: #dbeafe; color: #1e40af; }
+            .badge-warm { background-color: #fef9c3; color: #854d0e; }
+            .badge-hot { background-color: #ffedd5; color: #9a3412; }
+            .badge-survey { background-color: #f3e8ff; color: #6b21a8; }
+            .badge-closing { background-color: #dcfce7; color: #166534; }
+            .footer { margin-top: 40px; text-align: center; font-size: 9px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 10px; }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <div>
+              <div class="title">BEST Property CRM</div>
+              <div class="subtitle">Laporan Database Leads & Prospek Klien</div>
+            </div>
+            <div style="text-align: right">
+              <div style="font-weight: bold; font-size: 12px; color: #1e3a8a;">DOKUMEN INTEGRITAS CRM</div>
+              <div class="subtitle">Tanggal: ${new Date().toLocaleDateString('id-ID')}</div>
+            </div>
+          </div>
+
+          <div class="stats">
+            <div class="stat-box">
+              <div class="stat-label">Total Leads Terfilter</div>
+              <div class="stat-val">${filteredList.length} Prospect</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Status Filter</div>
+              <div class="stat-val">${statusFilter === "All" ? "Semua Status" : statusFilter}</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Sumber Data Filter</div>
+              <div class="stat-val">${sourceFilter === "All" ? "Semua Sumber" : sourceFilter}</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Exporter</div>
+              <div class="stat-val">${currentUser?.name || "Premium User"}</div>
+            </div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Nama</th>
+                <th>Aksi WA</th>
+                <th>Proyek / Tipe</th>
+                <th>Skema</th>
+                <th>Status</th>
+                <th>Sumber Data</th>
+                <th>Terdaftar</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filteredList.map(lead => `
+                <tr>
+                  <td style="font-weight: bold; color: #0f172a;">${lead.nama}</td>
+                  <td>+${lead.nomorWa}</td>
+                  <td>${lead.namaProyek} (${lead.typeMinat})</td>
+                  <td>${lead.pembayaran}</td>
+                  <td>
+                    <span class="badge ${
+                      lead.status === 'Closing' ? 'badge-closing' : 
+                      lead.status === 'Hot Leads' ? 'badge-hot' : 
+                      lead.status === 'Warm Leads' ? 'badge-warm' :
+                      lead.status === 'Survey' ? 'badge-survey' : 'badge-cold'
+                    }">${lead.status}</span>
+                  </td>
+                  <td>${lead.sumberLeads}</td>
+                  <td>${lead.createdAt ? lead.createdAt.split("T")[0] : "-"}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+
+          <div class="footer">
+            BEST PROPERTY CRM &bull; Rekor terlapor dari system database berintegritas tinggi &bull; Rilis 2026
+          </div>
+
+          <script>
+            window.onload = function() {
+              window.print();
+            }
+          </script>
+        </body>
+      </html>
+    `;
+    
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+    setShowExportDropdown(false);
+  };
+
+  // Filter logic
+  const filteredList = leads.filter((lead) => {
+    // 1. Text Search matches
+    const searchString = `${lead.nama} ${lead.nomorWa} ${lead.domisili} ${lead.pekerjaan}`.toLowerCase();
+    const matchesSearch = searchString.includes(searchTerm.toLowerCase());
+
+    // 2. Project Global filter
+    const matchesGlobalProj = currentFilterProject === "All" || lead.namaProyek === currentFilterProject;
+
+    // 3. Dropdowns filters
+    const matchesStatus = statusFilter === "All" || lead.status === statusFilter;
+    const matchesSource = sourceFilter === "All" || lead.sumberLeads === sourceFilter;
+    const matchesCategory = categoryFilter === "All" || lead.kategoriLeads === categoryFilter;
+
+    // 4. Date Range filter (using lead.createdAt)
+    const matchesDateRange = (() => {
+      if (!startDate && !endDate) return true;
+      if (!lead.createdAt) return true;
+      const leadDateStr = lead.createdAt.split("T")[0]; // YYYY-MM-DD
+      
+      if (startDate && leadDateStr < startDate) return false;
+      if (endDate && leadDateStr > endDate) return false;
+      return true;
+    })();
+
+    return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesDateRange;
+  });
+
+  // Handlers for Add modal
+  const handleCreateLeadSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newLead.nama || !newLead.nomorWa || !newLead.namaProyek) return;
+
+    // Assign project types default if none specified
+    const selectedProj = projects.find(p => p.name === newLead.namaProyek);
+    const resolvedType = newLead.typeMinat || (selectedProj ? selectedProj.typeUnits[0] : "Standard");
+
+    addLead({
+      ...newLead,
+      typeMinat: resolvedType,
+      assignedSalesId: newLead.assignedSalesId || teamMembers[1].id, // Default to Adit Nugroho if unspecified
+    });
+
+    // Reset Creation State
+    setNewLead({
+      nama: "",
+      nomorWa: "",
+      pekerjaan: "",
+      domisili: "",
+      namaProyek: projects[0]?.name || "",
+      typeMinat: "",
+      sumberLeads: "Meta Ads Facebook",
+      pembayaran: "KPR",
+      status: "Cold Leads",
+      kategoriLeads: "Database Baru",
+      followUpStage: 1,
+      catatan: "",
+      assignedSalesId: teamMembers[1].id,
+    });
+    setShowAddModal(false);
+  };
+
+  // Handlers for Edit modal
+  const handleEditLeadSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!leadToEdit) return;
+    updateLead(leadToEdit);
+    setShowEditModal(false);
+    
+    // If we updated the currently viewing lead in drawer, sync
+    if (selectedLeadId === leadToEdit.id) {
+      setSelectedLeadId(leadToEdit.id);
+    }
+    setLeadToEdit(null);
+  };
+
+  // Handlers for quick follow up inside detail slide drawer
+  const handleAddFollowUpLog = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedLeadId || !fuNote) return;
+
+    addFollowUp(
+      selectedLeadId,
+      {
+        stage: fuStage,
+        note: fuNote,
+        status: nextStatus || "Follow Up Terjadwal",
+        type: fuType,
+      },
+      nextStatus ? (nextStatus as LeadStatus) : undefined,
+      fuStage
+    );
+
+    // reset fields
+    setFuNote("");
+    setNextStatus("");
+    // Switch to timeline tab automatically to view the event
+    setDrawerTab('timeline');
+  };
+
+  // AI WhatsApp and Analysis Generation triggers inside drawer
+  const [aiAnalysisResult, setAiAnalysisResult] = useState("");
+  const [aiMessageResult, setAiMessageResult] = useState("");
+  const [aiProbability, setAiProbability] = useState<number | null>(null);
+  const [loadingAi, setLoadingAi] = useState(false);
+
+  const activeLead = leads.find(l => l.id === selectedLeadId);
+
+  const triggerLeadAnalysis = async () => {
+    if (!activeLead) return;
+    setLoadingAi(true);
+    try {
+      const res = await fetch("/api/gemini/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lead: activeLead }),
+      });
+      const data = await res.json();
+      setAiAnalysisResult(data.analysis);
+    } catch (err) {
+      setAiAnalysisResult("Gagal memanggil AI. Silakan konfigurasikan API Key.");
+    } finally {
+      setLoadingAi(false);
+    }
+  };
+
+  const triggerClosingPrediction = async () => {
+    if (!activeLead) return;
+    setLoadingAi(true);
+    try {
+      const res = await fetch("/api/gemini/predict", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lead: activeLead }),
+      });
+      const data = await res.json();
+      setAiAnalysisResult(data.prediction);
+      setAiProbability(data.probability);
+    } catch (err) {
+      setAiAnalysisResult("Gagal memanggil AI.");
+    } finally {
+      setLoadingAi(false);
+    }
+  };
+
+  const triggerWaMessageGenerator = async () => {
+    if (!activeLead) return;
+    setLoadingAi(true);
+    try {
+      const stageName = `Tahap ${activeLead.followUpStage} - ${activeLead.status}`;
+      const res = await fetch("/api/gemini/whatsapp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lead: activeLead, stage: stageName }),
+      });
+      const data = await res.json();
+      setAiMessageResult(data.message);
+    } catch (err) {
+      setAiMessageResult("Gagal menghasilkan pesan.");
+    } finally {
+      setLoadingAi(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6 relative">
+      
+      {/* View Header Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 font-sans tracking-tight">Leads CRM Database</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Filter, kelola data Klien, rekam aktivitas tindak lanjut, dan delegasikan prospek.</p>
+        </div>
+        
+        <div className="flex flex-wrap items-center gap-2.5 self-end sm:self-auto relative">
+          {/* Export Dropdown Trigger Button */}
+          <div className="relative">
+            <button
+              onClick={() => setShowExportDropdown(!showExportDropdown)}
+              className="bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs p-2.5 px-4 rounded-lg flex items-center gap-2 transition-transform hover:-translate-y-0.5 border border-slate-250 dark:border-slate-800 shadow-sm"
+              title="Ekspor Database Leads"
+            >
+              <Download className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>Export Database</span>
+              <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform duration-200 ${showExportDropdown ? 'rotate-180' : ''}`} />
+            </button>
+            
+            {showExportDropdown && (
+              <div className="absolute right-0 mt-2 w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-xl py-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-100">
+                <button
+                  type="button"
+                  onClick={exportToExcel}
+                  className="w-full text-left px-3.5 py-2 text-[11px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/65 font-semibold flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/50"
+                >
+                  <span className="text-emerald-500 font-extrabold font-mono text-[9px] border border-emerald-500/20 px-1 py-0.5 rounded bg-emerald-500/5">XLS</span>
+                  <span>Export ke Excel (.xls)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={exportToCSV}
+                  className="w-full text-left px-3.5 py-2 text-[11px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/65 font-semibold flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/50"
+                >
+                  <span className="text-blue-500 font-extrabold font-mono text-[9px] border border-blue-500/20 px-1 py-0.5 rounded bg-blue-500/5">CSV</span>
+                  <span>Export ke CSV (.csv)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={exportToPDF}
+                  className="w-full text-left px-3.5 py-2 text-[11px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/65 font-semibold flex items-center gap-2"
+                >
+                  <span className="text-red-500 font-extrabold font-mono text-[9px] border border-red-500/20 px-1 py-0.5 rounded bg-red-500/5">PDF</span>
+                  <span>Ekspor & Cetak PDF</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            onClick={() => setShowImportModal(true)}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs p-2.5 px-4 rounded-lg flex items-center gap-2 transition-transform hover:-translate-y-0.5 shadow-md shadow-emerald-900/10"
+            title="Import Leads dari Excel (.XLSX, .XLS) atau CSV (.CSV)"
+          >
+            <PlusCircle className="w-4 h-4 shrink-0 text-white" />
+            <span>Import Leads</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setNewLead(prev => ({ ...prev, namaProyek: projects[0]?.name || "" }));
+              setShowAddModal(true);
+            }}
+            className="bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs p-2 px-5 py-2.5 rounded-lg flex items-center gap-2 transition-transform hover:-translate-y-0.5 shadow-md shadow-blue-900/10"
+          >
+            <Plus className="w-4 h-4 shrink-0 text-orange-400" />
+            <span>Tambah Lead Baru</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Filter and Search Bar Card */}
+      <div className="bg-white dark:bg-slate-900 p-4 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800/80 flex flex-col md:flex-row gap-3.5 items-center justify-between">
+        
+        {/* Search Input */}
+        <div className="relative w-full md:max-w-xs">
+          <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
+          <input
+            type="text"
+            placeholder="Cari prospek atau nomor WA..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-lg text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          />
+        </div>
+
+        {/* Dropdowns Filters List */}
+        <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto md:justify-end">
+          
+          {/* Status filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
+            <Filter className="w-3 h-3 text-orange-500 shrink-0" />
+            <span>Status:</span>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
+            >
+              <option value="All">Semua Status</option>
+              <option value="Cold Leads">Cold Leads</option>
+              <option value="Warm Leads">Warm Leads</option>
+              <option value="Hot Leads">Hot Leads</option>
+              <option value="Survey">Survey</option>
+              <option value="Negosiasi">Negosiasi</option>
+              <option value="Booking">Booking</option>
+              <option value="Closing">Closing</option>
+            </select>
+          </div>
+
+           {/* Sources filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium font-sans">
+            <SlidersHorizontal className="w-3 h-3 text-orange-500 shrink-0" />
+            <span>Sumber:</span>
+            <select
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
+            >
+              <option value="All">Semua Sumber</option>
+              <option value="Meta Ads Facebook">Meta Ads FB</option>
+              <option value="Hunter Instagram">Hunter IG</option>
+              <option value="Hunter TikTok">Hunter TikTok</option>
+              <option value="Affiliate Agen">Affiliate Agen</option>
+              <option value="Referral Client">Referral Client</option>
+              <option value="Stand Event Mall">Stand Event Mall</option>
+              <option value="Canvasing">Canvasing</option>
+              <option value="Live TikTok">Live TikTok</option>
+              <option value="Marketplace">Marketplace</option>
+              <option value="Lainnya">Lainnya</option>
+            </select>
+          </div>
+
+          {/* Database category filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
+            <Layers className="w-3 h-3 text-orange-500 shrink-0" />
+            <span>Kat:</span>
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
+            >
+              <option value="All">Semua Kategori</option>
+              <option value="Database Baru">Database Baru</option>
+              <option value="Database Lama">Database Lama</option>
+              <option value="Walk-In">Walk-In</option>
+              <option value="Event">Event</option>
+            </select>
+          </div>
+
+          {/* Date range filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
+            <Calendar className="w-3 h-3 text-orange-500 shrink-0" />
+            <span>Tanggal:</span>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer text-[10px] w-24"
+              title="Dari Tanggal"
+            />
+            <span className="text-slate-400 font-normal font-sans mx-0.5">s/d</span>
+            <input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer text-[10px] w-24"
+              title="Sampai Tanggal"
+            />
+            {(startDate || endDate) && (
+              <button
+                type="button"
+                onClick={() => { setStartDate(""); setEndDate(""); }}
+                className="text-[10px] font-bold text-red-500 hover:text-red-700 bg-red-50 dark:bg-red-950/40 px-1.5 py-0.5 rounded border border-red-500/10 ml-0.5"
+                title="Reset Tanggal"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+
+        </div>
+      </div>
+
+      {/* Main Table Card */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800/80 shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse font-sans">
+            <thead>
+              <tr className="bg-slate-50 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800/80 text-[10px] text-slate-400 font-bold uppercase tracking-wider">
+                <th className="py-3 px-4 pl-5 w-10 text-center">
+                  <input
+                    type="checkbox"
+                    checked={filteredList.length > 0 && filteredList.every(l => selectedLeadIds.includes(l.id))}
+                    onChange={() => {
+                      const visibleIds = filteredList.map(l => l.id);
+                      const allSelected = visibleIds.every(id => selectedLeadIds.includes(id));
+                      if (allSelected) {
+                        setSelectedLeadIds(prev => prev.filter(id => !visibleIds.includes(id)));
+                      } else {
+                        setSelectedLeadIds(prev => Array.from(new Set([...prev, ...visibleIds])));
+                      }
+                    }}
+                    className="rounded text-blue-600 focus:ring-blue-500 cursor-pointer w-4 h-4"
+                    title="Pilih Semua Prospek Terfilter"
+                  />
+                </th>
+                <th className="py-3 px-4">Nama Prospek</th>
+                <th className="py-3 px-4">Nomor WhatsApp</th>
+                <th className="py-3 px-4">Proyek & Tipe</th>
+                <th className="py-3 px-4">Tahapan FU</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4">Sumber Lead</th>
+                <th className="py-3 px-4 text-center">Tindakan</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+              {filteredList.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                    Tidak menemukan prospek yang cocok dengan kueri filter pelacakan.
+                  </td>
+                </tr>
+              ) : (
+                filteredList.map((lead) => {
+                  const sAgent = teamMembers.find(t => t.id === lead.assignedSalesId);
+                  const isChecked = selectedLeadIds.includes(lead.id);
+                  
+                  // Color codes for status badge
+                  const statusColors = {
+                    "Cold Leads": "bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-400",
+                    "Warm Leads": "bg-yellow-101 text-yellow-800 dark:bg-yellow-950/40 dark:text-yellow-400",
+                    "Hot Leads": "bg-orange-100 text-orange-815 dark:bg-orange-950/40 dark:text-orange-400",
+                    "Survey": "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-400",
+                    "Negosiasi": "bg-pink-100 text-pink-815 dark:bg-pink-950/40 dark:text-pink-400",
+                    "Booking": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400",
+                    "Closing": "bg-green-105 text-green-800 dark:bg-green-950/40 dark:text-green-400",
+                  };
+
+                  return (
+                    <tr 
+                      key={lead.id} 
+                      onClick={() => {
+                        setSelectedLeadId(lead.id);
+                        setDrawerTab('profile');
+                        setShowDetailDrawer(true);
+                      }}
+                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/20 text-slate-700 dark:text-slate-300 cursor-pointer transition-colors ${
+                        isChecked ? 'bg-blue-50/50 dark:bg-blue-950/10' : ''
+                      }`}
+                    >
+                      <td className="py-3 px-4 pl-5 text-center" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => {
+                            setSelectedLeadIds(prev => 
+                              prev.includes(lead.id) ? prev.filter(id => id !== lead.id) : [...prev, lead.id]
+                            );
+                          }}
+                          className="rounded text-blue-600 focus:ring-blue-500 cursor-pointer w-4 h-4"
+                          title="Pilih Prospek"
+                        />
+                      </td>
+                      <td className="py-3 px-4 pl-5 font-bold text-slate-950 dark:text-slate-100">
+                        <div>
+                          <span>{lead.nama}</span>
+                          <span className="text-[9px] text-slate-400 font-medium block mt-0.5">{lead.kategoriLeads}</span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono select-all">
+                        <div className="flex items-center gap-1">
+                          <Phone className="w-3 h-3 text-slate-400" />
+                          <span>+{lead.nomorWa}</span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-medium text-slate-600 dark:text-slate-300">
+                        <div>
+                          <span>{lead.namaProyek}</span>
+                          <span className="text-[10px] text-slate-400 block font-normal">{lead.typeMinat}</span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-center font-mono">
+                        <div className="flex items-center gap-1">
+                          <div className="w-12 bg-slate-100 dark:bg-slate-800 h-1 rounded-full overflow-hidden">
+                            <div className="h-full bg-blue-600" style={{ width: `${(lead.followUpStage / 14) * 100}%` }} />
+                          </div>
+                          <span className="font-bold text-[10px] text-blue-600">t-{lead.followUpStage}</span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${statusColors[lead.status] || "bg-slate-100"}`}>
+                          {lead.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="text-slate-500 dark:text-slate-400 text-[10px] font-semibold">{lead.sumberLeads}</span>
+                      </td>
+                      <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center justify-center gap-2">
+                          <button
+                            onClick={(e) => openEditModal(lead, e)}
+                            className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded text-slate-600 dark:text-slate-400"
+                            title="Edit Lead"
+                          >
+                            <SlidersHorizontal className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteConfirmation({
+                                isOpen: true,
+                                type: "single",
+                                targetId: lead.id,
+                                targetName: lead.nama
+                              });
+                            }}
+                            className="p-1.5 hover:bg-red-50 dark:hover:bg-red-950/30 rounded text-red-500"
+                            title="Hapus Lead"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* RIGHT SIDE DETAILS SLIDE-OVER DRAWER */}
+      {showDetailDrawer && activeLead && (
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/40 backdrop-blur-xs transition-opacity overflow-hidden">
+          <div 
+            className="w-full max-w-lg bg-white dark:bg-slate-950 h-full shadow-2xl flex flex-col justify-between border-l border-slate-200 dark:border-slate-800 transition-transform duration-300 translate-x-0"
+            id="lead-detail-panel"
+          >
+            {/* Drawer Header */}
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase font-bold text-orange-400 tracking-wider">Detail Klien CRM</span>
+                <h3 className="text-base font-bold text-slate-100 truncate">{activeLead.nama}</h3>
+              </div>
+              <button 
+                onClick={() => {
+                  setShowDetailDrawer(false);
+                  setAiAnalysisResult("");
+                  setAiMessageResult("");
+                  setAiProbability(null);
+                }}
+                className="p-2 hover:bg-slate-800 rounded bg-slate-950/20 text-slate-300"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Quick Action Bar to call/WA directly */}
+            <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0">
+              <span className="text-[10px] text-slate-400">Assigned: <strong className="text-slate-700 dark:text-slate-300">{teamMembers.find(t=>t.id === activeLead.assignedSalesId)?.name || 'Helper'}</strong></span>
+              <a
+                href={`https://wa.me/${activeLead.nomorWa}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1.5 px-3 py-1 bg-green-600 hover:bg-green-700 text-white text-[11px] font-bold rounded-lg transition-colors shadow"
+              >
+                <Phone className="w-3 h-3 text-white" />
+                <span>Kirim WA (+{activeLead.nomorWa})</span>
+                <ExternalLink className="w-2.5 h-2.5" />
+              </a>
+            </div>
+
+            {/* Drawer Tabs Selection */}
+            <div className="flex border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 font-medium">
+              {(["profile", "followup", "timeline", "ai"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setDrawerTab(tab)}
+                  className={`flex-1 py-3 text-center transition-colors border-b-2 font-semibold ${
+                    drawerTab === tab 
+                      ? "border-orange-500 text-orange-600 dark:text-orange-400" 
+                      : "border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900"
+                  }`}
+                >
+                  {tab === "profile" ? "Profil" : tab === "followup" ? "+ Progress" : tab === "timeline" ? "Timeline" : "AI Assistant"}
+                </button>
+              ))}
+            </div>
+
+            {/* Drawer Inner Scroll Content */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              
+              {/* Profile TAB */}
+              {drawerTab === "profile" && (
+                <div className="space-y-4">
+                  
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="p-3 bg-slate-50 dark:bg-slate-900 text-xs rounded-xl border border-slate-100 dark:border-slate-800">
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block mb-1">Domisili</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                        {activeLead.domisili || "Yogyakarta"}
+                      </span>
+                    </div>
+                    <div className="p-3 bg-slate-50 dark:bg-slate-900 text-xs rounded-xl border border-slate-100 dark:border-slate-800">
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block mb-1">Pekerjaan</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                        <Briefcase className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                        {activeLead.pekerjaan || "Wiraswasta"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-100 dark:border-slate-800 space-y-2 text-xs">
+                    <h4 className="font-bold text-slate-800 dark:text-slate-200 border-b border-slate-200 dark:border-slate-800 pb-1 flex items-center gap-1.5">
+                      <Building className="w-4 h-4 text-orange-600" />
+                      Informasi Minat Hunian
+                    </h4>
+                    <div className="grid grid-cols-2 gap-3 pt-1 text-slate-600 dark:text-slate-300">
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">Proyek</span>
+                        <strong className="text-slate-800 dark:text-slate-100 font-semibold">{activeLead.namaProyek}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">Tipe Minat</span>
+                        <strong className="text-slate-850 dark:text-slate-100 font-semibold">{activeLead.typeMinat}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">Metode Pembayaran</span>
+                        <strong className="text-slate-800 dark:text-slate-100 font-semibold">{activeLead.pembayaran}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-400 block">Status Lead</span>
+                        <strong className="text-orange-500 font-semibold">{activeLead.status}</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-100 dark:border-slate-800 text-xs">
+                    <span className="text-[10px] text-slate-400 uppercase font-bold block mb-1">Catatan Klien</span>
+                    <p className="text-slate-700 dark:text-slate-300 font-serif leading-relaxed italic bg-white dark:bg-slate-950 p-3 rounded-lg border border-slate-200 dark:border-slate-800 font-medium">
+                      "{activeLead.catatan || "Belum ada catatan detail dibuat."}"
+                    </p>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      onClick={(e) => openEditModal(activeLead, e)}
+                      className="flex-1 py-2 sm:py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 text-xs font-bold rounded-xl transition-colors"
+                    >
+                      Kustomisasi/Edit Data
+                    </button>
+                  </div>
+
+                </div>
+              )}
+
+              {/* +Progress TAB - Logs New Follow Up Record */}
+              {drawerTab === "followup" && (
+                <form onSubmit={handleAddFollowUpLog} className="space-y-4">
+                  <div className="p-4 bg-orange-50/55 dark:bg-orange-950/15 border border-orange-100 dark:border-orange-950/20 rounded-xl">
+                    <span className="text-[11px] font-bold text-orange-700 dark:text-orange-400 flex items-center gap-1.5 uppercase leading-none mb-1">
+                      <Clock className="w-3.5 h-3.5" /> Pelacak Tangga Tindak Lanjut 1-14
+                    </span>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">Pilih rentang tingkat follow up di properti Indonesia dari kontak awal sampai serah terima kunci (Tahap 1 s/d 14).</p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Pilih Tahap Follow Up (1-14)</label>
+                      <select
+                        value={fuStage}
+                        onChange={(e) => setFuStage(parseInt(e.target.value))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-bold font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      >
+                        {Array.from({ length: 14 }).map((_, idx) => (
+                          <option key={idx} value={idx + 1}>Tahap {idx + 1}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Interaksi Melalui</label>
+                      <select
+                        value={fuType}
+                        onChange={(e) => setFuType(e.target.value as any)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      >
+                        <option value="whatsapp">Hubungi via WA</option>
+                        <option value="call">Sambungkan Telepon</option>
+                        <option value="visit">Pertemuan Kunjungan / Survey</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Pindahkan Status Prospek (Opsional)</label>
+                    <select
+                      value={nextStatus}
+                      onChange={(e) => setNextStatus(e.target.value as any)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-850 dark:text-slate-200 font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    >
+                      <option value="">Tetap Berada di status: {activeLead.status}</option>
+                      <option value="Cold Leads">Pindahkan ke Cold Leads</option>
+                      <option value="Warm Leads">Pindahkan ke Warm Leads</option>
+                      <option value="Hot Leads">Pindahkan ke Hot Leads</option>
+                      <option value="Survey">Pindahkan ke Survey</option>
+                      <option value="Negosiasi">Pindahkan ke Negosiasi</option>
+                      <option value="Booking">Pindahkan ke Booking</option>
+                      <option value="Closing">Pindahkan ke Closing</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Catatan Interaksi & Hasil Follow Up</label>
+                    <textarea
+                      rows={4}
+                      placeholder="Masukkan progres tindak lanjut harian secara lengkap. Misal: Prospek berminat tipe Baron, berencana tinjau lokasi di sabtu besok..."
+                      value={fuNote}
+                      onChange={(e) => setFuNote(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      required
+                    ></textarea>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs rounded-xl shadow-md transition-transform hover:-translate-y-0.5"
+                  >
+                    Rekam Hasil Follow Up
+                  </button>
+                </form>
+              )}
+
+              {/* Timeline TAB - Vertical Events Chain */}
+              {drawerTab === "timeline" && (
+                <div className="space-y-4">
+                  <h4 className="text-xs font-bold text-slate-400 uppercase tracking-widest block border-b border-slate-100 dark:border-slate-800 pb-1">Perjalanan Prospek</h4>
+                  <div className="relative border-l-2 border-slate-200 dark:border-slate-800 pl-4 space-y-4 ml-2">
+                    {activeLead.followUpHistory.slice().reverse().map((hist, index) => {
+                      const formattedDate = new Date(hist.date).toLocaleDateString("id-ID", {
+                        day: "numeric",
+                        month: "short",
+                        hour: "2-digit",
+                        minute: "2-digit"
+                      });
+
+                      return (
+                        <div key={hist.id || index} className="relative">
+                          {/* Dot item list */}
+                          <span className={`absolute -left-[23px] top-1 w-3.5 h-3.5 rounded-full border-2 border-white dark:border-slate-950 flex items-center justify-center bg-blue-600`}>
+                            {hist.type === "whatsapp" && <span className="w-1 h-1 bg-white rounded-full" />}
+                          </span>
+
+                          <div className="text-xs bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border border-slate-100 dark:border-slate-800">
+                            <div className="flex items-center justify-between mb-1 text-[10px] text-slate-400">
+                              <span className="font-mono font-bold text-blue-600">Ke: {hist.stage || 1} ({hist.type})</span>
+                              <span>{formattedDate}</span>
+                            </div>
+                            <p className="text-slate-800 dark:text-slate-200 font-sans leading-relaxed">{hist.note}</p>
+                            <span className="text-[9px] text-slate-400 block mt-1 bg-slate-100 dark:bg-slate-950/40 w-max px-1.5 py-0.2 rounded font-mono font-bold text-slate-500">Oleh: {hist.performedBy}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* AI Assistant TAB */}
+              {drawerTab === "ai" && (
+                <div className="space-y-4">
+                  <div className="p-4 bg-gradient-to-r from-blue-900/10 to-indigo-950/15 border border-indigo-200/40 dark:border-slate-800 rounded-xl">
+                    <div className="flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-400 text-xs mb-1">
+                      <Sparkles className="w-4 h-4 text-orange-500 animate-pulse" />
+                      <span>Asisten Virtual Gemini AI</span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">Hubungkan profil Klien dengan pemrosesan bahasa alami untuk menghasilkan keputusan closing yang tinggi.</p>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      onClick={triggerLeadAnalysis}
+                      disabled={loadingAi}
+                      className="flex-1 py-2 px-3 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold text-[10px] sm:text-xs rounded-xl flex items-center justify-center gap-1 shadow-sm transition-colors"
+                    >
+                      <span>Analisa Kualitas</span>
+                    </button>
+                    <button
+                      onClick={triggerClosingPrediction}
+                      disabled={loadingAi}
+                      className="flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-[10px] sm:text-xs rounded-xl flex items-center justify-center gap-1 shadow-sm transition-colors"
+                    >
+                      <span>Prediksi Peluang</span>
+                    </button>
+                    <button
+                      onClick={triggerWaMessageGenerator}
+                      disabled={loadingAi}
+                      className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-[10px] sm:text-xs rounded-xl flex items-center justify-center gap-1 shadow-sm transition-colors"
+                    >
+                      <span>Generate WA</span>
+                    </button>
+                  </div>
+
+                  {loadingAi && (
+                    <div className="p-12 text-center text-xs text-slate-400 flex flex-col items-center justify-center gap-2">
+                      <div className="w-6 h-6 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
+                      <span>Gemini sedang berpikir...</span>
+                    </div>
+                  )}
+
+                  {/* AI Results presentation frame */}
+                  {!loadingAi && aiAnalysisResult && (
+                    <div className="p-4 bg-purple-50/50 dark:bg-purple-950/10 border border-purple-100 dark:border-purple-900/30 rounded-xl text-xs space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-purple-700 border-b border-purple-100 dark:border-purple-900/20 pb-1">
+                        <span>Hasil Analisis Kualitas Klien</span>
+                        {aiProbability !== null && (
+                          <span className="font-mono text-orange-600 dark:text-orange-400 bg-orange-100 dark:bg-orange-950/65 px-2 py-0.2 rounded">Closing: {aiProbability}%</span>
+                        )}
+                      </div>
+                      <div className="text-slate-700 dark:text-slate-300 leading-relaxed space-y-2 whitespace-pre-wrap font-sans">
+                        {aiAnalysisResult}
+                      </div>
+                    </div>
+                  )}
+
+                  {!loadingAi && aiMessageResult && (
+                    <div className="p-4 bg-emerald-50/50 dark:bg-emerald-950/10 border border-emerald-100 dark:border-emerald-900/30 rounded-xl text-xs space-y-2.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-emerald-700 border-b border-emerald-100 dark:border-emerald-900/20 pb-1">
+                        <span>Pesan WhatsApp Copywriter AI</span>
+                        <button
+                          onClick={() => {
+                            navigator.clipboard.writeText(aiMessageResult);
+                            alert("Pesan WhatsApp tersalin ke clipboard!");
+                          }}
+                          className="hover:underline text-[9px] text-blue-600"
+                        >
+                          Salin Pesan
+                        </button>
+                      </div>
+                      <div className="text-slate-700 dark:text-slate-300 leading-relaxed font-mono whitespace-pre-wrap bg-white dark:bg-slate-950 p-2.5 rounded-lg border border-emerald-100/40 dark:border-slate-800">
+                        {aiMessageResult}
+                      </div>
+                    </div>
+                  )}
+
+                </div>
+              )}
+
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: DAFTAR LEAD BARU (ADD MODAL) */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl w-full max-w-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+              <h3 className="text-sm font-bold flex items-center gap-1.5"><PlusCircle className="w-5 h-5 text-orange-500" /> Daftarkan Prospek Lead Properti Baru</h3>
+              <button onClick={() => setShowAddModal(false)} className="hover:bg-slate-850 p-1 rounded"><X className="w-4 h-4 text-white" /></button>
+            </div>
+            
+            <form onSubmit={handleCreateLeadSubmit} className="p-5 space-y-4">
+              {/* Quick instructions indicator */}
+              <div className="p-3 bg-blue-500/5 border border-blue-500/10 rounded-xl text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                <span>⚡ <strong>Mode Input Cepat:</strong> Cukup isi 3 kolom wajib di bawah ini untuk mendaftar instant dalam 5 detik!</span>
+                <span className="font-mono text-[9px] bg-blue-500 text-white px-1.5 py-0.5 rounded font-black uppercase">Rapid Form</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                
+                {/* Nama Prospek */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Nama Lengkap Prospek <span className="text-red-500 font-extrabold">*</span></label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Contoh: Herry Wardhana"
+                    value={newLead.nama}
+                    onChange={(e) => setNewLead(prev => ({ ...prev, nama: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+
+                {/* Nomor Wa */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Nomor WA Aktif (Kode Negara 62) <span className="text-red-500 font-extrabold">*</span></label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Contoh: 62812345678"
+                    value={newLead.nomorWa}
+                    onChange={(e) => setNewLead(prev => ({ ...prev, nomorWa: e.target.value.replace(/[^0-9]/g, "") }))}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+
+                {/* Proyek Property Dropdown */}
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Pilih Proyek Properti <span className="text-red-500 font-extrabold">*</span></label>
+                  <select
+                    value={newLead.namaProyek}
+                    onChange={(e) => setNewLead(prev => ({ ...prev, namaProyek: e.target.value, typeMinat: "" }))}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-250 font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  >
+                    {projects.map(p => (
+                      <option key={p.id} value={p.name}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* COLLAPSIBLE ACCORDION FOR ALL OTHER OPTIONAL FIELDS */}
+                <details className="group border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden sm:col-span-2 bg-slate-50/50 dark:bg-slate-950/20 shadow-sm">
+                  <summary className="list-none flex items-center justify-between p-3.5 bg-slate-100/60 dark:bg-slate-900/40 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:hover:text-slate-100 selection:bg-transparent">
+                    <span className="flex items-center gap-2 text-slate-600 dark:text-slate-300 font-bold">
+                      <SlidersHorizontal className="w-4 h-4 text-orange-400 animate-pulse" />
+                      📋 Isi Data Detail Tambahan (Pekerjaan, Domisili, Skema, dll - Opsional)
+                    </span>
+                    <ChevronDown className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180" />
+                  </summary>
+
+                  <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    
+                    {/* Pekerjaan */}
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Pekerjaan / Jabatan (Opsional)</label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: Karyawan BUMN"
+                        value={newLead.pekerjaan}
+                        onChange={(e) => setNewLead(prev => ({ ...prev, pekerjaan: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    {/* Domisili */}
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Kota Domisili (Opsional)</label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: Depok"
+                        value={newLead.domisili}
+                        onChange={(e) => setNewLead(prev => ({ ...prev, domisili: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+
+                    {/* Tipe Minat Dropdown */}
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Pilih Tipe Unit Minat (Opsional)</label>
+                      <select
+                        value={newLead.typeMinat}
+                        onChange={(e) => setNewLead(prev => ({ ...prev, typeMinat: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-250 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      >
+                        <option value="">-- Pilih Tipe --</option>
+                        {projects.find(p => p.name === newLead.namaProyek)?.typeUnits.map((t, i) => (
+                          <option key={i} value={t}>{t}</option>
+                        )) || <option value="Standar">Standar</option>}
+                      </select>
+                    </div>
+
+                    {/* Sumber Leads */}
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Sumber Datanya Lead (Opsional)</label>
+                      <select
+                        value={newLead.sumberLeads}
+                        onChange={(e) => setNewLead(prev => ({ ...prev, sumberLeads: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      >
+                        <option value="Meta Ads Facebook">Meta Ads Facebook</option>
+                        <option value="Hunter Instagram">Hunter Instagram</option>
+                        <option value="Hunter TikTok">Hunter TikTok</option>
+                        <option value="Affiliate Agen">Affiliate Agen</option>
+                        <option value="Referral Client">Referral Client</option>
+                        <option value="Stand Event Mall">Stand Event Mall</option>
+                        <option value="Canvasing">Canvasing</option>
+                        <option value="Live TikTok">Live TikTok</option>
+                        <option value="Marketplace">Marketplace</option>
+                        <option value="Lainnya">Lainnya</option>
+                      </select>
+                    </div>
+
+                    {/* Database Category */}
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Kategori Database (Opsional)</label>
+                      <select
+                        value={newLead.kategoriLeads}
+                        onChange={(e) => setNewLead(prev => ({ ...prev, kategoriLeads: e.target.value as any }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      >
+                        <option value="Database Baru">Database Baru</option>
+                        <option value="Database Lama">Database Lama</option>
+                        <option value="Walk-In">Walk-In</option>
+                        <option value="Event">Event</option>
+                      </select>
+                    </div>
+
+                    {/* Pembayaran */}
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Rencana Skema Pembayaran (Opsional)</label>
+                      <select
+                        value={newLead.pembayaran}
+                        onChange={(e) => setNewLead(prev => ({ ...prev, pembayaran: e.target.value as any }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      >
+                        <option value="KPR">KPR</option>
+                        <option value="Cash Bertahap">Cash Bertahap</option>
+                        <option value="Cash Keras">Cash Keras</option>
+                      </select>
+                    </div>
+
+                    {/* Status Pipeline */}
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Status Pipeline Awal (Opsional)</label>
+                      <select
+                        value={newLead.status}
+                        onChange={(e) => setNewLead(prev => ({ ...prev, status: e.target.value as LeadStatus }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      >
+                        <option value="Cold Leads">Cold Leads</option>
+                        <option value="Warm Leads">Warm Leads</option>
+                        <option value="Hot Leads">Hot Leads</option>
+                        <option value="Survey">Survey</option>
+                        <option value="Booking">Booking</option>
+                      </select>
+                    </div>
+
+                    {/* Delegated Agent ID */}
+                    <div>
+                      <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Delegasikan ke Sales Agent (Opsional)</label>
+                      <select
+                        value={newLead.assignedSalesId}
+                        onChange={(e) => setNewLead(prev => ({ ...prev, assignedSalesId: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      >
+                        <option value="">-- Tugaskan ke Sales --</option>
+                        {teamMembers.filter(t=>t.role === 'Sales' || t.role === 'Manager').map(t => (
+                          <option key={t.id} value={t.id}>{t.name} ({t.role})</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Initial Remarks inside optional expanded area */}
+                    <div className="sm:col-span-2">
+                      <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Catatan Tambahan Pertama (Catatan Klien - Opsional)</label>
+                      <textarea
+                        rows={2}
+                        placeholder="Masukkan keluhan, preferensi cicilan, atau catatan harian prospek..."
+                        value={newLead.catatan}
+                        onChange={(e) => setNewLead(prev => ({ ...prev, catatan: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      ></textarea>
+                    </div>
+
+                  </div>
+                </details>
+
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-850 text-slate-500 font-bold rounded-lg transition-colors"
+                >
+                  Batalkan
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-blue-800 hover:bg-blue-900 text-white font-bold rounded-lg transition-transform hover:-translate-y-0.5"
+                >
+                  Simpan Prospek
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDIT LEAD (MODIFICATION MODAL) */}
+      {showEditModal && leadToEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl w-full max-w-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+              <h3 className="text-sm font-bold flex items-center gap-1.5"><SlidersHorizontal className="w-4 h-4 text-orange-400" /> Kustomisasi Detail Prospek</h3>
+              <button onClick={() => setShowEditModal(false)} className="hover:bg-slate-850 p-1 rounded"><X className="w-4 h-4 text-white" /></button>
+            </div>
+            
+            <form onSubmit={handleEditLeadSubmit} className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                
+                {/* Nama Prospek */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Nama Prospek</label>
+                  <input
+                    type="text"
+                    required
+                    value={leadToEdit.nama}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, nama: e.target.value }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800-dark:text-slate-100 focus:outline-none"
+                  />
+                </div>
+
+                {/* Nomor Wa */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Nomor WA</label>
+                  <input
+                    type="text"
+                    required
+                    value={leadToEdit.nomorWa}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, nomorWa: e.target.value.replace(/[^0-9]/g, "") }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 font-mono focus:outline-none"
+                  />
+                </div>
+
+                {/* Pekerjaan */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Pekerjaan</label>
+                  <input
+                    type="text"
+                    value={leadToEdit.pekerjaan}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, pekerjaan: e.target.value }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:outline-none"
+                  />
+                </div>
+
+                {/* Domisili */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Domisili</label>
+                  <input
+                    type="text"
+                    value={leadToEdit.domisili}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, domisili: e.target.value }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:outline-none"
+                  />
+                </div>
+
+                {/* Proyek dropdown */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Proyek Properti</label>
+                  <select
+                    value={leadToEdit.namaProyek}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, namaProyek: e.target.value, typeMinat: "" }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:outline-none"
+                  >
+                    {projects.map(p => (
+                      <option key={p.id} value={p.name}>{p.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Tipe Minat dropdown */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Pilih Tipe Unit</label>
+                  <select
+                    value={leadToEdit.typeMinat}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, typeMinat: e.target.value }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:outline-none"
+                  >
+                    <option value="">-- Pilih Tipe --</option>
+                    {projects.find(p => p.name === leadToEdit.namaProyek)?.typeUnits.map((t, i) => (
+                      <option key={i} value={t}>{t}</option>
+                    )) || <option value="Standard">Standard</option>}
+                  </select>
+                </div>
+
+                {/* Skema bayar */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Skema Pembayaran</label>
+                  <select
+                    value={leadToEdit.pembayaran}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, pembayaran: e.target.value as any }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:outline-none"
+                  >
+                    <option value="KPR">KPR</option>
+                    <option value="Cash Bertahap">Cash Bertahap</option>
+                    <option value="Cash Keras">Cash Keras</option>
+                  </select>
+                </div>
+
+                {/* Delegated Sales */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Sales Ditugaskan</label>
+                  <select
+                    value={leadToEdit.assignedSalesId}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, assignedSalesId: e.target.value }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:outline-none"
+                  >
+                    {teamMembers.filter(t=>t.role === 'Sales' || t.role === 'Manager').map(t => (
+                      <option key={t.id} value={t.id}>{t.name} ({t.role})</option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Sumber Leads */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Sumber Leads</label>
+                  <select
+                    value={leadToEdit.sumberLeads || "Meta Ads Facebook"}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, sumberLeads: e.target.value }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 font-medium focus:outline-none"
+                  >
+                    <option value="Meta Ads Facebook">Meta Ads Facebook</option>
+                    <option value="Hunter Instagram">Hunter Instagram</option>
+                    <option value="Hunter TikTok">Hunter TikTok</option>
+                    <option value="Affiliate Agen">Affiliate Agen</option>
+                    <option value="Referral Client">Referral Client</option>
+                    <option value="Stand Event Mall">Stand Event Mall</option>
+                    <option value="Canvasing">Canvasing</option>
+                    <option value="Live TikTok">Live TikTok</option>
+                    <option value="Marketplace">Marketplace</option>
+                    <option value="Lainnya">Lainnya</option>
+                  </select>
+                </div>
+
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Ubah Catatan Klien</label>
+                <textarea
+                  rows={3}
+                  value={leadToEdit.catatan}
+                  onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, catatan: e.target.value }) : null)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:outline-none"
+                ></textarea>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setShowEditModal(false)}
+                  className="px-4 py-2 hover:bg-slate-100 text-slate-500 font-bold rounded-lg"
+                >
+                  Batalkan
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-blue-800 hover:bg-blue-900 text-white font-bold rounded-lg"
+                >
+                  Simpan Perubahan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* PORTAL: IMPORT DATA LEADS MODAL */}
+      <ImportLeadsModal 
+        isOpen={showImportModal} 
+        onClose={() => setShowImportModal(false)} 
+      />
+
+      {/* CUSTOM CONFIRMATION MODAL */}
+      {deleteConfirmation.isOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl relative animate-in zoom-in-95 duration-200">
+            <button
+              onClick={() => setDeleteConfirmation({ isOpen: false, type: "none" })}
+              className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-3 text-red-650 dark:text-red-400 mb-4">
+              <div className="p-3 bg-red-100 dark:bg-red-950/40 rounded-full">
+                <Trash2 className="w-6 h-6 text-red-600 dark:text-red-400" />
+              </div>
+              <h3 className="text-sm font-bold text-slate-950 dark:text-slate-100 uppercase tracking-wide">
+                {deleteConfirmation.type === "single" ? "Konfirmasi Hapus Prospek" : "Konfirmasi Hapus Massal"}
+              </h3>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-400 mb-6 leading-relaxed">
+              {deleteConfirmation.type === "single" ? (
+                <span>
+                  Apakah Anda yakin ingin menghapus data lead <strong className="text-slate-900 dark:text-slate-100">"{deleteConfirmation.targetName}"</strong> dari sistem? Tindakan ini bersifat permanen dan data yang dihapus tidak dapat dipulihkan kembali.
+                </span>
+              ) : (
+                <span>
+                  Apakah Anda yakin ingin menghapus <strong className="text-slate-900 dark:text-slate-100">{selectedLeadIds.length} prospek terpilih</strong> secara massal? Tindakan ini bersifat permanen dan seluruh data prospek terpilih akan terhapus dari database CRM Anda.
+                </span>
+              )}
+            </p>
+
+            <div className="flex items-center justify-end gap-3 font-sans">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmation({ isOpen: false, type: "none" })}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-xs font-semibold transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (deleteConfirmation.type === "single" && deleteConfirmation.targetId) {
+                    const tid = deleteConfirmation.targetId;
+                    deleteLead(tid);
+                    setSelectedLeadIds((prev) => prev.filter((id) => id !== tid));
+                    if (selectedLeadId === tid) {
+                      setSelectedLeadId(null);
+                      setShowDetailDrawer(false);
+                    }
+                  } else if (deleteConfirmation.type === "bulk") {
+                    if (selectedLeadId && selectedLeadIds.includes(selectedLeadId)) {
+                      setSelectedLeadId(null);
+                      setShowDetailDrawer(false);
+                    }
+                    bulkDeleteLeads(selectedLeadIds);
+                    setSelectedLeadIds([]);
+                  }
+                  setDeleteConfirmation({ isOpen: false, type: "none" });
+                }}
+                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold transition-transform active:scale-[0.98] shadow-md shadow-red-900/10"
+              >
+                Ya, Hapus Permanen
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FLOATING BULK ACTIONS PANEL (HubSpot/GoHighLevel Style) */}
+      {selectedLeadIds.length > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-slate-900 border border-slate-800 text-white rounded-2xl shadow-2xl p-4 flex flex-col md:flex-row items-center gap-4 z-40 animate-bounce duration-500 max-w-4xl w-[90%]">
+          <div className="flex items-center gap-2.5 shrink-0 border-b md:border-b-0 md:border-r border-slate-800 pb-2 md:pb-0 pr-0 md:pr-4">
+            <span className="w-5 h-5 bg-blue-600 rounded-full flex items-center justify-center font-mono text-[10px] font-bold">{selectedLeadIds.length}</span>
+            <span className="text-[11px] font-bold whitespace-nowrap">Prospek Terpilih</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3.5 flex-1 justify-center md:justify-start">
+            {/* Quick action: Assign sales */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] uppercase font-bold text-slate-400">Sales:</span>
+              <select
+                onChange={(e) => {
+                  if (e.target.value) {
+                    bulkAssignLeads(selectedLeadIds, e.target.value);
+                    setSelectedLeadIds([]);
+                  }
+                }}
+                defaultValue=""
+                className="bg-slate-950 text-xs text-white border border-slate-800 rounded p-1 font-semibold cursor-pointer max-w-[130px] focus:outline-none"
+              >
+                <option value="" disabled>-- Assign Sales --</option>
+                {teamMembers.filter(t => t.role === "Sales" || t.role === "Manager").map(t => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Quick action: Ubah Kategori */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] uppercase font-bold text-slate-400">Kategori:</span>
+              <select
+                onChange={(e) => {
+                  if (e.target.value) {
+                    bulkUpdateLeadsCategory(selectedLeadIds, e.target.value as any);
+                    setSelectedLeadIds([]);
+                  }
+                }}
+                defaultValue=""
+                className="bg-slate-950 text-xs text-white border border-slate-800 rounded p-1 font-semibold cursor-pointer max-w-[130px] focus:outline-none"
+              >
+                <option value="" disabled>-- Kategori --</option>
+                <option value="Database Baru">Database Baru</option>
+                <option value="Database Lama">Database Lama</option>
+                <option value="Walk-In">Walk-In</option>
+                <option value="Event">Event</option>
+              </select>
+            </div>
+
+            {/* Quick action: Ubah Status */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[9px] uppercase font-bold text-slate-400">Status:</span>
+              <select
+                onChange={(e) => {
+                  if (e.target.value) {
+                    bulkUpdateLeadsStatus(selectedLeadIds, e.target.value as any);
+                    setSelectedLeadIds([]);
+                  }
+                }}
+                defaultValue=""
+                className="bg-slate-950 text-xs text-white border border-slate-800 rounded p-1 font-semibold cursor-pointer max-w-[130px] focus:outline-none"
+              >
+                <option value="" disabled>-- Status --</option>
+                <option value="Cold Leads">Cold Leads</option>
+                <option value="Warm Leads">Warm Leads</option>
+                <option value="Hot Leads">Hot Leads</option>
+                <option value="Survey">Survey</option>
+                <option value="Negosiasi">Negosiasi</option>
+                <option value="Booking">Booking</option>
+                <option value="Closing">Closing</option>
+              </select>
+            </div>
+
+            {/* Quick action: Export Selected */}
+            <button
+              onClick={() => {
+                const selectedList = leads.filter(l => selectedLeadIds.includes(l.id));
+                const exportHeaders = ["Nama Prospek", "Nomor WhatsApp", "Pekerjaan", "Domisili", "Proyek", "Tipe/Unit", "Skema Pembayaran", "Status", "Kategori", "Catatan", "Tanggal Masuk"];
+                const rows = selectedList.map(lead => [
+                  lead.nama,
+                  `+${lead.nomorWa}`,
+                  lead.pekerjaan || "-",
+                  lead.domisili || "-",
+                  lead.namaProyek,
+                  lead.typeMinat,
+                  lead.pembayaran,
+                  lead.status,
+                  lead.kategoriLeads,
+                  lead.catatan || "-",
+                  lead.createdAt ? lead.createdAt.split("T")[0] : "-"
+                ]);
+                
+                const csvContent = "data:text/csv;charset=utf-8,\ufeff" 
+                  + [exportHeaders.join(","), ...rows.map(e => e.map(val => `"${val}"`).join(","))].join("\n");
+                
+                const encodedUri = encodeURI(csvContent);
+                const link = document.createElement("a");
+                link.setAttribute("href", encodedUri);
+                link.setAttribute("download", `best_crm_bulk_selected_leads_export_${Date.now()}.csv`);
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                setSelectedLeadIds([]);
+              }}
+              className="text-[10px] font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1 rounded-lg shrink-0 transition-transform hover:-translate-y-0.5 whitespace-nowrap"
+            >
+              Ekspor Massal ({selectedLeadIds.length})
+            </button>
+
+            {/* Quick action: Hapus Massal */}
+            <button
+              onClick={() => {
+                setDeleteConfirmation({
+                  isOpen: true,
+                  type: "bulk"
+                });
+              }}
+              className="text-[10px] font-bold text-red-400 hover:text-red-300 bg-red-950/45 hover:bg-red-950/70 border border-red-500/20 px-2.5 py-1 rounded-lg shrink-0 transition-transform hover:-translate-y-0.5 whitespace-nowrap"
+            >
+              Hapus Massal
+            </button>
+          </div>
+
+          <button
+            onClick={() => setSelectedLeadIds([])}
+            className="p-1 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-400 hover:text-slate-200 transition-colors shrink-0 whitespace-nowrap border border-slate-700"
+            title="Sembunyikan Menu"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+    </div>
+  );
+};

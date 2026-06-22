@@ -1,0 +1,106 @@
+export type UserRole = "Admin" | "Manager" | "Sales" | "CS" | "Owner" | "Marketing";
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  password?: string;
+  role: UserRole;
+  phone: string;
+  avatar: string;
+  assignedProject?: string;
+  kpiTarget: {
+    calls: number;
+    surveys: number;
+    closings: number;
+    whatsappBlast: number;
+    postingSosmed: number;
+  };
+  status?: "active" | "inactive";
+  permissions?: string[];
+  createdAt?: string;
+  lastLogin?: string;
+  isDeleted?: boolean;
+}
+
+export interface UserActivityLog {
+  id: string;
+  userId: string;
+  userName: string;
+  action: string;
+  timestamp: string;
+  details: string;
+}
+
+export type LeadStatus =
+  | "Cold Leads"
+  | "Warm Leads"
+  | "Hot Leads"
+  | "Survey"
+  | "Negosiasi"
+  | "Booking"
+  | "Closing";
+
+export interface FollowUpHistory {
+  id: string;
+  date: string;
+  stage: number; // 1 to 14
+  note: string;
+  status: string;
+  type: "whatsapp" | "call" | "visit" | "system";
+  performedBy: string;
+}
+
+export interface Lead {
+  id: string;
+  nama: string;
+  nomorWa: string;
+  pekerjaan: string;
+  domisili: string;
+  email?: string;
+  namaProyek: string;
+  typeMinat: string;
+  sumberLeads: string;
+  pembayaran: "KPR" | "Cash Bertahap" | "Cash Keras";
+  status: LeadStatus;
+  kategoriLeads: "Database Baru" | "Database Lama" | "Walk-In" | "Event";
+  followUpStage: number; // 1-14
+  catatan: string;
+  assignedSalesId: string;
+  createdAt: string;
+  updatedAt: string;
+  lastFollowUpDate?: string;
+  nextFollowUpDate?: string;
+  followUpHistory: FollowUpHistory[];
+}
+
+export interface DailyActivity {
+  id: string;
+  salesId: string;
+  tanggal: string; // YYYY-MM-DD
+  kontenHarian: number;
+  listingAktif: number;
+  hunterIg: number;
+  hunterTiktok: number;
+  affiliateAgen: number;
+  referral: number;
+  fuDatabaseLama: number;
+  postingSosmed: number;
+  waBlast: number;
+  liveTiktok: number;
+}
+
+export interface PropertyProject {
+  id: string;
+  name: string;
+  location: string;
+  typeUnits: string[];
+  totalUnits: number;
+  unitAvailable: number;
+  unitBooking: number;
+  unitSold: number;
+  priceStart: number; // in IDR
+  priceListUrl: string;
+  marketingKitUrl: string;
+  description: string;
+}

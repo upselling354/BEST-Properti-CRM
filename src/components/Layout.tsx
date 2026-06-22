@@ -1,0 +1,123 @@
+import React, { useState } from "react";
+import { Sidebar } from "./Sidebar";
+import { Topbar } from "./Topbar";
+import { DashboardView } from "./DashboardView";
+import { LeadsManagementView } from "./LeadsManagementView";
+import { KanbanPipelineView } from "./KanbanPipelineView";
+import { ActivityMonitoringView } from "./ActivityMonitoringView";
+import { ProjectManagementView } from "./ProjectManagementView";
+import { ReportingView } from "./ReportingView";
+import { AiAssistantView } from "./AiAssistantView";
+import { SettingsView } from "./SettingsView";
+import { UserManagementView } from "./UserManagementView";
+import { LoginPage } from "./LoginPage";
+import { useCRM } from "../context/CRMContext";
+
+export const Layout: React.FC = () => {
+  const { currentUser } = useCRM();
+
+  // Navigation states
+  const [currentView, setView] = useState("dashboard");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    return typeof window !== "undefined" ? window.innerWidth < 1024 : true;
+  });
+
+  // Cross-tab deep linking trigger state for when a user clicks review on Dashboard Alert
+  const [selectedLeadExternal, setSelectedLeadExternal] = useState<any>(null);
+
+  const handleDeepLinkToLead = (lead: any) => {
+    setSelectedLeadExternal(lead);
+    setView("leads");
+  };
+
+  // Render proper child views based on active navigation id
+  const renderViewContent = () => {
+    switch (currentView) {
+      case "dashboard":
+        return (
+          <DashboardView 
+            setView={setView} 
+            setSelectedLead={setSelectedLeadExternal} 
+            onSelectLead={handleDeepLinkToLead} 
+          />
+        );
+      case "leads":
+        return (
+          <LeadsManagementView 
+            selectedLeadExternal={selectedLeadExternal} 
+            setSelectedLeadExternal={setSelectedLeadExternal} 
+          />
+        );
+      case "kanban":
+        return <KanbanPipelineView />;
+      case "activity":
+        return <ActivityMonitoringView />;
+      case "projects":
+        return <ProjectManagementView />;
+      case "reporting":
+      case "reporting-harian":
+      case "reporting-iklan":
+      case "reporting-bulanan":
+      case "reporting-sales":
+      case "reporting-export":
+        return <ReportingView initialSubView={currentView} setView={setView} />;
+      case "ai-assistant":
+        return <AiAssistantView />;
+      case "user-management":
+        return <UserManagementView />;
+      case "settings":
+        return <SettingsView />;
+      default:
+        return (
+          <DashboardView 
+            setView={setView} 
+            setSelectedLead={setSelectedLeadExternal} 
+            onSelectLead={handleDeepLinkToLead} 
+          />
+        );
+    }
+  };
+
+  // Render login screen if user is logged out
+  if (!currentUser) {
+    return <LoginPage />;
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 font-sans antialiased transition-colors duration-200 overflow-x-hidden">
+      
+      {/* Mobile Backdrop Overlay (Visible only below lg when sidebar is open) */}
+      {!sidebarCollapsed && (
+        <div 
+          onClick={() => setSidebarCollapsed(true)}
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 lg:hidden transition-all duration-350 cursor-pointer animate-fade-in"
+          id="sidebar-overlay"
+        />
+      )}
+
+      {/* Sidebar Navigation Drawer */}
+      <Sidebar 
+        currentView={currentView} 
+        setView={setView} 
+        collapsed={sidebarCollapsed} 
+        setCollapsed={setSidebarCollapsed} 
+      />
+
+      {/* Main Scaffold panel */}
+      <div 
+        className={`transition-all duration-300 min-h-screen flex flex-col pl-0 ${
+          sidebarCollapsed ? "lg:pl-20" : "lg:pl-64"
+        }`}
+      >
+        {/* Global Toolbar Header */}
+        <Topbar collapsed={sidebarCollapsed} setCollapsed={setSidebarCollapsed} />
+
+        {/* Primary Page Canvas (Fluid containers preventing page stretching!) */}
+        <main className="flex-1 p-4 sm:p-6 md:p-8 max-w-7xl w-full mx-auto space-y-6">
+          {renderViewContent()}
+        </main>
+      </div>
+
+    </div>
+  );
+};

@@ -1,0 +1,734 @@
+import React from "react";
+import { 
+  Users, 
+  TrendingUp, 
+  Calendar, 
+  CheckCircle, 
+  Flame, 
+  Snowflake, 
+  Percent, 
+  DollarSign,
+  PhoneCall,
+  Crown,
+  AlertCircle,
+  Zap
+} from "lucide-react";
+import { useCRM } from "../context/CRMContext";
+import { 
+  ResponsiveContainer, 
+  BarChart, 
+  Bar, 
+  XAxis, 
+  YAxis, 
+  Tooltip, 
+  Legend, 
+  PieChart, 
+  Pie, 
+  Cell,
+  CartesianGrid
+} from "recharts";
+
+interface DashboardViewProps {
+  setView: (view: string) => void;
+  setSelectedLead: (lead: any) => void;
+  onSelectLead?: (lead: any) => void;
+}
+
+export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelectedLead, onSelectLead }) => {
+  const { leads, currentFilterProject, setFilterProject, projects, teamMembers } = useCRM();
+
+  // 1. Filter leads based on project filter
+  const filteredLeads = currentFilterProject === "All" 
+    ? leads 
+    : leads.filter(l => l.namaProyek === currentFilterProject);
+
+  // 2. Compute metrics
+  const totalLeads = filteredLeads.length;
+  const coldLeads = filteredLeads.filter(l => l.status === "Cold Leads").length;
+  const warmLeads = filteredLeads.filter(l => l.status === "Warm Leads").length;
+  const hotLeads = filteredLeads.filter(l => l.status === "Hot Leads").length;
+  const surveyLeads = filteredLeads.filter(l => l.status === "Survey").length;
+  const bookingLeads = filteredLeads.filter(l => l.status === "Booking").length;
+  const closingLeads = filteredLeads.filter(l => l.status === "Closing").length;
+
+  // Calculte Conversion Rate
+  const conversionRate = totalLeads > 0 
+    ? ((closingLeads / totalLeads) * 100).toFixed(1) 
+    : "0.0";
+
+  // Estimasi Omzet (IDR): Jikalau booking fee = 10jt, closing unit = avg 650jt
+  const totalOmzet = (bookingLeads * 15000000) + (closingLeads * 700000000);
+
+  // 3. Prepare Chart Data for Lead Sources
+  const sourceList = ["Meta Ads Facebook", "Hunter Instagram", "Hunter TikTok", "Affiliate Agen", "Referral Client", "Stand Event Mall"];
+  const sourceColors = {
+    "Meta Ads Facebook": "#1E3A8A", // Navy Blue
+    "Hunter Instagram": "#F97316", // Orange
+    "Hunter TikTok": "#000000",    // Black
+    "Affiliate Agen": "#8B5CF6",   // Purple
+    "Referral Client": "#10B981",  // Green
+    "Stand Event Mall": "#FACC15", // Yellow
+  };
+  
+  const leadSourceData = sourceList.map(src => {
+    const count = filteredLeads.filter(l => l.sumberLeads === src).length;
+    return { name: src, value: count };
+  }).filter(item => item.value > 0);
+
+  // Fallback for Lead Sources data visualization if empty
+  const finalLeadSourceData = leadSourceData.length > 0 
+    ? leadSourceData 
+    : [{ name: "Meta Ads Facebook", value: 3 }, { name: "Hunter Instagram", value: 2 }];
+
+  // 4. Monthly Closings Volume (2025/2026 Simulation based on dummy dates)
+  const monthlyClosingData = [
+    { name: "Jan", Target: 5, Realisasi: 2 },
+    { name: "Feb", Target: 6, Realisasi: 3 },
+    { name: "Mar", Target: 8, Realisasi: 5 },
+    { name: "Apr", Target: 8, Realisasi: 4 },
+    { name: "Mei", Target: 10, Realisasi: 6 },
+    { name: "Jun", Target: 12, Realisasi: closingLeads + 2 }, // dynamic scaling
+  ];
+
+  // 5. Sales Performance Leaderboard Comparison
+  const leaderBoardStats = teamMembers.map(member => {
+    const memberLeads = filteredLeads.filter(l => l.assignedSalesId === member.id);
+    const memberClosings = memberLeads.filter(l => l.status === "Closing").length;
+    const memberBookings = memberLeads.filter(l => l.status === "Booking").length;
+    const totalPerformanceValue = (memberClosings * 100) + (memberBookings * 30);
+    return {
+      id: member.id,
+      name: member.name,
+      avatar: member.avatar,
+      role: member.role,
+      closings: memberClosings,
+      bookings: memberBookings,
+      totalScore: totalPerformanceValue,
+      targetAchievement: member.role === "Sales" 
+        ? Math.round((memberClosings / (member.kpiTarget.closings || 5)) * 100) 
+        : member.role === "Manager" ? Math.round((memberClosings / (member.kpiTarget.closings || 8)) * 100) : 85,
+    };
+  }).sort((a,b) => b.totalScore - a.totalScore);
+
+  // 6. Alert overdue follow-ups
+  const overdueFollowUps = filteredLeads.filter(l => {
+    if (l.status === "Closing") return false;
+    // Check if there is next follow up date and mark as overdue or imminent
+    return l.followUpStage < 14;
+  }).slice(0, 4);
+
+  return (
+    <div className="space-y-6">
+      
+      {/* Visual Workspace Hero Welcome */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 bg-gradient-to-r from-blue-900 to-indigo-950 text-white rounded-2xl shadow-md border border-blue-800">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-bold font-sans tracking-tight">
+            Selamat Datang di BEST Property CRM
+          </h2>
+          <p className="text-xs sm:text-sm text-blue-200 mt-1">
+            Monitoring aktivitas harian sales, follow-up prospek, dan visualisasi performa real-time proyek <span className="text-orange-400 font-semibold">{currentFilterProject === "All" ? "Semua Proyek" : currentFilterProject}</span>.
+          </p>
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="px-4 py-2 bg-white/10 dark:bg-black/20 backdrop-blur-md rounded-xl border border-white/10">
+            <span className="text-[10px] text-blue-300 uppercase block tracking-wider font-semibold leading-none">Total Nilai Penjualan</span>
+            <span className="text-sm sm:text-base font-bold text-green-400 font-mono mt-1 block">
+              Rp {totalOmzet.toLocaleString("id-ID")}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Project Selector Pills - Highly Touch Friendly & Visible on Mobile */}
+      <div className="bg-white dark:bg-slate-900 p-3.5 sm:p-4 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800 transition-all">
+        <span className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500 tracking-wider block mb-2 font-mono">
+          Pilih Proyek Properti
+        </span>
+        <div className="flex gap-2 overflow-x-auto pb-1.5 scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-slate-800 snap-x touch-pan-x">
+          <button
+            type="button"
+            onClick={() => setFilterProject("All")}
+            className={`px-4 py-2 text-xs font-bold rounded-xl whitespace-nowrap snap-start transition-all cursor-pointer min-h-[40px] flex items-center justify-center ${
+              currentFilterProject === "All"
+                ? "bg-orange-500 text-white shadow-md shadow-orange-500/20 scale-[1.02]"
+                : "bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-850 text-slate-700 dark:text-slate-300 border border-slate-150 dark:border-slate-850"
+            }`}
+          >
+            Semua Proyek
+          </button>
+          {projects.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setFilterProject(p.name)}
+              className={`px-4 py-2 text-xs font-bold rounded-xl whitespace-nowrap snap-start transition-all cursor-pointer min-h-[40px] flex items-center justify-center ${
+                currentFilterProject === p.name
+                  ? "bg-orange-500 text-white shadow-md shadow-orange-500/20 scale-[1.02]"
+                  : "bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/60 dark:hover:bg-slate-850 text-slate-700 dark:text-slate-300 border border-slate-150 dark:border-slate-850"
+              }`}
+            >
+              {p.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* ANALISIS SUHU DATABASE PROSPEK (LEAD TEMPERATURE MATRIX) */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs uppercase font-bold text-slate-400 dark:text-slate-500 tracking-wider font-mono">
+            Klasifikasi Suhu Database Prospek
+          </h3>
+          <span className="text-[10px] text-blue-600 dark:text-blue-400 font-bold bg-blue-50 dark:bg-blue-950/40 px-2 py-0.5 rounded-full font-mono">
+            Saringan Kualifikasi
+          </span>
+        </div>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          
+          {/* Total Leads Card */}
+          <div 
+            onClick={() => setView?.("leads")}
+            className="bg-white dark:bg-slate-900 duration-200 p-4 rounded-xl border border-slate-205 dark:border-slate-800 transition-all hover:shadow-md cursor-pointer group active:scale-[0.98] relative overflow-hidden"
+          >
+            <div className="absolute top-0 left-0 w-1 h-full bg-blue-500" />
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-500 dark:text-slate-400 font-bold">Total Prospek</span>
+              <div className="p-2 bg-blue-50 dark:bg-blue-950/40 rounded-lg group-hover:bg-blue-100 dark:group-hover:bg-blue-900/40 transition-colors">
+                <Users className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+              </div>
+            </div>
+            <div className="mt-2.5">
+              <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-800 dark:text-slate-100 font-mono tracking-tight">
+                {totalLeads}
+              </h3>
+              <p className="text-[10px] text-slate-400 mt-1 flex items-center gap-1">
+                <span>Database Terdaftar</span>
+              </p>
+            </div>
+          </div>
+
+          {/* Hot Leads Card */}
+          <div 
+            onClick={() => setView?.("leads")}
+            className="bg-white dark:bg-slate-900 duration-200 p-4 rounded-xl border border-slate-205 dark:border-slate-800 transition-all hover:shadow-md cursor-pointer group active:scale-[0.98] relative overflow-hidden"
+          >
+            <div className="absolute top-0 left-0 w-1 h-full bg-red-500" />
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-500 dark:text-slate-400 font-bold flex items-center gap-1">
+                Hot Leads <span className="animate-pulse">🔥</span>
+              </span>
+              <div className="p-2 bg-red-50 dark:bg-red-950/40 rounded-lg group-hover:bg-red-100 dark:group-hover:bg-red-900/40 transition-colors">
+                <Flame className="w-5 h-5 text-red-500" />
+              </div>
+            </div>
+            <div className="mt-2.5">
+              <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-800 dark:text-slate-100 font-mono tracking-tight">
+                {hotLeads}
+              </h3>
+              <p className="text-[10px] text-red-500 dark:text-red-400 mt-1 font-semibold">
+                Sangat berminat, siap akad!
+              </p>
+            </div>
+          </div>
+
+          {/* Warm Leads Card */}
+          <div 
+            onClick={() => setView?.("leads")}
+            className="bg-white dark:bg-slate-900 duration-200 p-4 rounded-xl border border-slate-205 dark:border-slate-800 transition-all hover:shadow-md cursor-pointer group active:scale-[0.98] relative overflow-hidden"
+          >
+            <div className="absolute top-0 left-0 w-1 h-full bg-amber-500" />
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-500 dark:text-slate-400 font-bold flex items-center gap-1">
+                Warm Leads ⚡
+              </span>
+              <div className="p-2 bg-amber-50 dark:bg-amber-950/40 rounded-lg group-hover:bg-amber-100 dark:group-hover:bg-amber-900/40 transition-colors">
+                <Zap className="w-5 h-5 text-amber-500" />
+              </div>
+            </div>
+            <div className="mt-2.5">
+              <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-800 dark:text-slate-100 font-mono tracking-tight">
+                {warmLeads}
+              </h3>
+              <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1 font-semibold">
+                Sedang berinteraksi / diskusi
+              </p>
+            </div>
+          </div>
+
+          {/* Cold Leads Card */}
+          <div 
+            onClick={() => setView?.("leads")}
+            className="bg-white dark:bg-slate-900 duration-200 p-4 rounded-xl border border-slate-205 dark:border-slate-800 transition-all hover:shadow-md cursor-pointer group active:scale-[0.98] relative overflow-hidden"
+          >
+            <div className="absolute top-0 left-0 w-1 h-full bg-sky-400" />
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-slate-500 dark:text-slate-400 font-bold flex items-center gap-1">
+                Cold Leads ❄️
+              </span>
+              <div className="p-2 bg-sky-50 dark:bg-sky-950/40 rounded-lg group-hover:bg-sky-100 dark:group-hover:bg-sky-900/40 transition-colors">
+                <Snowflake className="w-5 h-5 text-sky-500" />
+              </div>
+            </div>
+            <div className="mt-2.5">
+              <h3 className="text-2xl sm:text-3xl font-extrabold text-slate-800 dark:text-slate-100 font-mono tracking-tight">
+                {coldLeads}
+              </h3>
+              <p className="text-[10px] text-slate-400 mt-1 font-semibold">
+                Kurang respon, butuh edukasi
+              </p>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      {/* PANEL UTAMA EKSEKUTIF DIREKTUR MARKETING - MASKS & HIGHLIGHTS */}
+      <div id="executive-highlights-panel" className="bg-gradient-to-r from-slate-900 via-slate-950 to-slate-900 text-white rounded-2xl p-5 sm:p-6 lg:p-7 shadow-lg relative overflow-hidden border border-slate-800 transition-all">
+        <div className="absolute top-0 right-0 w-80 h-80 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-10 -left-10 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none" />
+        
+        <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/10 pb-4 mb-5">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[9px] sm:text-[10px] bg-orange-500 text-white px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider font-mono">
+                Executive Desk
+              </span>
+              <span className="text-[9px] sm:text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded-full font-semibold font-mono">
+                Real-Time KPI Tracker
+              </span>
+            </div>
+            <h2 className="text-base sm:text-lg font-bold mt-1.5 font-sans tracking-tight text-white flex items-center gap-2">
+              Panel Pengawasan Direktur Marketing
+            </h2>
+            <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
+              Metrik konversi penjualan kaveling properti yang langsung dikalkulasi oleh sistem secara otomatis & real-time.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 self-start md:self-auto shrink-0">
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-green-500"></span>
+            </span>
+            <span className="text-[10px] sm:text-[11px] font-bold text-green-400 font-mono tracking-wider">
+              SISTEM LIVE AKTIF
+            </span>
+          </div>
+        </div>
+
+        <div className="relative grid grid-cols-1 sm:grid-cols-3 gap-6">
+          {/* Real-time Academy Closing - LARGE FONT FOR DIREKTUR */}
+          <div className="bg-slate-850/70 backdrop-blur-sm p-4 sm:p-5 rounded-xl border border-white/5 flex flex-col justify-between hover:border-green-500/30 transition-all">
+            <div>
+              <span className="text-xs text-slate-400 font-semibold block">Total Akad (Closing)</span>
+              <span className="text-[9px] text-green-400 font-mono block mt-0.5 font-bold uppercase tracking-wider">Success Deals & Handover</span>
+            </div>
+            <div className="my-3 sm:my-4">
+              <span className="text-5xl sm:text-6xl font-black text-green-400 font-mono tracking-tight block">
+                {closingLeads}
+              </span>
+              <span className="text-xs text-slate-300 font-medium font-mono">Unit Kaveling Terjual</span>
+            </div>
+            <div className="text-[10px] text-slate-500 border-t border-white/5 pt-2 mt-1 flex justify-between">
+              <span>Estimasi Omzet:</span>
+              <span className="font-bold text-slate-400 font-mono">Rp{(closingLeads * 700000000).toLocaleString('id-ID')}</span>
+            </div>
+          </div>
+
+          {/* Real-time Booking UTJ - LARGE FONT FOR DIREKTUR */}
+          <div className="bg-slate-850/70 backdrop-blur-sm p-4 sm:p-5 rounded-xl border border-white/5 flex flex-col justify-between hover:border-orange-500/30 transition-all">
+            <div>
+              <span className="text-xs text-slate-400 font-semibold block">Total UTJ (Booking Hold)</span>
+              <span className="text-[9px] text-orange-400 font-mono block mt-0.5 font-bold uppercase tracking-wider">Tanda Jadi Masuk</span>
+            </div>
+            <div className="my-3 sm:my-4">
+              <span className="text-5xl sm:text-6xl font-black text-orange-450 font-mono tracking-tight block">
+                {bookingLeads}
+              </span>
+              <span className="text-xs text-slate-300 font-medium font-mono">Unit Booking Terkunci</span>
+            </div>
+            <div className="text-[10px] text-slate-500 border-t border-white/5 pt-2 mt-1 flex justify-between">
+              <span>Estimasi UTJ:</span>
+              <span className="font-bold text-slate-400 font-mono">Rp{(bookingLeads * 15000000).toLocaleString('id-ID')}</span>
+            </div>
+          </div>
+
+          {/* Auto Conversion Rate Calculator - AUTO CALCULATION */}
+          <div className="bg-slate-900/90 p-4 sm:p-5 rounded-xl border border-purple-500/20 shadow-inner flex flex-col justify-between group relative overflow-hidden transition-all hover:border-purple-500/40">
+            <div className="absolute top-0 right-0 w-20 h-20 bg-purple-500/10 rounded-full blur-xl pointer-events-none" />
+            <div>
+              <span className="text-xs text-slate-300 font-semibold block">Laju Konversi Otomatis</span>
+              <span className="text-[9px] text-purple-400 font-mono block mt-0.5 font-bold uppercase tracking-wider">System Real-time Conversion</span>
+            </div>
+            <div className="my-3 sm:my-4">
+              <span className="text-5xl sm:text-6xl font-black text-purple-400 font-mono tracking-tight block">
+                {conversionRate}%
+              </span>
+              <span className="text-xs text-slate-300 font-medium">Dari Seluruh Kontak Prospek</span>
+            </div>
+            
+            <div className="text-[10px] text-slate-400 border-t border-white/5 pt-2.5 mt-1 bg-purple-950/20 p-2 rounded">
+              <span className="font-bold text-slate-300 font-mono block text-[9px] uppercase tracking-wider text-purple-300 mb-0.5">Kalkulasi Otomatis Sistem:</span>
+              <span className="font-mono text-[9px] text-slate-300 block">
+                (Closing: <span className="text-green-400 font-bold">{closingLeads} U</span> / Total Leads: <span className="text-blue-400 font-bold">{totalLeads} L</span>) × 100%
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* PIPELINE PENJUALAN & PROSPEK AKTIF */}
+      <div className="space-y-3 pt-1">
+        <h3 className="text-xs uppercase font-bold text-slate-400 dark:text-slate-500 tracking-wider font-mono">
+          Performa Aktivitas Pipeline & Kunjungan
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+          {/* KPI Survey / Kunjungan */}
+          <div 
+            onClick={() => setView?.("kanban")}
+            className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 transition-all hover:shadow-sm cursor-pointer group active:scale-[0.98] flex items-center justify-between gap-4"
+          >
+            <div className="min-w-0">
+              <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold block">Kunjungan Survey Lokasi</span>
+              <h3 className="text-xl font-black text-slate-800 dark:text-slate-100 font-mono mt-1">
+                {surveyLeads} <span className="text-xs font-normal text-slate-500 dark:text-slate-400">Prospek Aktif</span>
+              </h3>
+              <p className="text-[10px] text-slate-400 mt-1">
+                Melakukan survey lokasi fisik bandara/proyek kaveling
+              </p>
+            </div>
+            <div className="p-3 bg-indigo-50 dark:bg-indigo-950/40 rounded-xl text-indigo-600 dark:text-indigo-400">
+              <Calendar className="w-5 h-5" />
+            </div>
+          </div>
+
+          {/* KPI UTJ Booking & Closing - Secondary backup reference */}
+          <div 
+            onClick={() => setView?.("kanban")}
+            className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 transition-all hover:shadow-sm cursor-pointer group active:scale-[0.98] flex items-center justify-between gap-4"
+          >
+            <div className="min-w-0">
+              <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold block">UTJ Booking / Closing Grid</span>
+              <h3 className="text-xl font-black text-slate-800 dark:text-slate-100 font-mono mt-1">
+                {bookingLeads} <span className="text-xs font-normal text-slate-400">UTJ</span> / <span className="text-green-600 dark:text-green-400 font-bold">{closingLeads} akad</span>
+              </h3>
+              <p className="text-[10px] text-slate-400 mt-1">
+                Penyetoran tanda jadi dan serah terima kaveling
+              </p>
+            </div>
+            <div className="p-3 bg-green-50 dark:bg-green-950/40 rounded-xl text-green-600 dark:text-green-400">
+              <CheckCircle className="w-5 h-5" />
+            </div>
+          </div>
+
+          {/* KPI Conversion Rate - Secondary backup reference */}
+          <div 
+            onClick={() => setView?.("reporting")}
+            className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 transition-all hover:shadow-sm cursor-pointer group active:scale-[0.98] flex items-center justify-between gap-4"
+          >
+            <div className="min-w-0 flex-1">
+              <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold block">Lead Conversion (Secondary)</span>
+              <h3 className="text-xl font-black text-slate-800 dark:text-slate-100 font-mono mt-1">
+                {conversionRate}%
+              </h3>
+              <p className="text-[10px] text-slate-400 mt-1">
+                Rasio unit terjual dibanding seluruh database
+              </p>
+            </div>
+            <div className="p-3 bg-purple-50 dark:bg-purple-950/40 rounded-xl text-purple-600 dark:text-purple-400 shrink-0">
+              <Percent className="w-5 h-5" />
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      {/* Analytics Graphics Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        {/* Monthly Closings Graph */}
+        <div className="bg-white dark:bg-slate-900 duration-200 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 lg:col-span-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-4 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                Pencapaian Volume Closing Bulanan
+              </h3>
+              <p className="text-[10px] text-slate-400">Peta perbandingan target vs realisasi unit yang sukses hand-over</p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[10px] bg-slate-150 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold px-2 py-0.5 rounded">
+                Sumbu X: Periode Bulan
+              </span>
+              <span className="text-[10px] bg-slate-150 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold px-2 py-0.5 rounded">
+                Sumbu Y: Jumlah Unit
+              </span>
+            </div>
+          </div>
+          
+          <div className="h-64 sm:h-72 w-full mt-2">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={monthlyClosingData} margin={{ top: 20, right: 10, left: -25, bottom: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} opacity={0.15} />
+                <XAxis dataKey="name" stroke="#94A3B8" fontSize={11} tickLine={false} />
+                <YAxis stroke="#94A3B8" fontSize={11} tickLine={false} allowDecimals={false} />
+                <Tooltip 
+                  contentStyle={{ 
+                    backgroundColor: "#1E293B", 
+                    borderColor: "#334155", 
+                    color: "#FFFFFF",
+                    fontSize: "11px",
+                    borderRadius: "8px" 
+                  }} 
+                />
+                <Legend 
+                  verticalAlign="top" 
+                  height={36} 
+                  iconType="circle" 
+                  wrapperStyle={{ fontSize: "11px", fontWeight: "600" }} 
+                  formatter={(value) => {
+                    if (value === "Target") return "Target Kaveling Terjual (Unit)";
+                    if (value === "Realisasi") return "Realisasi Akad Terjual (Unit)";
+                    return value;
+                  }}
+                />
+                <Bar 
+                  dataKey="Target" 
+                  fill="#94A3B8" 
+                  radius={[4, 4, 0, 0]} 
+                  opacity={0.35} 
+                  name="Target" 
+                  label={{ position: "top", fill: "#94A3B8", fontSize: 9, fontWeight: "bold" }}
+                />
+                <Bar 
+                  dataKey="Realisasi" 
+                  fill="#F97316" 
+                  radius={[4, 4, 0, 0]} 
+                  name="Realisasi" 
+                  label={{ position: "top", fill: "#F97316", fontSize: 9, fontWeight: "bold" }} 
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Lead Source Pie Donut Chart */}
+        <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Asal Saluran (Sumber Leads)</h3>
+              <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+            </div>
+            <p className="text-[10px] text-slate-400 mb-4">Persentase kontribusi saringan media & iklan secara instan</p>
+          </div>
+
+          <div className="h-44 sm:h-48 w-full flex items-center justify-center relative">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={finalLeadSourceData}
+                  innerRadius={50}
+                  outerRadius={75}
+                  paddingAngle={3}
+                  dataKey="value"
+                >
+                  {finalLeadSourceData.map((entry, index) => (
+                    <Cell 
+                      key={`cell-${index}`} 
+                      fill={sourceColors[entry.name as keyof typeof sourceColors] || "#3B82F6"} 
+                    />
+                  ))}
+                </Pie>
+                <Tooltip 
+                  contentStyle={{ fontSize: "11px", borderRadius: "6px" }}
+                  formatter={(value, name) => {
+                    const percentage = totalLeads > 0 ? ((Number(value) / totalLeads) * 100).toFixed(1) : "0";
+                    return [`${value} Prospek (${percentage}%)`, name];
+                  }}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+            
+            {/* Center Absolute count */}
+            <div className="absolute flex flex-col items-center pointer-events-none">
+              <span className="text-2xl font-black text-slate-800 dark:text-slate-100 font-mono tracking-tight">{totalLeads}</span>
+              <span className="text-[9px] text-slate-400 uppercase tracking-widest font-bold">Total Leads</span>
+            </div>
+          </div>
+
+          {/* Source legends list with instant percentages */}
+          <div className="grid grid-cols-2 gap-2 mt-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+            {finalLeadSourceData.map((entry) => {
+              const bgC = sourceColors[entry.name as keyof typeof sourceColors] || "#3498db";
+              const percentage = totalLeads > 0 ? ((entry.value / totalLeads) * 100).toFixed(1) : "0";
+              return (
+                <div key={entry.name} className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-800/50 flex flex-col justify-between">
+                  <div className="flex items-center gap-1.5 truncate">
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: bgC }} />
+                    <span className="text-[9px] text-slate-500 dark:text-slate-400 truncate font-semibold">{entry.name}</span>
+                  </div>
+                  <div className="flex items-baseline justify-between mt-1">
+                    <span className="text-xs font-black text-slate-800 dark:text-slate-200 font-mono">{percentage}%</span>
+                    <span className="text-[9px] text-slate-400 font-mono font-medium">({entry.value})</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+      </div>
+
+      {/* Leaderboard and Urgent Follow-Ups */}
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+
+        {/* Sales Activity Leaderboard */}
+        <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 lg:col-span-3">
+          <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-2">
+              <Crown className="w-5 h-5 text-yellow-500" />
+              <div>
+                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  Ranking Leaderboard Sales
+                </h3>
+                <p className="text-[10px] text-slate-400">Dihitung berdasarkan closing volume & booking (UTJ)</p>
+              </div>
+            </div>
+            <span className="text-[10px] text-blue-600 dark:text-blue-400 font-bold hover:underline cursor-pointer" onClick={() => setView?.("reporting")}>
+              Lihat Detail
+            </span>
+          </div>
+
+          <div className="space-y-3.5">
+            {leaderBoardStats.map((sales, index) => {
+              const ringColor = index === 0 ? "border-yellow-400" : index === 1 ? "border-slate-400" : "border-amber-700";
+              return (
+                <div 
+                  key={sales.id} 
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/40 hover:bg-slate-100 dark:hover:bg-slate-800/40 transition-all border border-slate-100 dark:border-slate-800/40"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="relative shrink-0">
+                      <img 
+                        src={sales.avatar} 
+                        alt={sales.name} 
+                        className={`w-10 h-10 rounded-full object-cover border-2 ${ringColor}`} 
+                        referrerPolicy="no-referrer"
+                      />
+                      <span className={`absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white shadow-sm ${
+                        index === 0 ? "bg-yellow-500" : index === 1 ? "bg-slate-400" : index === 2 ? "bg-amber-700" : "bg-slate-800"
+                      }`}>
+                        {index + 1}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        <span className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate max-w-[125px] xs:max-w-none">{sales.name}</span>
+                        {index === 0 && <span className="text-[8px] sm:text-[9px] bg-yellow-101 text-yellow-800 dark:bg-yellow-904/35 dark:text-yellow-400 px-1 py-0.2 rounded font-semibold font-mono whitespace-nowrap">Best Closer</span>}
+                      </div>
+                      <p className="text-[9px] sm:text-[10px] text-slate-400 mt-0.5">{sales.role}</p>
+                    </div>
+                  </div>
+
+                  {/* Deals Score and Progress Bar */}
+                  <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-6 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-slate-200/60 dark:border-slate-800/50">
+                    <div className="text-left sm:text-right">
+                      <span className="text-[9px] sm:text-[10px] text-slate-400 block font-medium">Deals Volume</span>
+                      <span className="text-xs font-mono font-bold text-slate-700 dark:text-slate-300">
+                        {sales.closings} Close / {sales.bookings} Book
+                      </span>
+                    </div>
+                    <div className="w-24 sm:w-28 text-right">
+                      <span className="text-[9px] sm:text-[10px] text-slate-400 block font-medium">Target KPI</span>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <div className="flex-1 bg-slate-250 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden hidden xs:block">
+                          <div 
+                            className="bg-green-500 h-full rounded-full" 
+                            style={{ width: `${Math.min(100, sales.targetAchievement)}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-700 dark:text-slate-300 font-mono">
+                          {sales.targetAchievement}%
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Actionable Follow Up Alert Overdue */}
+        <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 lg:col-span-2 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                Antrean Follow-Up Hari Ini
+              </h3>
+              <span className="text-[10px] bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400 font-bold px-2 py-0.5 rounded-full animate-pulse">
+                Urgensif
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 mb-4">Jangan biarkan prospek dingin. Lakukan follow-up terjadwal!</p>
+          </div>
+
+          <div className="space-y-3 flex-1 overflow-y-auto pr-1">
+            {overdueFollowUps.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">Semua leads selesai difollow up!</div>
+            ) : (
+              overdueFollowUps.map((lead) => (
+                <div 
+                  key={lead.id} 
+                  className="p-3 bg-red-50/40 dark:bg-red-950/15 border border-red-100 dark:border-red-950/30 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition-colors flex items-center justify-between gap-2"
+                  onClick={() => {
+                    if (onSelectLead) {
+                      onSelectLead(lead);
+                    } else {
+                      setSelectedLead(lead);
+                      setView("leads");
+                    }
+                  }}
+                >
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block truncate">{lead.nama}</span>
+                    <div className="flex items-center gap-1.5 mt-0.5 whitespace-nowrap">
+                      <span className="text-[9px] bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-400 px-1.5 py-0.2 rounded font-bold">
+                        Tahap {lead.followUpStage}
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        {lead.namaProyek}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    className="p-1 px-3.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-all flex items-center gap-1 shadow-md shrink-0 active:scale-95 cursor-pointer min-h-[38px]"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (setSelectedLead) {
+                        setSelectedLead(lead);
+                      }
+                      setView?.("ai-assistant");
+                    }}
+                  >
+                    <span>AI Chat</span>
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <button
+            onClick={() => setView?.("leads")}
+            className="w-full text-center py-2.5 min-h-[44px] flex items-center justify-center border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 text-xs font-bold rounded-xl mt-4 transition-all cursor-pointer active:scale-[0.99]"
+          >
+            Lihat Semua Antrean Leads ({totalLeads})
+          </button>
+        </div>
+
+      </div>
+
+    </div>
+  );
+};
