@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog } from "../types";
+import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance } from "../types";
 import { initialLeads, initialActivities, initialProjects, initialTeamMembers } from "../dummyData";
 
 interface CRMContextType {
@@ -37,6 +37,10 @@ interface CRMContextType {
   addProject: (project: PropertyProject) => void;
   deleteProject: (id: string) => void;
   updateProject: (project: PropertyProject) => void;
+  attendances: Attendance[];
+  checkIn: (selfieBase64: string, gpsString: string, delayLabel?: "Hadir" | "Terlambat") => void;
+  checkOut: (gpsString: string, leadsFollowUp: number, surveyCount: number, bookingCount: number, catatanAktivitas: string) => void;
+  submitLeaveRecord: (salesId: string, salesName: string, date: string, type: "Sakit" | "Izin", note: string) => void;
   dailyTargets: {
     waBlast: number;
     hunterIg: number;
@@ -730,6 +734,187 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  const [attendances, setAttendances] = useState<Attendance[]>(() => {
+    const saved = localStorage.getItem("best_crm_attendances");
+    if (saved) return JSON.parse(saved);
+    return [
+      {
+        id: "att-1",
+        salesId: "user-2",
+        salesName: "Adit Nugroho",
+        tanggal: "2026-06-20",
+        checkInTime: "08:14:20",
+        checkInGPS: "-7.75111, 110.37220 (Showroom Sleman)",
+        checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
+        checkOutTime: "17:15:00",
+        checkOutGPS: "-7.75120, 110.37250 (Showroom Sleman)",
+        status: "Hadir",
+        leadsFollowUp: 35,
+        surveyCount: 2,
+        bookingCount: 1,
+        catatanAktivitas: "Pendampingan survey Budi Santoso berjalan lancar, dilanjut follow up leads Facebook Ads harian."
+      },
+      {
+        id: "att-2",
+        salesId: "user-3",
+        salesName: "Sheli Clarissa",
+        tanggal: "2026-06-20",
+        checkInTime: "08:25:12",
+        checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+        checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+        checkOutTime: "17:05:00",
+        checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+        status: "Hadir",
+        leadsFollowUp: 45,
+        surveyCount: 0,
+        bookingCount: 0,
+        catatanAktivitas: "Follow up database lama lewat WA blast, kirim promo subsidi DP 0%."
+      },
+      {
+        id: "att-3",
+        salesId: "user-2",
+        salesName: "Adit Nugroho",
+        tanggal: "2026-06-21",
+        checkInTime: "08:48:33",
+        checkInGPS: "-7.75151, 110.37190 (Showroom Sleman)",
+        checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
+        checkOutTime: "17:30:00",
+        checkOutGPS: "-7.75160, 110.37210 (Showroom Sleman)",
+        status: "Terlambat",
+        leadsFollowUp: 28,
+        surveyCount: 1,
+        bookingCount: 0,
+        catatanAktivitas: "Survey lokasi dengan Dr. Dewi. Terlambat bbrp menit ke kantor karena macet parah di Ringroad utara."
+      },
+      {
+        id: "att-4",
+        salesId: "user-3",
+        salesName: "Sheli Clarissa",
+        tanggal: "2026-06-21",
+        checkInTime: "08:12:10",
+        checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+        checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+        checkOutTime: "17:00:20",
+        checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+        status: "Hadir",
+        leadsFollowUp: 50,
+        surveyCount: 0,
+        bookingCount: 0,
+        catatanAktivitas: "Fokus input database prospek baru dari event mall pameran mingguan."
+      },
+      {
+        id: "att-5",
+        salesId: "user-3",
+        salesName: "Sheli Clarissa",
+        tanggal: "2026-06-22",
+        checkInTime: "08:15:30",
+        checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+        checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+        status: "Hadir"
+      }
+    ];
+  });
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_attendances", JSON.stringify(attendances));
+  }, [attendances]);
+
+  const checkIn = (selfieBase64: string, gpsString: string, delayLabel?: "Hadir" | "Terlambat") => {
+    if (!currentUser) return;
+    const now = new Date();
+    const todayStr = now.toISOString().split("T")[0];
+    const timeStr = now.toLocaleTimeString("id-ID", { hour12: false });
+    
+    const exists = attendances.some(att => att.salesId === currentUser.id && att.tanggal === todayStr);
+    if (exists) return;
+
+    let status: "Hadir" | "Terlambat" = "Hadir";
+    if (delayLabel) {
+      status = delayLabel;
+    } else {
+      const [hours, minutes] = timeStr.split(":").map(Number);
+      if (hours > 8 || (hours === 8 && minutes > 30)) {
+        status = "Terlambat";
+      }
+    }
+
+    const newRecord: Attendance = {
+      id: "att-" + Date.now(),
+      salesId: currentUser.id,
+      salesName: currentUser.name,
+      tanggal: todayStr,
+      checkInTime: timeStr,
+      checkInGPS: gpsString || "Lokasi tersimpan otomatis (-7.7511, 110.3722)",
+      checkInSelfie: selfieBase64 || currentUser.avatar,
+      status: status
+    };
+
+    setAttendances(prev => [newRecord, ...prev]);
+    addActivityLog(
+      currentUser.id,
+      currentUser.name,
+      "Absen Masuk (Check-In)",
+      `Melakukan presensi masuk pada pukul ${timeStr} dengan status keaktifan ${status}`
+    );
+  };
+
+  const checkOut = (gpsString: string, leadsFollowUp: number, surveyCount: number, bookingCount: number, catatanAktivitas: string) => {
+    if (!currentUser) return;
+    const now = new Date();
+    const todayStr = now.toISOString().split("T")[0];
+    const timeStr = now.toLocaleTimeString("id-ID", { hour12: false });
+
+    setAttendances(prev => prev.map(att => {
+      if (att.salesId === currentUser.id && att.tanggal === todayStr) {
+        return {
+          ...att,
+          checkOutTime: timeStr,
+          checkOutGPS: gpsString || "Lokasi tersimpan otomatis (-7.7512, 110.3725)",
+          leadsFollowUp,
+          surveyCount,
+          bookingCount,
+          catatanAktivitas
+        };
+      }
+      return att;
+    }));
+
+    addActivityLog(
+      currentUser.id,
+      currentUser.name,
+      "Absen Pulang (Check-Out)",
+      `Melakukan rekap akhir hari: follow-up<sup>${leadsFollowUp}</sup>, survey<sup>${surveyCount}</sup>, booking<sup>${bookingCount}</sup>`
+    );
+  };
+
+  const submitLeaveRecord = (salesId: string, salesName: string, date: string, type: "Sakit" | "Izin", note: string) => {
+    const existsIndex = attendances.findIndex(att => att.salesId === salesId && att.tanggal === date);
+    
+    const leaveRecord: Attendance = {
+      id: "att-" + Date.now(),
+      salesId,
+      salesName,
+      tanggal: date,
+      checkInTime: "--:--:--",
+      checkInGPS: "Izin Resmi " + type,
+      status: type,
+      catatanAktivitas: note
+    };
+
+    if (existsIndex >= 0) {
+      setAttendances(prev => prev.map((att, i) => i === existsIndex ? leaveRecord : att));
+    } else {
+      setAttendances(prev => [leaveRecord, ...prev]);
+    }
+
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      `Input Izin/Sakit (${type})`,
+      `Mencatat izin ${type} untuk sales ${salesName} pada tanggal ${date}`
+    );
+  };
+
   const toggleDarkMode = () => {
     setIsDarkMode((prev) => !prev);
   };
@@ -783,6 +968,10 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateDailyTargets,
         kpiWeights,
         updateKpiWeights,
+        attendances,
+        checkIn,
+        checkOut,
+        submitLeaveRecord,
       }}
     >
       {children}

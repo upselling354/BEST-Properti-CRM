@@ -104,3 +104,23 @@ export interface PropertyProject {
   marketingKitUrl: string;
   description: string;
 }
+
+export interface Attendance {
+  id: string;
+  salesId: string;
+  salesName: string;
+  tanggal: string; // YYYY-MM-DD
+  checkInTime: string; // HH:mm:ss
+  checkInGPS?: string; // Coordinates or location name
+  checkInSelfie?: string; // Base64 data URL
+  checkOutTime?: string; // HH:mm:ss
+  checkOutGPS?: string;
+  catatanAktivitas?: string;
+  status: "Hadir" | "Terlambat" | "Sakit" | "Izin" | "Alpa";
+  
+  // Daily Activities captured upon check-out
+  leadsFollowUp?: number;
+  surveyCount?: number;
+  bookingCount?: number;
+}
+

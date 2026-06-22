@@ -10,6 +10,7 @@ import { ReportingView } from "./ReportingView";
 import { AiAssistantView } from "./AiAssistantView";
 import { SettingsView } from "./SettingsView";
 import { UserManagementView } from "./UserManagementView";
+import { AttendanceView } from "./AttendanceView";
 import { LoginPage } from "./LoginPage";
 import { useCRM } from "../context/CRMContext";
 
@@ -50,6 +51,8 @@ export const Layout: React.FC = () => {
         );
       case "kanban":
         return <KanbanPipelineView />;
+      case "absensi":
+        return <AttendanceView />;
       case "activity":
         return <ActivityMonitoringView />;
       case "projects":
