@@ -56,6 +56,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   const [statusFilter, setStatusFilter] = useState("All");
   const [sourceFilter, setSourceFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
+  const [salesFilter, setSalesFilter] = useState("All");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [showExportDropdown, setShowExportDropdown] = useState(false);
@@ -343,6 +344,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     const matchesStatus = statusFilter === "All" || lead.status === statusFilter;
     const matchesSource = sourceFilter === "All" || lead.sumberLeads === sourceFilter;
     const matchesCategory = categoryFilter === "All" || lead.kategoriLeads === categoryFilter;
+    const matchesSales = salesFilter === "All" || lead.assignedSalesId === salesFilter;
 
     // 4. Date Range filter (using lead.createdAt)
     const matchesDateRange = (() => {
@@ -355,7 +357,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       return true;
     })();
 
-    return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesDateRange;
+    return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesSales && matchesDateRange;
   });
 
   // Handlers for Add modal
@@ -644,6 +646,24 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               <option value="Database Lama">Database Lama</option>
               <option value="Walk-In">Walk-In</option>
               <option value="Event">Event</option>
+            </select>
+          </div>
+
+          {/* Sales filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
+            <UserCheck className="w-3 h-3 text-orange-500 shrink-0" />
+            <span>Sales:</span>
+            <select
+              value={salesFilter}
+              onChange={(e) => setSalesFilter(e.target.value)}
+              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer animate-none"
+            >
+              <option value="All">Semua Sales</option>
+              {teamMembers.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.name}
+                </option>
+              ))}
             </select>
           </div>
 

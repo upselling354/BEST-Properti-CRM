@@ -29,11 +29,14 @@ export const KanbanPipelineView: React.FC = () => {
 
   // Drag and drop state
   const [draggedLeadId, setDraggedLeadId] = useState<string | null>(null);
+  const [salesFilter, setSalesFilter] = useState("All");
 
-  // Filter leads by global project filter
-  const filteredLeads = currentFilterProject === "All"
-    ? leads
-    : leads.filter(l => l.namaProyek === currentFilterProject);
+  // Filter leads by global project filter and sales filter
+  const filteredLeads = leads.filter(l => {
+    const matchesProj = currentFilterProject === "All" || l.namaProyek === currentFilterProject;
+    const matchesSales = salesFilter === "All" || l.assignedSalesId === salesFilter;
+    return matchesProj && matchesSales;
+  });
 
   const handleDragStart = (leadId: string) => {
     setDraggedLeadId(leadId);
@@ -96,10 +99,30 @@ export const KanbanPipelineView: React.FC = () => {
           </p>
         </div>
         
-        {/* Helper info badge */}
-        <span className="text-[10px] bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-semibold px-2.5 py-1 rounded-lg border border-blue-200 dark:border-blue-800">
-          Proyek Terfilter: <strong className="text-blue-900 dark:text-blue-100">{currentFilterProject === "All" ? "Semua Proyek" : currentFilterProject}</strong>
-        </span>
+        {/* Helper info badge & sales filter */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Sales Filter dropdown */}
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 font-medium font-sans">
+            <UserCheck className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+            <span>Sales:</span>
+            <select
+              value={salesFilter}
+              onChange={(e) => setSalesFilter(e.target.value)}
+              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer text-xs"
+            >
+              <option value="All">Semua Sales</option>
+              {teamMembers.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <span className="text-[10px] bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-semibold px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800">
+            Proyek Terfilter: <strong className="text-blue-900 dark:text-blue-100">{currentFilterProject === "All" ? "Semua Proyek" : currentFilterProject}</strong>
+          </span>
+        </div>
       </div>
 
       {/* Kanban Board Container scrollable horizontally on smaller screens */}
