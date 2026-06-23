@@ -1,5 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, getDocFromServer } from "firebase/firestore";
+import { getAuth } from "firebase/auth";
 
 const firebaseConfig = {
   projectId: "citric-zepplin-8tj8l",
@@ -18,6 +19,9 @@ const databaseId = "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647";
 export const db = databaseId 
   ? getFirestore(app, databaseId) 
   : getFirestore(app);
+
+// Initialize Firebase Authentication
+export const auth = getAuth(app);
 
 // Connectivity validation
 async function testConnection() {

@@ -67,7 +67,7 @@ export const LoginPage: React.FC = () => {
     setError(null);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) {
       setError("Email dan kata sandi wajib diisi!");
@@ -77,15 +77,16 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
     setError(null);
 
-    // Simulate database lookup network latency for realism and visual beauty
-    setTimeout(() => {
-      const result = login(email, password);
+    try {
+      const result = await login(email, password);
       setIsLoading(false);
-      
       if (!result.success) {
         setError(result.error || "Gagal masuk. Silakan coba kembali.");
       }
-    }, 850);
+    } catch (err: any) {
+      setIsLoading(false);
+      setError(err instanceof Error ? err.message : "Terjadi kesalahan tidak terduga.");
+    }
   };
 
   const handleRegisterSubmit = (e: React.FormEvent) => {
