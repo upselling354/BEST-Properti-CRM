@@ -500,6 +500,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newLead: Lead = {
       ...newLeadData,
       id: "lead-" + Date.now(),
+      inputtedBySalesId: currentUser?.id || "system",
+      inputtedBySalesName: currentUser?.name || "System",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       followUpHistory: [

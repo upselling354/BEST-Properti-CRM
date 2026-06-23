@@ -326,6 +326,10 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
 
       const catatan = getFileCellValue("catatan") || "-";
 
+      const assignedSalesIdByRole = (currentUser?.role === "Sales")
+        ? currentUser.id
+        : (teamMembers.find(m => m.role === "Sales")?.id || "member-1");
+
       const mappedLead = {
         index: idx + 1,
         nama: rawNama || `Prospect Tanpa Nama ${idx + 1}`,
@@ -341,7 +345,9 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
         status,
         followUpStage: 1,
         catatan,
-        assignedSalesId: teamMembers.find(m => m.role === "Sales")?.id || "member-1"
+        assignedSalesId: assignedSalesIdByRole,
+        inputtedBySalesId: currentUser?.id || "system",
+        inputtedBySalesName: currentUser?.name || "System Importer"
       };
 
       if (!rawWa || cleanPhone.length < 8) {
@@ -392,6 +398,8 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
         followUpStage: 1,
         catatan: row.catatan,
         assignedSalesId: row.assignedSalesId,
+        inputtedBySalesId: row.inputtedBySalesId || "system",
+        inputtedBySalesName: row.inputtedBySalesName || "System Importer",
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         followUpHistory: [
@@ -431,6 +439,8 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
           followUpStage: 1,
           catatan: row.catatan,
           assignedSalesId: row.assignedSalesId,
+          inputtedBySalesId: row.inputtedBySalesId || "system",
+          inputtedBySalesName: row.inputtedBySalesName || "System Importer",
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
           followUpHistory: [

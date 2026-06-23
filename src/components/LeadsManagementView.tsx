@@ -333,6 +333,11 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
   // Filter logic
   const filteredList = leads.filter((lead) => {
+    // If current logged-in user is a Sales agent, restrict to only their assigned leads
+    if (currentUser?.role === "Sales" && lead.assignedSalesId !== currentUser?.id) {
+      return false;
+    }
+
     // 1. Text Search matches
     const searchString = `${lead.nama} ${lead.nomorWa} ${lead.domisili} ${lead.pekerjaan}`.toLowerCase();
     const matchesSearch = searchString.includes(searchTerm.toLowerCase());
@@ -344,7 +349,9 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     const matchesStatus = statusFilter === "All" || lead.status === statusFilter;
     const matchesSource = sourceFilter === "All" || lead.sumberLeads === sourceFilter;
     const matchesCategory = categoryFilter === "All" || lead.kategoriLeads === categoryFilter;
-    const matchesSales = salesFilter === "All" || lead.assignedSalesId === salesFilter;
+    const matchesSales = currentUser?.role === "Sales"
+      ? true
+      : (salesFilter === "All" || lead.assignedSalesId === salesFilter);
 
     // 4. Date Range filter (using lead.createdAt)
     const matchesDateRange = (() => {
@@ -369,10 +376,14 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     const selectedProj = projects.find(p => p.name === newLead.namaProyek);
     const resolvedType = newLead.typeMinat || (selectedProj ? selectedProj.typeUnits[0] : "Standard");
 
+    const finalAssignedSalesId = currentUser?.role === "Sales"
+      ? currentUser.id
+      : (newLead.assignedSalesId || (teamMembers.find(m => m.role === "Sales")?.id || "member-1"));
+
     addLead({
       ...newLead,
       typeMinat: resolvedType,
-      assignedSalesId: newLead.assignedSalesId || teamMembers[1].id, // Default to Adit Nugroho if unspecified
+      assignedSalesId: finalAssignedSalesId,
     });
 
     // Reset Creation State
@@ -389,7 +400,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       kategoriLeads: "Database Baru",
       followUpStage: 1,
       catatan: "",
-      assignedSalesId: teamMembers[1].id,
+      assignedSalesId: currentUser?.role === "Sales" ? currentUser.id : "",
     });
     setShowAddModal(false);
   };
@@ -650,22 +661,24 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
           </div>
 
           {/* Sales filter */}
-          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
-            <UserCheck className="w-3 h-3 text-orange-500 shrink-0" />
-            <span>Sales:</span>
-            <select
-              value={salesFilter}
-              onChange={(e) => setSalesFilter(e.target.value)}
-              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer animate-none"
-            >
-              <option value="All">Semua Sales</option>
-              {teamMembers.map((member) => (
-                <option key={member.id} value={member.id}>
-                  {member.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {currentUser?.role !== "Sales" && (
+            <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
+              <UserCheck className="w-3 h-3 text-orange-500 shrink-0" />
+              <span>Sales:</span>
+              <select
+                value={salesFilter}
+                onChange={(e) => setSalesFilter(e.target.value)}
+                className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer animate-none"
+              >
+                <option value="All">Semua Sales</option>
+                {teamMembers.map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Date range filter */}
           <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
@@ -730,13 +743,14 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 <th className="py-3 px-4">Tahapan FU</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4">Sumber Lead</th>
+                <th className="py-3 px-4">Sales Penginput</th>
                 <th className="py-3 px-4 text-center">Tindakan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
               {filteredList.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400">
+                  <td colSpan={9} className="py-12 text-center text-slate-400">
                     Tidak menemukan prospek yang cocok dengan kueri filter pelacakan.
                   </td>
                 </tr>
@@ -814,6 +828,11 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                       </td>
                       <td className="py-3 px-4">
                         <span className="text-slate-500 dark:text-slate-400 text-[10px] font-semibold">{lead.sumberLeads}</span>
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="text-slate-500 dark:text-slate-400 text-[10px] font-semibold">
+                          {lead.inputtedBySalesName || sAgent?.name || "System"}
+                        </span>
                       </td>
                       <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-center gap-2">
@@ -1349,19 +1368,21 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     </div>
 
                     {/* Delegated Agent ID */}
-                    <div>
-                      <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Delegasikan ke Sales Agent (Opsional)</label>
-                      <select
-                        value={newLead.assignedSalesId}
-                        onChange={(e) => setNewLead(prev => ({ ...prev, assignedSalesId: e.target.value }))}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
-                      >
-                        <option value="">-- Tugaskan ke Sales --</option>
-                        {teamMembers.filter(t=>t.role === 'Sales' || t.role === 'Manager').map(t => (
-                          <option key={t.id} value={t.id}>{t.name} ({t.role})</option>
-                        ))}
-                      </select>
-                    </div>
+                    {currentUser?.role !== "Sales" && (
+                      <div>
+                        <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Delegasikan ke Sales Agent (Opsional)</label>
+                        <select
+                          value={newLead.assignedSalesId}
+                          onChange={(e) => setNewLead(prev => ({ ...prev, assignedSalesId: e.target.value }))}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        >
+                          <option value="">-- Tugaskan ke Sales --</option>
+                          {teamMembers.filter(t=>t.role === 'Sales' || t.role === 'Manager').map(t => (
+                            <option key={t.id} value={t.id}>{t.name} ({t.role})</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
 
                     {/* Initial Remarks inside optional expanded area */}
                     <div className="sm:col-span-2">

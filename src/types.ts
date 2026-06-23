@@ -72,6 +72,8 @@ export interface Lead {
   lastFollowUpDate?: string;
   nextFollowUpDate?: string;
   followUpHistory: FollowUpHistory[];
+  inputtedBySalesId?: string;
+  inputtedBySalesName?: string;
 }
 
 export interface DailyActivity {
