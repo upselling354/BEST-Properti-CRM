@@ -186,248 +186,285 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Sync state data with Firebase Firestore in real-time on mount using onSnapshot listeners
   useEffect(() => {
-    // 1. Leads real-time subscription
-    const unsubLeads = onSnapshot(collection(db, "leads"), async (snapshot) => {
-      if (snapshot.empty) {
-        for (const item of initialLeads) {
-          await setDoc(doc(db, "leads", item.id), item);
+    let isSubscribed = true;
+
+    // References for unsubscribers
+    let unsubLeads: (() => void) | undefined;
+    let unsubActivities: (() => void) | undefined;
+    let unsubProjects: (() => void) | undefined;
+    let unsubTeam: (() => void) | undefined;
+    let unsubLogs: (() => void) | undefined;
+    let unsubAttendance: (() => void) | undefined;
+    let unsubTargets: (() => void) | undefined;
+    let unsubWeights: (() => void) | undefined;
+
+    const initializeAndSubscribe = async () => {
+      try {
+        const initDocRef = doc(db, "system_config", "init_state");
+        const initDocSnap = await getDoc(initDocRef);
+        
+        if (!initDocSnap.exists()) {
+          console.log("Database baru terdeteksi. Memulai auto-seeding data awal...");
+          
+          // Seed Leads if empty
+          const leadsSnap = await getDocs(collection(db, "leads"));
+          if (leadsSnap.empty) {
+            for (const item of initialLeads) {
+              await setDoc(doc(db, "leads", item.id), item);
+            }
+          }
+          
+          // Seed Activities if empty
+          const activitiesSnap = await getDocs(collection(db, "activities"));
+          if (activitiesSnap.empty) {
+            for (const item of initialActivities) {
+              await setDoc(doc(db, "activities", item.id), item);
+            }
+          }
+
+          // Seed Projects if empty
+          const projectsSnap = await getDocs(collection(db, "projects"));
+          if (projectsSnap.empty) {
+            for (const item of initialProjects) {
+              await setDoc(doc(db, "projects", item.id), item);
+            }
+          }
+
+          // Seed Team Members if empty
+          const teamSnap = await getDocs(collection(db, "team_members"));
+          if (teamSnap.empty) {
+            for (const item of initialTeamMembers) {
+              await setDoc(doc(db, "team_members", item.id), item);
+            }
+          }
+
+          // Seed System logs if empty
+          const logsSnap = await getDocs(collection(db, "user_activity_logs"));
+          if (logsSnap.empty) {
+            const defaultLogs: UserActivityLog[] = [
+              {
+                id: "log-1",
+                userId: "user-4",
+                userName: "Bambang Sudiro",
+                action: "Login",
+                timestamp: "2026-06-21T08:00:22Z",
+                details: "Melakukan login sistem via Desktop Web"
+              },
+              {
+                id: "log-2",
+                userId: "user-1",
+                userName: "Dhelia Amanda",
+                action: "Perubahan Status Lead",
+                timestamp: "2026-06-21T09:12:00Z",
+                details: "Mengubah status lead Roni Wijaya menjadi Warm Leads"
+              },
+              {
+                id: "log-3",
+                userId: "user-2",
+                userName: "Adit Nugroho",
+                action: "Tambah Aktivitas",
+                timestamp: "2026-06-21T10:15:22Z",
+                details: "Melaporkan kunjungan survei unit perumahan Arcadia Townhouse"
+              }
+            ];
+            for (const log of defaultLogs) {
+              await setDoc(doc(db, "user_activity_logs", log.id), log);
+            }
+          }
+
+          // Seed Attendances if empty
+          const attsSnap = await getDocs(collection(db, "attendances"));
+          if (attsSnap.empty) {
+            const defaultAtts: Attendance[] = [
+              {
+                id: "att-1",
+                salesId: "user-2",
+                salesName: "Adit Nugroho",
+                tanggal: "2026-06-20",
+                checkInTime: "08:14:20",
+                checkInGPS: "-7.75111, 110.37220 (Showroom Sleman)",
+                checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
+                checkOutTime: "17:15:00",
+                checkOutGPS: "-7.75120, 110.37250 (Showroom Sleman)",
+                status: "Hadir",
+                leadsFollowUp: 35,
+                surveyCount: 2,
+                bookingCount: 1,
+                catatanAktivitas: "Pendampingan survey Budi Santoso berjalan lancar, dilanjut follow up leads Facebook Ads harian."
+              },
+              {
+                id: "att-2",
+                salesId: "user-3",
+                salesName: "Sheli Clarissa",
+                tanggal: "2026-06-20",
+                checkInTime: "08:25:12",
+                checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+                checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+                checkOutTime: "17:05:00",
+                checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+                status: "Hadir",
+                leadsFollowUp: 45,
+                surveyCount: 0,
+                bookingCount: 0,
+                catatanAktivitas: "Follow up database lama lewat WA blast, kirim promo subsidi DP 0%."
+              },
+              {
+                id: "att-3",
+                salesId: "user-2",
+                salesName: "Adit Nugroho",
+                tanggal: "2026-06-21",
+                checkInTime: "08:48:33",
+                checkInGPS: "-7.75151, 110.37190 (Showroom Sleman)",
+                checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
+                checkOutTime: "17:30:00",
+                checkOutGPS: "-7.75160, 110.37210 (Showroom Sleman)",
+                status: "Terlambat",
+                leadsFollowUp: 28,
+                surveyCount: 1,
+                bookingCount: 0,
+                catatanAktivitas: "Survey lokasi dengan Dr. Dewi. Terlambat bbrp menit ke kantor karena macet parah di Ringroad utara."
+              },
+              {
+                id: "att-4",
+                salesId: "user-3",
+                salesName: "Sheli Clarissa",
+                tanggal: "2026-06-21",
+                checkInTime: "08:12:10",
+                checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+                checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+                checkOutTime: "17:00:20",
+                checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+                status: "Hadir",
+                leadsFollowUp: 50,
+                surveyCount: 0,
+                bookingCount: 0,
+                catatanAktivitas: "Fokus input database prospek baru dari event mall pameran mingguan."
+              },
+              {
+                id: "att-5",
+                salesId: "user-3",
+                salesName: "Sheli Clarissa",
+                tanggal: "2026-06-22",
+                checkInTime: "08:15:30",
+                checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
+                checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
+                status: "Hadir"
+              }
+            ];
+            for (const item of defaultAtts) {
+              await setDoc(doc(db, "attendances", item.id), item);
+            }
+          }
+
+          // Mark as seeded
+          await setDoc(initDocRef, { seeded: true, createdAt: new Date().toISOString() });
+          console.log("Database initialized successfully.");
         }
-      } else {
+      } catch (err) {
+        console.warn("Auto-seeding skipped or errored:", err);
+      }
+
+      if (!isSubscribed) return;
+
+      // Set up listeners. We just map the loaded documents. No auto-seeding here!
+      // This ensures that if they are cleared later, they stay empty.
+      unsubLeads = onSnapshot(collection(db, "leads"), (snapshot) => {
         const loadedLeads = snapshot.docs.map(d => d.data() as Lead);
         setLeads(loadedLeads);
-      }
-    }, (error) => {
-      console.error("Gagal sinkronisasi data leads dari Firebase:", error);
-    });
+      }, (error) => {
+        console.error("Gagal sinkronisasi data leads dari Firebase:", error);
+      });
 
-    // 2. Activities real-time subscription
-    const unsubActivities = onSnapshot(collection(db, "activities"), async (snapshot) => {
-      if (snapshot.empty) {
-        for (const item of initialActivities) {
-          await setDoc(doc(db, "activities", item.id), item);
-        }
-      } else {
+      unsubActivities = onSnapshot(collection(db, "activities"), (snapshot) => {
         const loadedActivities = snapshot.docs.map(d => d.data() as DailyActivity);
         setActivities(loadedActivities);
-      }
-    }, (error) => {
-      console.error("Gagal sinkronisasi data activities dari Firebase:", error);
-    });
+      }, (error) => {
+        console.error("Gagal sinkronisasi data activities dari Firebase:", error);
+      });
 
-    // 3. Projects real-time subscription
-    const unsubProjects = onSnapshot(collection(db, "projects"), async (snapshot) => {
-      if (snapshot.empty) {
-        for (const item of initialProjects) {
-          await setDoc(doc(db, "projects", item.id), item);
-        }
-      } else {
+      unsubProjects = onSnapshot(collection(db, "projects"), (snapshot) => {
         const loadedProjects = snapshot.docs.map(d => d.data() as PropertyProject);
         setProjects(loadedProjects);
-      }
-    }, (error) => {
-      console.error("Gagal sinkronisasi data projects dari Firebase:", error);
-    });
+      }, (error) => {
+        console.error("Gagal sinkronisasi data projects dari Firebase:", error);
+      });
 
-    // 4. Team Members real-time subscription
-    const unsubTeam = onSnapshot(collection(db, "team_members"), async (snapshot) => {
-      if (snapshot.empty) {
-        for (const item of initialTeamMembers) {
-          await setDoc(doc(db, "team_members", item.id), item);
-        }
-      } else {
+      unsubTeam = onSnapshot(collection(db, "team_members"), (snapshot) => {
         const loadedTeam = snapshot.docs.map(d => d.data() as TeamMember);
         setTeamMembers(loadedTeam);
-      }
-    }, (error) => {
-      console.error("Gagal sinkronisasi data team_members dari Firebase:", error);
-    });
+      }, (error) => {
+        console.error("Gagal sinkronisasi data team_members dari Firebase:", error);
+      });
 
-    // 5. User Activity Logs real-time subscription
-    const unsubLogs = onSnapshot(collection(db, "user_activity_logs"), async (snapshot) => {
-      if (snapshot.empty) {
-        const defaultLogs: UserActivityLog[] = [
-          {
-            id: "log-1",
-            userId: "user-4",
-            userName: "Bambang Sudiro",
-            action: "Login",
-            timestamp: "2026-06-21T08:00:22Z",
-            details: "Melakukan login sistem via Desktop Web"
-          },
-          {
-            id: "log-2",
-            userId: "user-1",
-            userName: "Dhelia Amanda",
-            action: "Perubahan Status Lead",
-            timestamp: "2026-06-21T09:12:00Z",
-            details: "Mengubah status lead Roni Wijaya menjadi Warm Leads"
-          },
-          {
-            id: "log-3",
-            userId: "user-2",
-            userName: "Adit Nugroho",
-            action: "Tambah Aktivitas",
-            timestamp: "2026-06-21T10:15:22Z",
-            details: "Melaporkan kunjungan survei unit perumahan Arcadia Townhouse"
-          }
-        ];
-        for (const item of defaultLogs) {
-          await setDoc(doc(db, "user_activity_logs", item.id), item);
-        }
-        setUserActivityLogs(defaultLogs);
-      } else {
+      unsubLogs = onSnapshot(collection(db, "user_activity_logs"), (snapshot) => {
         const loadedLogs = snapshot.docs.map(d => d.data() as UserActivityLog);
         loadedLogs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
         setUserActivityLogs(loadedLogs);
-      }
-    }, (error) => {
-      console.error("Gagal sinkronisasi data user_activity_logs dari Firebase:", error);
-    });
+      }, (error) => {
+        console.error("Gagal sinkronisasi data user_activity_logs dari Firebase:", error);
+      });
 
-    // 6. Attendances real-time subscription
-    const unsubAttendance = onSnapshot(collection(db, "attendances"), async (snapshot) => {
-      if (snapshot.empty) {
-        const defaultAtts: Attendance[] = [
-          {
-            id: "att-1",
-            salesId: "user-2",
-            salesName: "Adit Nugroho",
-            tanggal: "2026-06-20",
-            checkInTime: "08:14:20",
-            checkInGPS: "-7.75111, 110.37220 (Showroom Sleman)",
-            checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
-            checkOutTime: "17:15:00",
-            checkOutGPS: "-7.75120, 110.37250 (Showroom Sleman)",
-            status: "Hadir",
-            leadsFollowUp: 35,
-            surveyCount: 2,
-            bookingCount: 1,
-            catatanAktivitas: "Pendampingan survey Budi Santoso berjalan lancar, dilanjut follow up leads Facebook Ads harian."
-          },
-          {
-            id: "att-2",
-            salesId: "user-3",
-            salesName: "Sheli Clarissa",
-            tanggal: "2026-06-20",
-            checkInTime: "08:25:12",
-            checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-            checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-            checkOutTime: "17:05:00",
-            checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-            status: "Hadir",
-            leadsFollowUp: 45,
-            surveyCount: 0,
-            bookingCount: 0,
-            catatanAktivitas: "Follow up database lama lewat WA blast, kirim promo subsidi DP 0%."
-          },
-          {
-            id: "att-3",
-            salesId: "user-2",
-            salesName: "Adit Nugroho",
-            tanggal: "2026-06-21",
-            checkInTime: "08:48:33",
-            checkInGPS: "-7.75151, 110.37190 (Showroom Sleman)",
-            checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
-            checkOutTime: "17:30:00",
-            checkOutGPS: "-7.75160, 110.37210 (Showroom Sleman)",
-            status: "Terlambat",
-            leadsFollowUp: 28,
-            surveyCount: 1,
-            bookingCount: 0,
-            catatanAktivitas: "Survey lokasi dengan Dr. Dewi. Terlambat bbrp menit ke kantor karena macet parah di Ringroad utara."
-          },
-          {
-            id: "att-4",
-            salesId: "user-3",
-            salesName: "Sheli Clarissa",
-            tanggal: "2026-06-21",
-            checkInTime: "08:12:10",
-            checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-            checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-            checkOutTime: "17:00:20",
-            checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-            status: "Hadir",
-            leadsFollowUp: 50,
-            surveyCount: 0,
-            bookingCount: 0,
-            catatanAktivitas: "Fokus input database prospek baru dari event mall pameran mingguan."
-          },
-          {
-            id: "att-5",
-            salesId: "user-3",
-            salesName: "Sheli Clarissa",
-            tanggal: "2026-06-22",
-            checkInTime: "08:15:30",
-            checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-            checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-            status: "Hadir"
-          }
-        ];
-        for (const item of defaultAtts) {
-          await setDoc(doc(db, "attendances", item.id), item);
-        }
-        setAttendances(defaultAtts);
-      } else {
+      unsubAttendance = onSnapshot(collection(db, "attendances"), (snapshot) => {
         const loadedAtts = snapshot.docs.map(d => d.data() as Attendance);
         setAttendances(loadedAtts);
-      }
-    }, (error) => {
-      console.error("Gagal sinkronisasi data attendances dari Firebase:", error);
-    });
+      }, (error) => {
+        console.error("Gagal sinkronisasi data attendances dari Firebase:", error);
+      });
 
-    // 7. Settings (Daily Targets) subscription
-    const unsubTargets = onSnapshot(doc(db, "settings", "daily_targets"), async (snapshot) => {
-      if (snapshot.exists()) {
-        setDailyTargets(snapshot.data());
-      } else {
-        const defaultTargets = {
-          waBlast: 100,
-          hunterIg: 15,
-          hunterTiktok: 10,
-          fuDatabaseLama: 20,
-          kontenHarian: 1,
-          postingSosmed: 2,
-          listingAktif: 10,
-          affiliateAgen: 3,
-          referral: 1,
-          liveTiktok: 1,
-        };
-        await setDoc(doc(db, "settings", "daily_targets"), defaultTargets);
-        setDailyTargets(defaultTargets);
-      }
-    }, (error) => {
-      console.error("Gagal sinkronisasi settings daily_targets dari Firebase:", error);
-    });
+      unsubTargets = onSnapshot(doc(db, "settings", "daily_targets"), async (snapshot) => {
+        if (snapshot.exists()) {
+          setDailyTargets(snapshot.data());
+        } else {
+          const defaultTargets = {
+            waBlast: 100,
+            hunterIg: 15,
+            hunterTiktok: 10,
+            fuDatabaseLama: 20,
+            kontenHarian: 1,
+            postingSosmed: 2,
+            listingAktif: 10,
+            affiliateAgen: 3,
+            referral: 1,
+            liveTiktok: 1,
+          };
+          await setDoc(doc(db, "settings", "daily_targets"), defaultTargets);
+          setDailyTargets(defaultTargets);
+        }
+      }, (error) => {
+        console.error("Gagal sinkronisasi settings daily_targets dari Firebase:", error);
+      });
 
-    // 8. Settings (KPI Weights) subscription
-    const unsubWeights = onSnapshot(doc(db, "settings", "kpi_weights"), async (snapshot) => {
-      if (snapshot.exists()) {
-        setKpiWeights(snapshot.data());
-      } else {
-        const defaultWeights = {
-          waBlast: 0.1,
-          postingSosmed: 5,
-          liveTiktok: 15,
-          calls: 2,
-          fuDatabaseLama: 1,
-        };
-        await setDoc(doc(db, "settings", "kpi_weights"), defaultWeights);
-        setKpiWeights(defaultWeights);
-      }
-    }, (error) => {
-      console.error("Gagal sinkronisasi settings kpi_weights dari Firebase:", error);
-    });
+      unsubWeights = onSnapshot(doc(db, "settings", "kpi_weights"), async (snapshot) => {
+        if (snapshot.exists()) {
+          setKpiWeights(snapshot.data());
+        } else {
+          const defaultWeights = {
+            waBlast: 0.1,
+            postingSosmed: 5,
+            liveTiktok: 15,
+            calls: 2,
+            fuDatabaseLama: 1,
+          };
+          await setDoc(doc(db, "settings", "kpi_weights"), defaultWeights);
+          setKpiWeights(defaultWeights);
+        }
+      }, (error) => {
+        console.error("Gagal sinkronisasi settings kpi_weights dari Firebase:", error);
+      });
+    };
 
-    // Clean up all hooks on unmount
+    initializeAndSubscribe();
+
     return () => {
-      unsubLeads();
-      unsubActivities();
-      unsubProjects();
-      unsubTeam();
-      unsubLogs();
-      unsubAttendance();
-      unsubTargets();
-      unsubWeights();
+      isSubscribed = false;
+      if (unsubLeads) unsubLeads();
+      if (unsubActivities) unsubActivities();
+      if (unsubProjects) unsubProjects();
+      if (unsubTeam) unsubTeam();
+      if (unsubLogs) unsubLogs();
+      if (unsubAttendance) unsubAttendance();
+      if (unsubTargets) unsubTargets();
+      if (unsubWeights) unsubWeights();
     };
   }, []);
 
