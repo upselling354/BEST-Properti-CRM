@@ -35,12 +35,17 @@ interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelectedLead, onSelectLead }) => {
-  const { leads, currentFilterProject, setFilterProject, projects, teamMembers } = useCRM();
+  const { leads, currentFilterProject, setFilterProject, projects, teamMembers, currentUser } = useCRM();
+
+  // Filter leads based on role (Sales can only see their own data)
+  const baseLeads = currentUser?.role === "Sales"
+    ? leads.filter(l => l.assignedSalesId === currentUser.id)
+    : leads;
 
   // 1. Filter leads based on project filter
   const filteredLeads = currentFilterProject === "All" 
-    ? leads 
-    : leads.filter(l => l.namaProyek === currentFilterProject);
+    ? baseLeads 
+    : baseLeads.filter(l => l.namaProyek === currentFilterProject);
 
   // 2. Compute metrics
   const totalLeads = filteredLeads.length;

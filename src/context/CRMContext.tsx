@@ -124,7 +124,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [currentUser, setCurrentUser] = useState<TeamMember | null>(() => {
     const saved = localStorage.getItem("best_crm_current_user");
-    return saved ? JSON.parse(saved) : initialTeamMembers[3]; // Default to Admin/Bambang Sudiro for demo completeness
+    return saved ? JSON.parse(saved) : null; // Default to null so users land on login page
   });
 
   const [currentFilterProject, setFilterProject] = useState("All");

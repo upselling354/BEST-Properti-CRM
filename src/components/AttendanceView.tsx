@@ -28,12 +28,21 @@ import { Attendance } from "../types";
 export const AttendanceView: React.FC = () => {
   const { 
     currentUser, 
-    attendances, 
-    teamMembers, 
+    attendances: masterAttendances, 
+    teamMembers: masterTeamMembers, 
     checkIn, 
     checkOut, 
     submitLeaveRecord 
   } = useCRM();
+
+  // Role-based security filtration: Sales agents can ONLY see their own attendance data
+  const attendances = currentUser?.role === "Sales"
+    ? masterAttendances.filter(a => a.salesId === currentUser.id)
+    : masterAttendances;
+
+  const teamMembers = currentUser?.role === "Sales"
+    ? masterTeamMembers.filter(t => t.id === currentUser.id)
+    : masterTeamMembers;
 
   // --- Real-time Local Date and Clock state ---
   const [liveTime, setLiveTime] = useState<string>("");

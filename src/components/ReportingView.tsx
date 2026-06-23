@@ -55,7 +55,29 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   initialSubView = "reporting-harian", 
   setView 
 }) => {
-  const { leads, teamMembers, projects, activities, currentFilterProject, addActivityLog, kpiWeights } = useCRM();
+  const { 
+    leads: masterLeads, 
+    teamMembers: masterTeamMembers, 
+    projects, 
+    activities: masterActivities, 
+    currentFilterProject, 
+    addActivityLog, 
+    kpiWeights,
+    currentUser 
+  } = useCRM();
+
+  // Role-based security filtration: Sales agents can ONLY see their own data
+  const leads = currentUser?.role === "Sales"
+    ? masterLeads.filter(l => l.assignedSalesId === currentUser.id)
+    : masterLeads;
+
+  const teamMembers = currentUser?.role === "Sales"
+    ? masterTeamMembers.filter(t => t.id === currentUser.id)
+    : masterTeamMembers;
+
+  const activities = currentUser?.role === "Sales"
+    ? masterActivities.filter(a => a.salesId === currentUser.id)
+    : masterActivities;
 
   // Internal activeTab synchronizing with the top-level route view state
   const activeTab = setView ? (initialSubView.startsWith("reporting-") ? initialSubView : "reporting-harian") : "reporting-harian";

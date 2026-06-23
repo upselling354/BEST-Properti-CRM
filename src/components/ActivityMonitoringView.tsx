@@ -41,6 +41,12 @@ export const ActivityMonitoringView: React.FC = () => {
     updateKpiWeights
   } = useCRM();
 
+  const filteredActivitiesList = useMemo(() => {
+    return currentUser?.role === "Sales"
+      ? activities.filter(a => a.salesId === currentUser.id)
+      : activities;
+  }, [activities, currentUser]);
+
   // Active dates & sales
   const todayStr = new Date().toISOString().split("T")[0];
   const [selectedDate, setSelectedDate] = useState(todayStr);
@@ -1357,12 +1363,12 @@ export const ActivityMonitoringView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {activities.length === 0 ? (
+              {filteredActivitiesList.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-slate-400">Belum ada riwayat aktivitas harian yang tercatat.</td>
                 </tr>
               ) : (
-                activities.slice(0, 15).map((act) => {
+                filteredActivitiesList.slice(0, 15).map((act) => {
                   const sMember = teamMembers.find(t => t.id === act.salesId);
                   const isGold = (act.waBlast >= dailyTargets.waBlast && act.hunterIg >= dailyTargets.hunterIg);
                   return (
