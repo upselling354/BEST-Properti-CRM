@@ -121,6 +121,11 @@ export const UserManagementView: React.FC = () => {
   const [newUserStatus, setNewUserStatus] = useState<"active" | "inactive">("active");
   const [newUserPermissions, setNewUserPermissions] = useState<string[]>(DEFAULT_PERMISSIONS["Sales"]);
   const [showNewPassword, setShowNewPassword] = useState(false);
+  const [newUserTargetCalls, setNewUserTargetCalls] = useState(100);
+  const [newUserTargetSurveys, setNewUserTargetSurveys] = useState(15);
+  const [newUserTargetClosings, setNewUserTargetClosings] = useState(3);
+  const [newUserTargetWhatsappBlast, setNewUserTargetWhatsappBlast] = useState(100);
+  const [newUserTargetPostingSosmed, setNewUserTargetPostingSosmed] = useState(10);
 
   // Form states - Edit User
   const [editName, setEditName] = useState("");
@@ -129,6 +134,11 @@ export const UserManagementView: React.FC = () => {
   const [editRole, setEditRole] = useState<UserRole>("Sales");
   const [editStatus, setEditStatus] = useState<"active" | "inactive">("active");
   const [editPermissions, setEditPermissions] = useState<string[]>([]);
+  const [editTargetCalls, setEditTargetCalls] = useState(100);
+  const [editTargetSurveys, setEditTargetSurveys] = useState(15);
+  const [editTargetClosings, setEditTargetClosings] = useState(3);
+  const [editTargetWhatsappBlast, setEditTargetWhatsappBlast] = useState(100);
+  const [editTargetPostingSosmed, setEditTargetPostingSosmed] = useState(10);
 
   // Reset Password states
   const [newResetPassword, setNewResetPassword] = useState("");
@@ -184,11 +194,11 @@ export const UserManagementView: React.FC = () => {
       avatar: `https://images.unsplash.com/photo-${1500000000000 + Math.floor(Math.random() * 900000)}?w=150&auto=format&fit=crop&q=80`,
       assignedProject: "Arcadia Townhouse",
       kpiTarget: {
-        calls: 100,
-        surveys: 15,
-        closings: 3,
-        whatsappBlast: 100,
-        postingSosmed: 10
+        calls: Number(newUserTargetCalls) || 0,
+        surveys: Number(newUserTargetSurveys) || 0,
+        closings: Number(newUserTargetClosings) || 0,
+        whatsappBlast: Number(newUserTargetWhatsappBlast) || 0,
+        postingSosmed: Number(newUserTargetPostingSosmed) || 0
       },
       status: newUserStatus,
       permissions: newUserPermissions,
@@ -208,6 +218,11 @@ export const UserManagementView: React.FC = () => {
     setNewUserRole("Sales");
     setNewUserStatus("active");
     setNewUserPermissions(DEFAULT_PERMISSIONS["Sales"]);
+    setNewUserTargetCalls(100);
+    setNewUserTargetSurveys(15);
+    setNewUserTargetClosings(3);
+    setNewUserTargetWhatsappBlast(100);
+    setNewUserTargetPostingSosmed(10);
   };
 
   // Open Edit User Modal with existing values
@@ -219,6 +234,11 @@ export const UserManagementView: React.FC = () => {
     setEditRole(user.role);
     setEditStatus(user.status || "active");
     setEditPermissions(user.permissions || DEFAULT_PERMISSIONS[user.role] || []);
+    setEditTargetCalls(user.kpiTarget?.calls ?? 100);
+    setEditTargetSurveys(user.kpiTarget?.surveys ?? 15);
+    setEditTargetClosings(user.kpiTarget?.closings ?? 3);
+    setEditTargetWhatsappBlast(user.kpiTarget?.whatsappBlast ?? 100);
+    setEditTargetPostingSosmed(user.kpiTarget?.postingSosmed ?? 10);
     setIsEditOpen(true);
   };
 
@@ -239,7 +259,14 @@ export const UserManagementView: React.FC = () => {
       phone: editPhone.trim(),
       role: editRole,
       status: editStatus,
-      permissions: editPermissions
+      permissions: editPermissions,
+      kpiTarget: {
+        calls: Number(editTargetCalls) || 0,
+        surveys: Number(editTargetSurveys) || 0,
+        closings: Number(editTargetClosings) || 0,
+        whatsappBlast: Number(editTargetWhatsappBlast) || 0,
+        postingSosmed: Number(editTargetPostingSosmed) || 0
+      }
     };
 
     updateTeamMember(updated);
@@ -1047,6 +1074,76 @@ export const UserManagementView: React.FC = () => {
                 </div>
               </div>
 
+              {/* Individual KPI Targets for New User */}
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between">
+                  <span>Target KPI Individu Bulanan Baru</span>
+                  <span className="text-[10px] text-emerald-600 font-bold uppercase tracking-wider">Tentukan target volume awal</span>
+                </h4>
+                
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  {/* Target Closing */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Target Closing (Unit)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={newUserTargetClosings}
+                      onChange={(e) => setNewUserTargetClosings(Number(e.target.value))}
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  {/* Target Survey */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Target Survey (Kunjungan)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={newUserTargetSurveys}
+                      onChange={(e) => setNewUserTargetSurveys(Number(e.target.value))}
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  {/* Target Calls */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Target Calls / Follow-Up</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={newUserTargetCalls}
+                      onChange={(e) => setNewUserTargetCalls(Number(e.target.value))}
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  {/* Target WA Blast */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Target WA Blast</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={newUserTargetWhatsappBlast}
+                      onChange={(e) => setNewUserTargetWhatsappBlast(Number(e.target.value))}
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  {/* Target Posting Sosmed */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Target Posting Sosmed</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={newUserTargetPostingSosmed}
+                      onChange={(e) => setNewUserTargetPostingSosmed(Number(e.target.value))}
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* 6. PERMISSIONS & PRIVILEGE MANAGERS */}
               <div className="pt-4 border-t border-slate-100 dark:border-slate-805 space-y-3">
                 <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between">
@@ -1194,6 +1291,76 @@ export const UserManagementView: React.FC = () => {
                     <option value="Marketing">Marketing</option>
                     <option value="CS">Customer Service (CS)</option>
                   </select>
+                </div>
+              </div>
+
+              {/* Individual KPI Targets */}
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <h4 className="text-xs font-bold text-slate-850 dark:text-slate-200 flex items-center justify-between">
+                  <span>Target KPI Individu Bulanan (Periode Berjalan)</span>
+                  <span className="text-[9px] text-emerald-600 font-bold uppercase tracking-wider">Menentukan akurasi grafik pencapaian</span>
+                </h4>
+                
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  {/* Target Closing */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Target Closing (Unit)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={editTargetClosings}
+                      onChange={(e) => setEditTargetClosings(Number(e.target.value))}
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  {/* Target Survey */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Target Survey (Kunjungan)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={editTargetSurveys}
+                      onChange={(e) => setEditTargetSurveys(Number(e.target.value))}
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  {/* Target Calls */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Target Calls / Follow-Up</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={editTargetCalls}
+                      onChange={(e) => setEditTargetCalls(Number(e.target.value))}
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  {/* Target WA Blast */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Target WA Blast</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={editTargetWhatsappBlast}
+                      onChange={(e) => setEditTargetWhatsappBlast(Number(e.target.value))}
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  {/* Target Posting Sosmed */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400">Target Posting Sosmed</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={editTargetPostingSosmed}
+                      onChange={(e) => setEditTargetPostingSosmed(Number(e.target.value))}
+                      className="w-full p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono"
+                    />
+                  </div>
                 </div>
               </div>
 

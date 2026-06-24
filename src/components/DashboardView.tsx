@@ -86,13 +86,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
     : [{ name: "Meta Ads Facebook", value: 3 }, { name: "Hunter Instagram", value: 2 }];
 
   // 4. Monthly Closings Volume (2025/2026 Simulation based on dummy dates)
+  // Dynamically calculate June (current period) target
+  // If currentUser is a Sales agent, they should see their own individual closing target.
+  // Otherwise (e.g. Admin/Manager), show the sum of targets of all active Sales agents.
+  const juneClosingTarget = currentUser?.role === "Sales"
+    ? (currentUser.kpiTarget?.closings ?? 1)
+    : (teamMembers
+        .filter(member => member.role === "Sales" && member.status !== "inactive")
+        .reduce((sum, member) => sum + (member.kpiTarget?.closings ?? 0), 0) || 5);
+
   const monthlyClosingData = [
     { name: "Jan", Target: 5, Realisasi: 2 },
     { name: "Feb", Target: 6, Realisasi: 3 },
     { name: "Mar", Target: 8, Realisasi: 5 },
     { name: "Apr", Target: 8, Realisasi: 4 },
     { name: "Mei", Target: 10, Realisasi: 6 },
-    { name: "Jun", Target: 12, Realisasi: closingLeads + 2 }, // dynamic scaling
+    { name: "Jun", Target: juneClosingTarget, Realisasi: closingLeads }, // perfectly synchronized
   ];
 
   // 5. Sales Performance Leaderboard Comparison
