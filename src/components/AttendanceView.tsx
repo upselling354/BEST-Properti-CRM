@@ -32,13 +32,20 @@ export const AttendanceView: React.FC = () => {
     teamMembers: masterTeamMembers, 
     checkIn, 
     checkOut, 
-    submitLeaveRecord 
+    submitLeaveRecord,
+    attendanceSettings,
+    updateAttendanceSettings
   } = useCRM();
 
   // Role-based security filtration: Sales agents can ONLY see their own attendance data
+  // Also filter out any dummy seed data (att-1, att-2, att-3, att-4, att-5) to ensure all displayed user data is real
+  const realMasterAttendances = masterAttendances.filter(
+    a => !["att-1", "att-2", "att-3", "att-4", "att-5"].includes(a.id)
+  );
+
   const attendances = currentUser?.role === "Sales"
-    ? masterAttendances.filter(a => a.salesId === currentUser.id)
-    : masterAttendances;
+    ? realMasterAttendances.filter(a => a.salesId === currentUser.id)
+    : realMasterAttendances;
 
   const teamMembers = currentUser?.role === "Sales"
     ? masterTeamMembers.filter(t => t.id === currentUser.id)
@@ -340,6 +347,32 @@ export const AttendanceView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* 1.5 MANAGEMENT SETTING PANEL: SET ATTENDANCE WORK HOURS */}
+      {isManagement && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl sm:rounded-2xl shadow-xs space-y-3">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+            <div>
+              <h3 className="text-sm font-black text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <Sliders className="w-4 h-4 text-orange-500" />
+                Pengaturan Jam Kerja Sales (Batas Absensi)
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Tentukan jam batas absensi masuk pagi. Sales yang melakukan check-in setelah waktu ini akan otomatis berstatus <span className="text-amber-600 dark:text-amber-400 font-bold">Terlambat</span>.
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 w-full sm:w-auto">
+              <span className="text-xs text-slate-600 dark:text-slate-350 font-bold shrink-0">Batas Check-in Masuk:</span>
+              <input 
+                type="time" 
+                value={attendanceSettings?.lateThreshold || "08:30"}
+                onChange={(e) => updateAttendanceSettings({ lateThreshold: e.target.value })}
+                className="px-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-mono font-bold text-slate-800 dark:text-slate-200 focus:outline-none w-28 text-center"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 2. COMPACT NUMERICAL KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4" id="dashboard-absensi">

@@ -87,6 +87,10 @@ interface CRMContextType {
     calls: number;
     fuDatabaseLama: number;
   }) => void;
+  attendanceSettings: {
+    lateThreshold: string;
+  };
+  updateAttendanceSettings: (settings: { lateThreshold: string }) => void;
 }
 
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
@@ -197,6 +201,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let unsubAttendance: (() => void) | undefined;
     let unsubTargets: (() => void) | undefined;
     let unsubWeights: (() => void) | undefined;
+    let unsubAttendanceConfig: (() => void) | undefined;
 
     const initializeAndSubscribe = async () => {
       try {
@@ -451,6 +456,18 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, (error) => {
         console.error("Gagal sinkronisasi settings kpi_weights dari Firebase:", error);
       });
+
+      unsubAttendanceConfig = onSnapshot(doc(db, "settings", "attendance_config"), async (snapshot) => {
+        if (snapshot.exists()) {
+          setAttendanceSettings(snapshot.data() as { lateThreshold: string });
+        } else {
+          const defaultConfig = { lateThreshold: "08:30" };
+          await setDoc(doc(db, "settings", "attendance_config"), defaultConfig);
+          setAttendanceSettings(defaultConfig);
+        }
+      }, (error) => {
+        console.error("Gagal sinkronisasi settings attendance_config dari Firebase:", error);
+      });
     };
 
     initializeAndSubscribe();
@@ -465,6 +482,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (unsubAttendance) unsubAttendance();
       if (unsubTargets) unsubTargets();
       if (unsubWeights) unsubWeights();
+      if (unsubAttendanceConfig) unsubAttendanceConfig();
     };
   }, []);
 
@@ -1094,85 +1112,27 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  const [attendanceSettings, setAttendanceSettings] = useState(() => {
+    const saved = localStorage.getItem("best_crm_attendance_settings");
+    return saved ? JSON.parse(saved) : { lateThreshold: "08:30" };
+  });
+
+  const updateAttendanceSettings = (newSettings: { lateThreshold: string }) => {
+    setAttendanceSettings(newSettings);
+    localStorage.setItem("best_crm_attendance_settings", JSON.stringify(newSettings));
+    setDoc(doc(db, "settings", "attendance_config"), newSettings).catch(e => console.error(e));
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Update Batas Absensi",
+      `Mengubah jam batas terlambat masuk kerja menjadi ${newSettings.lateThreshold}`
+    );
+  };
+
   const [attendances, setAttendances] = useState<Attendance[]>(() => {
     const saved = localStorage.getItem("best_crm_attendances");
     if (saved) return JSON.parse(saved);
-    return [
-      {
-        id: "att-1",
-        salesId: "user-2",
-        salesName: "Adit Nugroho",
-        tanggal: "2026-06-20",
-        checkInTime: "08:14:20",
-        checkInGPS: "-7.75111, 110.37220 (Showroom Sleman)",
-        checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
-        checkOutTime: "17:15:00",
-        checkOutGPS: "-7.75120, 110.37250 (Showroom Sleman)",
-        status: "Hadir",
-        leadsFollowUp: 35,
-        surveyCount: 2,
-        bookingCount: 1,
-        catatanAktivitas: "Pendampingan survey Budi Santoso berjalan lancar, dilanjut follow up leads Facebook Ads harian."
-      },
-      {
-        id: "att-2",
-        salesId: "user-3",
-        salesName: "Sheli Clarissa",
-        tanggal: "2026-06-20",
-        checkInTime: "08:25:12",
-        checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-        checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-        checkOutTime: "17:05:00",
-        checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-        status: "Hadir",
-        leadsFollowUp: 45,
-        surveyCount: 0,
-        bookingCount: 0,
-        catatanAktivitas: "Follow up database lama lewat WA blast, kirim promo subsidi DP 0%."
-      },
-      {
-        id: "att-3",
-        salesId: "user-2",
-        salesName: "Adit Nugroho",
-        tanggal: "2026-06-21",
-        checkInTime: "08:48:33",
-        checkInGPS: "-7.75151, 110.37190 (Showroom Sleman)",
-        checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
-        checkOutTime: "17:30:00",
-        checkOutGPS: "-7.75160, 110.37210 (Showroom Sleman)",
-        status: "Terlambat",
-        leadsFollowUp: 28,
-        surveyCount: 1,
-        bookingCount: 0,
-        catatanAktivitas: "Survey lokasi dengan Dr. Dewi. Terlambat bbrp menit ke kantor karena macet parah di Ringroad utara."
-      },
-      {
-        id: "att-4",
-        salesId: "user-3",
-        salesName: "Sheli Clarissa",
-        tanggal: "2026-06-21",
-        checkInTime: "08:12:10",
-        checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-        checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-        checkOutTime: "17:00:20",
-        checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-        status: "Hadir",
-        leadsFollowUp: 50,
-        surveyCount: 0,
-        bookingCount: 0,
-        catatanAktivitas: "Fokus input database prospek baru dari event mall pameran mingguan."
-      },
-      {
-        id: "att-5",
-        salesId: "user-3",
-        salesName: "Sheli Clarissa",
-        tanggal: "2026-06-22",
-        checkInTime: "08:15:30",
-        checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-        checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-        status: "Hadir"
-      }
-    ];
+    return [];
   });
 
   useEffect(() => {
@@ -1193,7 +1153,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status = delayLabel;
     } else {
       const [hours, minutes] = timeStr.split(":").map(Number);
-      if (hours > 8 || (hours === 8 && minutes > 30)) {
+      const [limitHours, limitMinutes] = attendanceSettings.lateThreshold.split(":").map(Number);
+      if (hours > limitHours || (hours === limitHours && minutes > limitMinutes)) {
         status = "Terlambat";
       }
     }
@@ -1339,6 +1300,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         checkIn,
         checkOut,
         submitLeaveRecord,
+        attendanceSettings,
+        updateAttendanceSettings,
       }}
     >
       {children}

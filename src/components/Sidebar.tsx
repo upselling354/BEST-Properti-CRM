@@ -51,7 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: "dashboard", name: "Dashboard Utama", icon: LayoutDashboard, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "leads", name: "Leads Management", icon: Users, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "kanban", name: "Pipeline Kanban", icon: Trello, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
-    { id: "absensi", name: "Absensi Sales", icon: CalendarCheck, roles: ["Owner", "Manager", "Sales"] },
+    { id: "absensi", name: "Absensi Sales", icon: CalendarCheck, roles: ["Owner", "Manager", "Admin", "Sales"] },
     { id: "activity", name: "Aktivitas Sales", icon: History, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "projects", name: "Project & Stocks", icon: Building2, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "reporting", name: "Laporan & Analitik", icon: FileSpreadsheet, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
