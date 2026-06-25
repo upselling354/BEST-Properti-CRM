@@ -513,6 +513,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // 1. Attempt standard sign in using Firebase Authentication
       await signInWithEmailAndPassword(auth, email, securePassword);
     } catch (err: any) {
+      if (err.code === "auth/operation-not-allowed") {
+        return {
+          success: false,
+          error: "Firebase Authentication (Email/Password) belum diaktifkan! Silakan aktifkan di Firebase Console Anda -> Build -> Authentication -> Sign-in method -> Tambahkan Email/Password -> Aktifkan & Simpan."
+        };
+      }
       // 2. If the user doesn't exist yet on standard Auth, or standard credentials differ,
       // fallback to database check and auto-provision the user inside Firebase Auth on their first login
       if (err.code === "auth/user-not-found" || err.code === "auth/invalid-credential" || err.code === "auth/invalid-email") {
@@ -524,6 +530,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await createUserWithEmailAndPassword(auth, email, securePassword);
         } catch (signUpErr: any) {
           console.warn("Gagal auto-provisioning user di Firebase Auth:", signUpErr);
+          if (signUpErr.code === "auth/operation-not-allowed") {
+            return {
+              success: false,
+              error: "Firebase Authentication (Email/Password) belum diaktifkan! Silakan aktifkan di Firebase Console Anda -> Build -> Authentication -> Sign-in method -> Tambahkan Email/Password -> Aktifkan & Simpan."
+            };
+          }
           // Standard login bypass if Firebase Auth provider is not fully configured by user yet
           // This keeps the CRM working seamlessly under any client state!
         }

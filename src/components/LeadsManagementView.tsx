@@ -737,6 +737,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     title="Pilih Semua Prospek Terfilter"
                   />
                 </th>
+                <th className="py-3 px-4">Tanggal</th>
                 <th className="py-3 px-4">Nama Prospek</th>
                 <th className="py-3 px-4">Nomor WhatsApp</th>
                 <th className="py-3 px-4">Proyek & Tipe</th>
@@ -750,7 +751,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
               {filteredList.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
+                  <td colSpan={10} className="py-12 text-center text-slate-400">
                     Tidak menemukan prospek yang cocok dengan kueri filter pelacakan.
                   </td>
                 </tr>
@@ -795,7 +796,10 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                           title="Pilih Prospek"
                         />
                       </td>
-                      <td className="py-3 px-4 pl-5 font-bold text-slate-950 dark:text-slate-100">
+                      <td className="py-3 px-4 text-xs font-mono text-slate-500 dark:text-slate-400">
+                        {lead.createdAt ? lead.createdAt.split("T")[0] : "-"}
+                      </td>
+                      <td className="py-3 px-4 font-bold text-slate-950 dark:text-slate-100">
                         <div>
                           <span>{lead.nama}</span>
                           <span className="text-[9px] text-slate-400 font-medium block mt-0.5">{lead.kategoriLeads}</span>
