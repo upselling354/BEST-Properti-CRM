@@ -513,15 +513,15 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // 1. Attempt standard sign in using Firebase Authentication
       await signInWithEmailAndPassword(auth, email, securePassword);
     } catch (err: any) {
+      // If Email/Password is disabled in Firebase Console, we bypass and use local/database verification
       if (err.code === "auth/operation-not-allowed") {
-        return {
-          success: false,
-          error: "Firebase Authentication (Email/Password) belum diaktifkan! Silakan aktifkan di Firebase Console Anda -> Build -> Authentication -> Sign-in method -> Tambahkan Email/Password -> Aktifkan & Simpan."
-        };
-      }
-      // 2. If the user doesn't exist yet on standard Auth, or standard credentials differ,
-      // fallback to database check and auto-provision the user inside Firebase Auth on their first login
-      if (err.code === "auth/user-not-found" || err.code === "auth/invalid-credential" || err.code === "auth/invalid-email") {
+        console.warn("Firebase Auth Email/Password provider not enabled. Falling back to local/database verification.");
+        if (password !== undefined && member.password !== password) {
+          return { success: false, error: "Kata sandi yang Anda masukkan salah. Hubungi administrator jika Anda lupa." };
+        }
+      } else if (err.code === "auth/user-not-found" || err.code === "auth/invalid-credential" || err.code === "auth/invalid-email") {
+        // 2. If the user doesn't exist yet on standard Auth, or standard credentials differ,
+        // fallback to database check and auto-provision the user inside Firebase Auth on their first login
         if (password !== undefined && member.password !== password) {
           return { success: false, error: "Kata sandi yang Anda masukkan salah. Hubungi administrator jika Anda lupa." };
         }
@@ -529,18 +529,15 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           // Auto-enroll them securely into Firebase Authentication
           await createUserWithEmailAndPassword(auth, email, securePassword);
         } catch (signUpErr: any) {
-          console.warn("Gagal auto-provisioning user di Firebase Auth:", signUpErr);
-          if (signUpErr.code === "auth/operation-not-allowed") {
-            return {
-              success: false,
-              error: "Firebase Authentication (Email/Password) belum diaktifkan! Silakan aktifkan di Firebase Console Anda -> Build -> Authentication -> Sign-in method -> Tambahkan Email/Password -> Aktifkan & Simpan."
-            };
-          }
-          // Standard login bypass if Firebase Auth provider is not fully configured by user yet
-          // This keeps the CRM working seamlessly under any client state!
+          console.warn("Gagal auto-provisioning user di Firebase Auth (menggunakan database fallback):", signUpErr);
+          // Allow login even if sign-up is not allowed due to provider configuration
         }
       } else {
         console.error("Firebase auth error:", err);
+        // Fallback for other auth errors to ensure the user can always access the app
+        if (password !== undefined && member.password !== password) {
+          return { success: false, error: "Kata sandi yang Anda masukkan salah. Hubungi administrator jika Anda lupa." };
+        }
       }
     }
 
