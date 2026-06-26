@@ -96,6 +96,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [selectedDailyDate, setSelectedDailyDate] = useState("2026-06-22");
 
+  // Marketing budget cost settings (adjustable by user)
+  const [costMetaAds, setCostMetaAds] = useState<number>(45000);
+  const [costHunter, setCostHunter] = useState<number>(12000);
+  const [costAffiliate, setCostAffiliate] = useState<number>(2500000);
+  const [costOther, setCostOther] = useState<number>(5000);
+  const [showCostConfig, setShowCostConfig] = useState<boolean>(false);
+
   // Filter leads based on selected global project
   const filteredLeads = currentFilterProject === "All"
     ? leads
@@ -185,10 +192,10 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     
     // Simulate estimated marketing budget spends for cost tracking
     let spendEstimate = 0;
-    if (source.includes("Meta Ads") || source.includes("Facebook")) spendEstimate = totalSourceLeads * 45000;
-    else if (source.includes("Hunter")) spendEstimate = totalSourceLeads * 12000;
-    else if (source.includes("Affiliate")) spendEstimate = bookingAndClosing * 2500000; // commission based
-    else spendEstimate = totalSourceLeads * 5000; // referral/organic overheads
+    if (source.includes("Meta Ads") || source.includes("Facebook")) spendEstimate = totalSourceLeads * costMetaAds;
+    else if (source.includes("Hunter")) spendEstimate = totalSourceLeads * costHunter;
+    else if (source.includes("Affiliate")) spendEstimate = bookingAndClosing * costAffiliate; // commission based
+    else spendEstimate = totalSourceLeads * costOther; // referral/organic overheads
     
     const costPerClosing = bookingAndClosing > 0 ? Math.round(spendEstimate / bookingAndClosing) : spendEstimate;
 
@@ -221,7 +228,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
       // Add direct follow-up records found inside client leads
       let clientLogsCount = 0;
-      leads.forEach(l => {
+      filteredLeads.forEach(l => {
         clientLogsCount += (l.followUpHistory || []).filter(h => h.performedBy === member.name).length;
       });
 
@@ -232,10 +239,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       const bookings = salesLeads.filter(l => l.status === "Booking");
       const salesDealsCount = closings.length + bookings.length;
 
-      // Calculate total money produced (Closing deal property price sums)
-      const revenueIDR = [...closings, ...bookings].reduce((sum, lead) => {
+      // Calculate total money produced (Closing deal property price sums + Booking UTJ)
+      const revenueIDR = closings.reduce((sum, lead) => {
         const proj = projects.find(p => p.name === lead.namaProyek);
-        return sum + (proj ? proj.priceStart : 750000000); // default property cost 750jt if empty
+        return sum + (proj ? proj.priceStart : 700000000); // default property cost 700jt if empty
+      }, 0) + bookings.reduce((sum, lead) => {
+        return sum + 15000000; // standard Booking fee of 15jt
       }, 0);
 
       // KPI conversion rates
@@ -263,7 +272,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       
       // Look up follow ups handled on this day by this member
       let followUpsToday = 0;
-      leads.forEach(l => {
+      filteredLeads.forEach(l => {
         const matchLogs = (l.followUpHistory || []).filter(h => 
           h.performedBy === member.name && 
           h.date.startsWith(selectedDailyDate)
@@ -271,11 +280,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         followUpsToday += matchLogs.length;
       });
 
-      const waBlast = todayRecord ? (todayRecord.waBlast || 0) : 100;
-      const sosmedPost = todayRecord ? (todayRecord.postingSosmed || 0) : 2;
+      const waBlast = todayRecord ? (todayRecord.waBlast || 0) : 0;
+      const sosmedPost = todayRecord ? (todayRecord.postingSosmed || 0) : 0;
       const liveShow = todayRecord ? (todayRecord.liveTiktok || 0) : 0;
-      const phoneCalls = todayRecord ? (todayRecord.kontenHarian || 0) : 5 + followUpsToday;
-      const dbOldFollowups = todayRecord ? (todayRecord.fuDatabaseLama || 0) : 12;
+      const phoneCalls = todayRecord ? (todayRecord.kontenHarian || 0) : 0;
+      const dbOldFollowups = todayRecord ? (todayRecord.fuDatabaseLama || 0) : 0;
       
       // Calculate weights/scores for accountability tracking
       const activityScore = (waBlast * (kpiWeights?.waBlast ?? 0.1)) + 
@@ -561,6 +570,84 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               </button>
             </div>
 
+            {/* COST CONFIGURATION PANEL (USER ADJUSTABLE) */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Settings className="w-4 h-4 text-blue-500" />
+                  <h5 className="text-xs font-bold text-slate-800 dark:text-slate-100 uppercase tracking-wider font-mono">
+                    Konfigurasi Standar Biaya Saluran (Budget Pemasaran)
+                  </h5>
+                </div>
+                <button
+                  onClick={() => setShowCostConfig(!showCostConfig)}
+                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-850 dark:hover:bg-slate-800 rounded-lg text-[10px] font-bold text-blue-600 dark:text-blue-400 transition-colors uppercase cursor-pointer"
+                >
+                  {showCostConfig ? "Sembunyikan" : "Sesuaikan Budget"}
+                </button>
+              </div>
+
+              {showCostConfig && (
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4 animate-fade-in">
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Meta Ads / FB CPL</label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                      <input
+                        type="number"
+                        value={costMetaAds}
+                        onChange={(e) => setCostMetaAds(Math.max(0, parseInt(e.target.value) || 0))}
+                        className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+                    <span className="text-[9px] text-slate-400 block">Biaya per Lead Meta Ads</span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Hunter CPL</label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                      <input
+                        type="number"
+                        value={costHunter}
+                        onChange={(e) => setCostHunter(Math.max(0, parseInt(e.target.value) || 0))}
+                        className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+                    <span className="text-[9px] text-slate-400 block">Biaya per Lead TikTok/Google</span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Affiliate Commission</label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                      <input
+                        type="number"
+                        value={costAffiliate}
+                        onChange={(e) => setCostAffiliate(Math.max(0, parseInt(e.target.value) || 0))}
+                        className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+                    <span className="text-[9px] text-slate-400 block">Biaya per Closing Terbit</span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Organic / Referral CPL</label>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                      <input
+                        type="number"
+                        value={costOther}
+                        onChange={(e) => setCostOther(Math.max(0, parseInt(e.target.value) || 0))}
+                        className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+                    <span className="text-[9px] text-slate-400 block">Biaya per Lead Organik</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Meta cost chart visualization */}
             <div className="bg-slate-50 dark:bg-slate-950/20 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
               <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-4 text-center">
@@ -638,6 +725,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     })}
                   </tbody>
                 </table>
+              </div>
+              <div className="p-3 bg-slate-50/80 dark:bg-slate-950/20 border-t border-slate-100 dark:border-slate-800 text-[10.5px] text-slate-500 dark:text-slate-400 italic">
+                <strong>* Estimasi Biaya:</strong> Nominal pengeluaran di atas merupakan estimasi biaya operasional standar industri dan bukan tagihan iklan riil.
               </div>
             </div>
           </div>
