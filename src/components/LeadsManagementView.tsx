@@ -26,6 +26,14 @@ import { useCRM } from "../context/CRMContext";
 import { ImportLeadsModal } from "./ImportLeadsModal";
 import { Lead, LeadStatus, TeamMember } from "../types";
 
+const getLocalDateString = () => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 interface LeadsManagementViewProps {
   selectedLeadExternal: any;
   setSelectedLeadExternal: (lead: any) => void;
@@ -107,6 +115,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     followUpStage: 1,
     catatan: "",
     assignedSalesId: "",
+    tanggalMasuk: getLocalDateString(),
   });
 
   // Handle external lead selection from main dashboard
@@ -380,10 +389,16 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       ? currentUser.id
       : (newLead.assignedSalesId || (teamMembers.find(m => m.role === "Sales")?.id || "member-1"));
 
+    const timePart = new Date().toTimeString().split(' ')[0]; // "HH:MM:SS"
+    const finalCreatedAt = `${newLead.tanggalMasuk}T${timePart}.000Z`;
+
+    const { tanggalMasuk, ...leadDataToSend } = newLead;
+
     addLead({
-      ...newLead,
+      ...leadDataToSend,
       typeMinat: resolvedType,
       assignedSalesId: finalAssignedSalesId,
+      createdAt: finalCreatedAt,
     });
 
     // Reset Creation State
@@ -401,6 +416,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       followUpStage: 1,
       catatan: "",
       assignedSalesId: currentUser?.role === "Sales" ? currentUser.id : "",
+      tanggalMasuk: getLocalDateString(),
     });
     setShowAddModal(false);
   };
@@ -571,7 +587,11 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
           <button
             onClick={() => {
-              setNewLead(prev => ({ ...prev, namaProyek: projects[0]?.name || "" }));
+              setNewLead(prev => ({ 
+                ...prev, 
+                namaProyek: projects[0]?.name || "",
+                tanggalMasuk: getLocalDateString()
+              }));
               setShowAddModal(true);
             }}
             className="bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs p-2 px-5 py-2.5 rounded-lg flex items-center gap-2 transition-transform hover:-translate-y-0.5 shadow-md shadow-blue-900/10"
@@ -1241,7 +1261,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 </div>
 
                 {/* Proyek Property Dropdown */}
-                <div className="sm:col-span-2">
+                <div className="sm:col-span-1">
                   <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Pilih Proyek Properti <span className="text-red-500 font-extrabold">*</span></label>
                   <select
                     value={newLead.namaProyek}
@@ -1252,6 +1272,17 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                       <option key={p.id} value={p.name}>{p.name}</option>
                     ))}
                   </select>
+                </div>
+
+                {/* Tanggal Masuk Lead */}
+                <div className="sm:col-span-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Tanggal Masuk Lead (Opsional)</label>
+                  <input
+                    type="date"
+                    value={newLead.tanggalMasuk}
+                    onChange={(e) => setNewLead(prev => ({ ...prev, tanggalMasuk: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium"
+                  />
                 </div>
 
                 {/* COLLAPSIBLE ACCORDION FOR ALL OTHER OPTIONAL FIELDS */}

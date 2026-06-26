@@ -22,7 +22,7 @@ interface CRMContextType {
   login: (email: string, password?: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   switchUserRole: (role: UserRole) => void;
-  addLead: (lead: Omit<Lead, "id" | "createdAt" | "updatedAt" | "followUpHistory">) => void;
+  addLead: (lead: Omit<Lead, "id" | "createdAt" | "updatedAt" | "followUpHistory"> & { createdAt?: string }) => void;
   updateLead: (lead: Lead) => void;
   deleteLead: (id: string) => void;
   addActivity: (activity: Omit<DailyActivity, "id">) => void;
@@ -602,18 +602,20 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const addLead = (newLeadData: Omit<Lead, "id" | "createdAt" | "updatedAt" | "followUpHistory">) => {
+  const addLead = (newLeadData: Omit<Lead, "id" | "createdAt" | "updatedAt" | "followUpHistory"> & { createdAt?: string }) => {
+    const { createdAt, ...restData } = newLeadData;
+    const finalCreatedAt = createdAt || new Date().toISOString();
     const newLead: Lead = {
-      ...newLeadData,
+      ...restData,
       id: "lead-" + Date.now(),
       inputtedBySalesId: currentUser?.id || "system",
       inputtedBySalesName: currentUser?.name || "System",
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: finalCreatedAt,
+      updatedAt: finalCreatedAt,
       followUpHistory: [
         {
           id: "hist-" + Date.now(),
-          date: new Date().toISOString(),
+          date: finalCreatedAt,
           stage: newLeadData.followUpStage || 1,
           note: "Lead ditambahkan ke dalam sistem CRM dan ditugaskan kepada Sales.",
           status: "Database Baru",
