@@ -237,6 +237,53 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
   }
 });
 
+// AI Assistant endpoint: General chat/question query
+app.post("/api/gemini/general", async (req, res) => {
+  const { prompt } = req.body;
+  if (!prompt) {
+    return res.status(400).json({ error: "Prompt is required" });
+  }
+
+  const ai = getAiClient();
+  if (!ai) {
+    // Elegant fallback simulation if API Key is not set or placeholder
+    return res.json({
+      success: true,
+      mode: "simulation",
+      text: `### Tanggapan Asisten AI (Simulasi Offline)
+
+Asisten AI saat ini sedang berjalan dalam **Mode Simulasi** karena kunci akses **GEMINI_API_KEY** belum dikonfigurasi di panel Secrets.
+
+Untuk pertanyaan Anda: *"${prompt}"*
+
+**Saran & Rekomendasi Praktis Penjualan Properti:**
+1. **Kecepatan Respon**: Hubungi prospek maksimal dalam 15 menit setelah data masuk. Tingkat konversi turun 391% jika dihubungi setelah 1 jam.
+2. **Kustomisasi Pesan**: Gunakan data pekerjaan dan domisili prospek untuk menyusun penawaran unit yang relevan (misal: menawarkan kaveling dekat area kerja mereka).
+3. **Fokus Call to Action**: Jangan mencoba langsung menjual unit lewat chat, tawarkan **Survei Lokasi** atau **Simulasi KPR Gratis** sebagai langkah kecil yang nyaman bagi prospek.
+
+*Tip: Segera konfigurasi dan pasang GEMINI_API_KEY di tab Pengaturan (Secrets panel) aplikasi ini untuk mengaktifkan asisten cerdas real-time yang didukung model Gemini-3.5-flash.*`,
+    });
+  }
+
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-3.5-flash",
+      contents: prompt,
+      config: {
+        systemInstruction: "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan berpengalaman di pasar real estate Indonesia. Anda membantu agen sales menyusun strategi, menganalisa prospek, membuat naskah follow-up WhatsApp, menghitung simulasi, atau merangkum performa kaveling.",
+      },
+    });
+
+    res.json({
+      success: true,
+      mode: "live",
+      text: response.text || "Tidak ada tanggapan dari AI.",
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // ======================== STATIC FILE SERVING & VITE ========================
 
 async function startServer() {

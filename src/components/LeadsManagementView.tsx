@@ -477,9 +477,13 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         body: JSON.stringify({ lead: activeLead }),
       });
       const data = await res.json();
-      setAiAnalysisResult(data.analysis);
-    } catch (err) {
-      setAiAnalysisResult("Gagal memanggil AI. Silakan konfigurasikan API Key.");
+      if (!res.ok) {
+        setAiAnalysisResult(`⚠️ **Gagal Analisis:** ${data.error || "Gagal memanggil AI. Silakan konfigurasikan API Key."}`);
+      } else {
+        setAiAnalysisResult(data.analysis);
+      }
+    } catch (err: any) {
+      setAiAnalysisResult(`Gagal memanggil AI. Silakan konfigurasikan API Key. Detail: ${err.message || err}`);
     } finally {
       setLoadingAi(false);
     }
@@ -495,10 +499,14 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         body: JSON.stringify({ lead: activeLead }),
       });
       const data = await res.json();
-      setAiAnalysisResult(data.prediction);
-      setAiProbability(data.probability);
-    } catch (err) {
-      setAiAnalysisResult("Gagal memanggil AI.");
+      if (!res.ok) {
+        setAiAnalysisResult(`⚠️ **Gagal Prediksi:** ${data.error || "Gagal memanggil AI."}`);
+      } else {
+        setAiAnalysisResult(data.prediction);
+        setAiProbability(data.probability);
+      }
+    } catch (err: any) {
+      setAiAnalysisResult(`Gagal memanggil AI. Detail: ${err.message || err}`);
     } finally {
       setLoadingAi(false);
     }
@@ -515,9 +523,13 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         body: JSON.stringify({ lead: activeLead, stage: stageName }),
       });
       const data = await res.json();
-      setAiMessageResult(data.message);
-    } catch (err) {
-      setAiMessageResult("Gagal menghasilkan pesan.");
+      if (!res.ok) {
+        setAiMessageResult(`⚠️ Gagal menghasilkan pesan: ${data.error || "Pastikan API Key terkonfigurasi."}`);
+      } else {
+        setAiMessageResult(data.message);
+      }
+    } catch (err: any) {
+      setAiMessageResult(`Gagal menghasilkan pesan. Detail: ${err.message || err}`);
     } finally {
       setLoadingAi(false);
     }

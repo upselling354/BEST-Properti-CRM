@@ -87,7 +87,12 @@ export const AiAssistantView: React.FC = () => {
 
       const data = await response.json();
       
-      const responseText = data.text || "Asisten AI tidak memberikan tanggapan. Coba periksa kembali API Key Anda.";
+      let responseText = "";
+      if (!response.ok) {
+        responseText = `⚠️ **Gagal terhubung dengan Layanan AI**\n\nDetail Error: *${data.error || "Unknown server error"}*\n\n**Solusi Penanganan:**\n1. Pastikan **GEMINI_API_KEY** yang Anda masukkan di panel Pengaturan (Secrets panel) adalah kunci API yang valid dari Google AI Studio.\n2. Jika Anda baru saja memperbarui kunci API, muat ulang (refresh) halaman aplikasi ini untuk memastikan konfigurasi baru dimuat sepenuhnya.`;
+      } else {
+        responseText = data.text || "Asisten AI tidak memberikan tanggapan. Coba periksa kembali API Key Anda.";
+      }
       
       setMessages(prev => [...prev, {
         id: "ai-" + Date.now(),
