@@ -75,9 +75,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     ? masterTeamMembers.filter(t => t.id === currentUser.id)
     : masterTeamMembers;
 
-  const activities = currentUser?.role === "Sales"
+  const activities = (currentUser?.role === "Sales"
     ? masterActivities.filter(a => a.salesId === currentUser.id)
-    : masterActivities;
+    : masterActivities).filter(a => !["act-1", "act-2", "act-3"].includes(a.id));
 
   // Internal activeTab synchronizing with the top-level route view state
   const activeTab = setView ? (initialSubView.startsWith("reporting-") ? initialSubView : "reporting-harian") : "reporting-harian";

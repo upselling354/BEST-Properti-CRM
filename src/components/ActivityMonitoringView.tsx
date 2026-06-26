@@ -51,6 +51,9 @@ export const ActivityMonitoringView: React.FC = () => {
       ? activities.filter(a => a.salesId === currentUser.id)
       : activities;
 
+    // Filter out dummy seed activities to ensure only real data is displayed
+    list = list.filter(a => !["act-1", "act-2", "act-3"].includes(a.id));
+
     if (currentUser?.role !== "Sales" && kpiFilterSalesId !== "All") {
       list = list.filter(a => a.salesId === kpiFilterSalesId);
     }
