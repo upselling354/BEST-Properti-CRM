@@ -8,7 +8,8 @@ import {
   ChevronRight, 
   Award,
   Coins,
-  DollarSign
+  DollarSign,
+  MessageSquare
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Lead, LeadStatus } from "../types";
@@ -161,6 +162,9 @@ export const KanbanPipelineView: React.FC = () => {
                 ) : (
                   colLeads.map((lead) => {
                     const assignSales = teamMembers.find(t=>t.id === lead.assignedSalesId);
+                    const latestFU = lead.followUpHistory && lead.followUpHistory.length > 0
+                      ? [...lead.followUpHistory].reverse().find(h => h.type !== "system") || lead.followUpHistory[lead.followUpHistory.length - 1]
+                      : null;
                     return (
                       <div
                         key={lead.id}
@@ -212,6 +216,24 @@ export const KanbanPipelineView: React.FC = () => {
                             </select>
                           </div>
                         </div>
+
+                        {/* Latest follow-up note (Catatan Interaksi & Hasil Follow Up) */}
+                        {latestFU && (
+                          <div className="mt-2 pt-2 border-t border-dashed border-slate-100 dark:border-slate-800/60 text-[10px] text-slate-500 dark:text-slate-450">
+                            <div className="flex items-center gap-1 text-[9px] font-bold text-slate-450 dark:text-slate-500 mb-0.5">
+                              <MessageSquare className="w-3 h-3 text-blue-500 shrink-0" />
+                              <span className="uppercase tracking-wider">Hasil Follow Up:</span>
+                              {latestFU.type && (
+                                <span className="uppercase text-[8px] px-1 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 rounded font-bold font-mono">
+                                  {latestFU.type}
+                                </span>
+                              )}
+                            </div>
+                            <p className="line-clamp-2 leading-relaxed text-slate-600 dark:text-slate-350 italic">
+                              "{latestFU.note}"
+                            </p>
+                          </div>
+                        )}
 
                       </div>
                     );
