@@ -41,11 +41,30 @@ export const ActivityMonitoringView: React.FC = () => {
     updateKpiWeights
   } = useCRM();
 
+  // States for KPI table filtering
+  const [kpiFilterSalesId, setKpiFilterSalesId] = useState<string>("All");
+  const [kpiFilterStartDate, setKpiFilterStartDate] = useState<string>("");
+  const [kpiFilterEndDate, setKpiFilterEndDate] = useState<string>("");
+
   const filteredActivitiesList = useMemo(() => {
-    return currentUser?.role === "Sales"
+    let list = currentUser?.role === "Sales"
       ? activities.filter(a => a.salesId === currentUser.id)
       : activities;
-  }, [activities, currentUser]);
+
+    if (currentUser?.role !== "Sales" && kpiFilterSalesId !== "All") {
+      list = list.filter(a => a.salesId === kpiFilterSalesId);
+    }
+
+    if (kpiFilterStartDate) {
+      list = list.filter(a => a.tanggal >= kpiFilterStartDate);
+    }
+
+    if (kpiFilterEndDate) {
+      list = list.filter(a => a.tanggal <= kpiFilterEndDate);
+    }
+
+    return list;
+  }, [activities, currentUser, kpiFilterSalesId, kpiFilterStartDate, kpiFilterEndDate]);
 
   // Active dates & sales
   const todayStr = new Date().toISOString().split("T")[0];
@@ -1342,9 +1361,64 @@ export const ActivityMonitoringView: React.FC = () => {
 
       {/* ORIGINAL TEAM DAILY LOGS FEED - Backwards compatibility */}
       <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800">
-        <div className="pb-3 border-b border-slate-100 dark:border-slate-800 mb-4 flex items-center gap-2">
-          <History className="w-4 h-4 text-orange-500" />
-          <h3 className="text-xs font-bold text-slate-850 dark:text-slate-200 uppercase tracking-wider font-mono">Pengawasan Seluruh Pencapaian KPI Harian</h3>
+        <div className="pb-3 border-b border-slate-100 dark:border-slate-800 mb-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-orange-500" />
+            <h3 className="text-xs font-bold text-slate-850 dark:text-slate-200 uppercase tracking-wider font-mono">Pengawasan Seluruh Pencapaian KPI Harian</h3>
+          </div>
+
+          {/* KPI Filter Controls */}
+          <div className="flex flex-wrap items-center gap-3">
+            {currentUser?.role !== "Sales" && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider">Nama Sales:</span>
+                <select
+                  value={kpiFilterSalesId}
+                  onChange={(e) => setKpiFilterSalesId(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-700 dark:text-slate-300 font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                >
+                  <option value="All">Semua Sales</option>
+                  {teamMembers.map(t => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5">
+              <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider">Tanggal:</span>
+              <div className="flex items-center gap-1">
+                <input
+                  type="date"
+                  value={kpiFilterStartDate}
+                  onChange={(e) => setKpiFilterStartDate(e.target.value)}
+                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-700 dark:text-slate-200 font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  placeholder="Mulai"
+                />
+                <span className="text-slate-300 dark:text-slate-700 text-xs">-</span>
+                <input
+                  type="date"
+                  value={kpiFilterEndDate}
+                  onChange={(e) => setKpiFilterEndDate(e.target.value)}
+                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-700 dark:text-slate-200 font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  placeholder="Akhir"
+                />
+              </div>
+
+              {(kpiFilterSalesId !== "All" || kpiFilterStartDate !== "" || kpiFilterEndDate !== "") && (
+                <button
+                  onClick={() => {
+                    setKpiFilterSalesId("All");
+                    setKpiFilterStartDate("");
+                    setKpiFilterEndDate("");
+                  }}
+                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-400 rounded-lg text-[10px] font-bold uppercase transition-colors"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -1368,7 +1442,7 @@ export const ActivityMonitoringView: React.FC = () => {
                   <td colSpan={9} className="py-8 text-center text-slate-400">Belum ada riwayat aktivitas harian yang tercatat.</td>
                 </tr>
               ) : (
-                filteredActivitiesList.slice(0, 15).map((act) => {
+                filteredActivitiesList.slice(0, 100).map((act) => {
                   const sMember = teamMembers.find(t => t.id === act.salesId);
                   const isGold = (act.waBlast >= dailyTargets.waBlast && act.hunterIg >= dailyTargets.hunterIg);
                   return (
