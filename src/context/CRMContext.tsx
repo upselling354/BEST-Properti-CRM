@@ -1180,6 +1180,18 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       "Absen Masuk (Check-In)",
       `Melakukan presensi masuk pada pukul ${timeStr} dengan status keaktifan ${status}`
     );
+
+    // Dispatch real-time notification
+    setNotifications((prev) => [
+      {
+        id: "notif-" + Date.now(),
+        text: `Presensi Masuk: ${currentUser.name} telah Check-In pukul ${timeStr} (${status}).`,
+        time: "Baru saja",
+        read: false,
+        type: "system",
+      },
+      ...prev,
+    ]);
   };
 
   const checkOut = (gpsString: string, leadsFollowUp: number, surveyCount: number, bookingCount: number, catatanAktivitas: string) => {
@@ -1211,6 +1223,18 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       "Absen Pulang (Check-Out)",
       `Melakukan rekap akhir hari: follow-up<sup>${leadsFollowUp}</sup>, survey<sup>${surveyCount}</sup>, booking<sup>${bookingCount}</sup>`
     );
+
+    // Dispatch real-time notification
+    setNotifications((prev) => [
+      {
+        id: "notif-" + Date.now(),
+        text: `Presensi Pulang: ${currentUser.name} telah Check-Out pukul ${timeStr} dengan rekap harian lengkap.`,
+        time: "Baru saja",
+        read: false,
+        type: "system",
+      },
+      ...prev,
+    ]);
   };
 
   const submitLeaveRecord = (salesId: string, salesName: string, date: string, type: "Sakit" | "Izin", note: string) => {
@@ -1243,6 +1267,18 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       `Input Izin/Sakit (${type})`,
       `Mencatat izin ${type} untuk sales ${salesName} pada tanggal ${date}`
     );
+
+    // Dispatch real-time notification
+    setNotifications((prev) => [
+      {
+        id: "notif-" + Date.now(),
+        text: `Pengajuan Izin: ${salesName} mencatatkan status ${type} untuk tanggal ${date}.`,
+        time: "Baru saja",
+        read: false,
+        type: "system",
+      },
+      ...prev,
+    ]);
   };
 
   const toggleDarkMode = () => {
