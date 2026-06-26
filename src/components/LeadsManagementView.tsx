@@ -20,7 +20,8 @@ import {
   Clock,
   ExternalLink,
   Download,
-  ChevronDown
+  ChevronDown,
+  ArrowUpDown
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { ImportLeadsModal } from "./ImportLeadsModal";
@@ -67,6 +68,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   const [salesFilter, setSalesFilter] = useState("All");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+  const [sortBy, setSortBy] = useState<"createdAt-desc" | "createdAt-asc" | "nama-asc" | "nama-desc" | "status-asc">("createdAt-desc");
   const [showExportDropdown, setShowExportDropdown] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
@@ -340,7 +342,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     setShowExportDropdown(false);
   };
 
-  // Filter logic
+  // Filter & Sort logic
   const filteredList = leads.filter((lead) => {
     // If current logged-in user is a Sales agent, restrict to only their assigned leads
     if (currentUser?.role === "Sales" && lead.assignedSalesId !== currentUser?.id) {
@@ -374,6 +376,27 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     })();
 
     return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesSales && matchesDateRange;
+  }).sort((a, b) => {
+    if (sortBy === "createdAt-desc") {
+      const dateA = a.createdAt || "";
+      const dateB = b.createdAt || "";
+      return dateB.localeCompare(dateA);
+    }
+    if (sortBy === "createdAt-asc") {
+      const dateA = a.createdAt || "";
+      const dateB = b.createdAt || "";
+      return dateA.localeCompare(dateB);
+    }
+    if (sortBy === "nama-asc") {
+      return (a.nama || "").localeCompare(b.nama || "");
+    }
+    if (sortBy === "nama-desc") {
+      return (b.nama || "").localeCompare(a.nama || "");
+    }
+    if (sortBy === "status-asc") {
+      return (a.status || "").localeCompare(b.status || "");
+    }
+    return 0;
   });
 
   // Handlers for Add modal
@@ -743,6 +766,22 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
             )}
           </div>
 
+          {/* Urutkan (Sorting) filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
+            <ArrowUpDown className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+            <span>Urutkan:</span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as any)}
+              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer text-[11px]"
+            >
+              <option value="createdAt-desc">Terbaru Masuk</option>
+              <option value="createdAt-asc">Terlama Masuk</option>
+              <option value="nama-asc">Nama (A-Z)</option>
+              <option value="nama-desc">Nama (Z-A)</option>
+              <option value="status-asc">Status (A-Z)</option>
+            </select>
+          </div>
         </div>
       </div>
 
