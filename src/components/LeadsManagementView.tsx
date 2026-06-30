@@ -408,9 +408,18 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     const selectedProj = projects.find(p => p.name === newLead.namaProyek);
     const resolvedType = newLead.typeMinat || (selectedProj ? selectedProj.typeUnits[0] : "Standard");
 
+    const getFallbackSalesId = () => {
+      const activeSales = teamMembers.find(m => m.role === "Sales" && !m.isDeleted && (m.status || "active") === "active");
+      if (activeSales) return activeSales.id;
+      const activeManager = teamMembers.find(m => (m.role === "Manager" || m.role === "Admin") && !m.isDeleted && (m.status || "active") === "active");
+      if (activeManager) return activeManager.id;
+      const anyActive = teamMembers.find(m => !m.isDeleted && (m.status || "active") === "active");
+      return anyActive ? anyActive.id : (teamMembers[0]?.id || "user-1");
+    };
+
     const finalAssignedSalesId = currentUser?.role === "Sales"
       ? currentUser.id
-      : (newLead.assignedSalesId || (teamMembers.find(m => m.role === "Sales")?.id || "member-1"));
+      : (newLead.assignedSalesId || getFallbackSalesId());
 
     const timePart = new Date().toTimeString().split(' ')[0]; // "HH:MM:SS"
     const finalCreatedAt = `${newLead.tanggalMasuk}T${timePart}.000Z`;
@@ -815,7 +824,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 <th className="py-3 px-4">Tahapan FU</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4">Sumber Lead</th>
-                <th className="py-3 px-4">Sales Penginput</th>
+                <th className="py-3 px-4">Penginput & Ditugaskan</th>
                 <th className="py-3 px-4 text-center">Tindakan</th>
               </tr>
             </thead>
@@ -905,9 +914,12 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         <span className="text-slate-500 dark:text-slate-400 text-[10px] font-semibold">{lead.sumberLeads}</span>
                       </td>
                       <td className="py-3 px-4">
-                        <span className="text-slate-500 dark:text-slate-400 text-[10px] font-semibold">
-                          {lead.inputtedBySalesName || sAgent?.name || "System"}
-                        </span>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold leading-normal">
+                          <div className="flex flex-col">
+                            <span><span className="text-slate-400 font-normal">Input:</span> {lead.inputtedBySalesName || "System"}</span>
+                            <span className="mt-0.5"><span className="text-slate-400 font-normal">Assigned:</span> {sAgent?.name || "Unassigned"}</span>
+                          </div>
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-center gap-2">

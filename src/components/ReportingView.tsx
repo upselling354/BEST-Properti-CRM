@@ -63,7 +63,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     currentFilterProject, 
     addActivityLog, 
     kpiWeights,
-    currentUser 
+    currentUser,
+    adMetrics,
+    adKpiTargets,
+    addAdMetric,
+    updateAdMetric,
+    deleteAdMetric,
+    updateAdKpiTargets
   } = useCRM();
 
   // Role-based security filtration: Sales agents can ONLY see their own data
@@ -102,6 +108,39 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [costAffiliate, setCostAffiliate] = useState<number>(2500000);
   const [costOther, setCostOther] = useState<number>(5000);
   const [showCostConfig, setShowCostConfig] = useState<boolean>(false);
+
+  // New states for real ad metrics tracking & KPI management
+  const [adSubTab, setAdSubTab] = useState<"crm-auto" | "riil-ads" | "input-form">("riil-ads");
+  const [formPlatform, setFormPlatform] = useState("Meta Ads");
+  const [formDate, setFormDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [formSpend, setFormSpend] = useState<number>(0);
+  const [formImpressions, setFormImpressions] = useState<number>(0);
+  const [formClicks, setFormClicks] = useState<number>(0);
+  const [formLeads, setFormLeads] = useState<number>(0);
+  const [formCtr, setFormCtr] = useState<string>("");
+  const [formCpc, setFormCpc] = useState<string>("");
+  const [formCpl, setFormCpl] = useState<string>("");
+  const [formCpm, setFormCpm] = useState<string>("");
+  const [formCpa, setFormCpa] = useState<string>("");
+  const [editingMetricId, setEditingMetricId] = useState<string | null>(null);
+
+  // KPI Targets Local States
+  const [kpiCtr, setKpiCtr] = useState<number>(adKpiTargets?.ctr || 1.5);
+  const [kpiCpc, setKpiCpc] = useState<number>(adKpiTargets?.cpc || 3000);
+  const [kpiCpl, setKpiCpl] = useState<number>(adKpiTargets?.cpl || 45000);
+  const [kpiCpm, setKpiCpm] = useState<number>(adKpiTargets?.cpm || 50000);
+  const [kpiCpa, setKpiCpa] = useState<number>(adKpiTargets?.cpa || 500000);
+
+  // Auto-sync KPI targets when changed in context
+  useEffect(() => {
+    if (adKpiTargets) {
+      setKpiCtr(adKpiTargets.ctr);
+      setKpiCpc(adKpiTargets.cpc);
+      setKpiCpl(adKpiTargets.cpl);
+      setKpiCpm(adKpiTargets.cpm);
+      setKpiCpa(adKpiTargets.cpa);
+    }
+  }, [adKpiTargets]);
 
   // Filter leads based on selected global project
   const filteredLeads = currentFilterProject === "All"
@@ -180,6 +219,134 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       "Ekspor Data",
       `Berhasil mengekspor tabel ${tablename} ke format Excel/CSV`
     );
+  };
+
+  // Helper routine to auto-calculate metrics from raw data inputs (Spend, Impressions, Clicks, Leads)
+  const handleAutoCalculate = () => {
+    if (!formSpend || formSpend <= 0) {
+      alert("Harap masukkan Total Pengeluaran (Spend) di atas Rp 0 terlebih dahulu!");
+      return;
+    }
+    
+    // CTR = Clicks / Impressions * 100
+    if (formImpressions > 0 && formClicks >= 0) {
+      const calculatedCtr = ((formClicks / formImpressions) * 100).toFixed(2);
+      setFormCtr(calculatedCtr);
+    } else {
+      setFormCtr("0.00");
+    }
+
+    // CPC = Spend / Clicks
+    if (formClicks > 0) {
+      setFormCpc(Math.round(formSpend / formClicks).toString());
+    } else {
+      setFormCpc("0");
+    }
+
+    // CPL = Spend / Leads
+    if (formLeads > 0) {
+      setFormCpl(Math.round(formSpend / formLeads).toString());
+    } else {
+      setFormCpl("0");
+    }
+
+    // CPM = (Spend / Impressions) * 1000
+    if (formImpressions > 0) {
+      setFormCpm(Math.round((formSpend / formImpressions) * 1000).toString());
+    } else {
+      setFormCpm("0");
+    }
+
+    // CPA = Spend / Closing. Let's estimate acquisitions as roughly closed conversions (10% of leads, min 1)
+    const assumedAcquisitions = Math.max(1, Math.round(formLeads * 0.1));
+    setFormCpa(Math.round(formSpend / assumedAcquisitions).toString());
+    
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Kalkulasi Otomatis Metrik",
+      `Melakukan kalkulasi metrik iklan berdasarkan Spend: ${formSpend}, Impresi: ${formImpressions}, Klik: ${formClicks}, Prospek: ${formLeads}`
+    );
+  };
+
+  const handleSaveAdMetric = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formSpend || formSpend <= 0) {
+      alert("Harap masukkan Total Pengeluaran / Spend!");
+      return;
+    }
+    if (!formPlatform) {
+      alert("Harap pilih Platform!");
+      return;
+    }
+
+    const payload = {
+      date: formDate,
+      platform: formPlatform,
+      spend: formSpend,
+      impressions: formImpressions,
+      clicks: formClicks,
+      leads: formLeads,
+      ctr: parseFloat(formCtr) || 0,
+      cpc: parseInt(formCpc) || 0,
+      cpl: parseInt(formCpl) || 0,
+      cpm: parseInt(formCpm) || 0,
+      cpa: parseInt(formCpa) || 0,
+      inputtedById: currentUser?.id || "unknown",
+      inputtedByName: currentUser?.name || "Staff Pemasaran"
+    };
+
+    if (editingMetricId) {
+      updateAdMetric({
+        ...payload,
+        id: editingMetricId
+      });
+      setEditingMetricId(null);
+    } else {
+      addAdMetric(payload);
+    }
+
+    // Reset form fields
+    setFormSpend(0);
+    setFormImpressions(0);
+    setFormClicks(0);
+    setFormLeads(0);
+    setFormCtr("");
+    setFormCpc("");
+    setFormCpl("");
+    setFormCpm("");
+    setFormCpa("");
+    
+    // Switch to view list
+    setAdSubTab("riil-ads");
+  };
+
+  const handleEditAdMetric = (item: any) => {
+    setEditingMetricId(item.id);
+    setFormPlatform(item.platform);
+    setFormDate(item.date);
+    setFormSpend(item.spend);
+    setFormImpressions(item.impressions);
+    setFormClicks(item.clicks);
+    setFormLeads(item.leads);
+    setFormCtr(item.ctr.toString());
+    setFormCpc(item.cpc.toString());
+    setFormCpl(item.cpl.toString());
+    setFormCpm(item.cpm.toString());
+    setFormCpa(item.cpa.toString());
+    setAdSubTab("input-form");
+  };
+
+  const handleSaveKpiTargets = (e: React.FormEvent) => {
+    e.preventDefault();
+    updateAdKpiTargets({
+      ctr: kpiCtr,
+      cpc: kpiCpc,
+      cpl: kpiCpl,
+      cpm: kpiCpm,
+      cpa: kpiCpa
+    });
+    alert("Acuan Target KPI iklan berhasil diperbarui!");
   };
 
   // Dynamic calculations for LEAD SOURCE EFFICIENCY - showing sources with highest conversion rate
@@ -553,185 +720,854 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         )}
 
         {/* VIEW 2: EFEKTIVITAS IKLAN / LEAD SOURCE EFFICIENCY */}
-        {activeTab === "reporting-iklan" && (
-          <div className="space-y-6 animate-fade-in">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h4 className="text-xs font-extrabold uppercase text-slate-400 tracking-wider">Perbandingan Cost Per Lead Vs Closing</h4>
-                <p className="text-[10px] text-slate-450">Sumber data diperoleh real-time dari pengkategorian leads yang masuk ke sistem CRM.</p>
-              </div>
+        {activeTab === "reporting-iklan" && (() => {
+          // Calculate summary metrics for the real inputted data
+          const totalSpendInputted = adMetrics?.reduce((sum, item) => sum + item.spend, 0) || 0;
+          const totalImpressionsInputted = adMetrics?.reduce((sum, item) => sum + (item.impressions || 0), 0) || 0;
+          const totalClicksInputted = adMetrics?.reduce((sum, item) => sum + (item.clicks || 0), 0) || 0;
+          const totalLeadsInputtedCount = adMetrics?.reduce((sum, item) => sum + (item.leads || 0), 0) || 0;
 
-              <button
-                onClick={() => handleExportToCSV(leadSourceEfficiency, "efisiensi-sumber-prospek")}
-                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer active:scale-95"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Export to Excel (CSV)</span>
-              </button>
-            </div>
+          const avgCtrVal = adMetrics && adMetrics.length > 0 
+            ? parseFloat((adMetrics.reduce((sum, item) => sum + item.ctr, 0) / adMetrics.length).toFixed(2)) 
+            : 0;
+          const avgCpcVal = adMetrics && adMetrics.length > 0 
+            ? Math.round(adMetrics.reduce((sum, item) => sum + item.cpc, 0) / adMetrics.length) 
+            : 0;
+          const avgCplVal = adMetrics && adMetrics.length > 0 
+            ? Math.round(adMetrics.reduce((sum, item) => sum + item.cpl, 0) / adMetrics.length) 
+            : 0;
+          const avgCpmVal = adMetrics && adMetrics.length > 0 
+            ? Math.round(adMetrics.reduce((sum, item) => sum + item.cpm, 0) / adMetrics.length) 
+            : 0;
+          const avgCpaVal = adMetrics && adMetrics.length > 0 
+            ? Math.round(adMetrics.reduce((sum, item) => sum + item.cpa, 0) / adMetrics.length) 
+            : 0;
 
-            {/* COST CONFIGURATION PANEL (USER ADJUSTABLE) */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-                <div className="flex items-center gap-2">
-                  <Settings className="w-4 h-4 text-blue-500" />
-                  <h5 className="text-xs font-bold text-slate-800 dark:text-slate-100 uppercase tracking-wider font-mono">
-                    Konfigurasi Standar Biaya Saluran (Budget Pemasaran)
-                  </h5>
+          // Prepare chronological chart data for real ad metrics
+          const sortedChartData = adMetrics ? [...adMetrics].reverse() : [];
+
+          return (
+            <div className="space-y-6 animate-fade-in">
+              {/* Header Title with Subnavigation Pills */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-50 dark:bg-slate-900 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
+                <div>
+                  <h4 className="text-sm font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide">
+                    Evaluasi Metrik & KPI Performa Iklan
+                  </h4>
+                  <p className="text-[10.5px] text-slate-450 mt-0.5">
+                    Kelola data performa iklan riil, bandingkan dengan KPI acuan, dan pantau efisiensi anggaran pemasaran.
+                  </p>
                 </div>
-                <button
-                  onClick={() => setShowCostConfig(!showCostConfig)}
-                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-850 dark:hover:bg-slate-800 rounded-lg text-[10px] font-bold text-blue-600 dark:text-blue-400 transition-colors uppercase cursor-pointer"
-                >
-                  {showCostConfig ? "Sembunyikan" : "Sesuaikan Budget"}
-                </button>
+
+                {/* Sub-Navigation Tabs */}
+                <div className="flex bg-slate-100 dark:bg-slate-950 p-1.5 rounded-xl border border-slate-200 dark:border-slate-850 gap-1 overflow-x-auto">
+                  <button
+                    onClick={() => setAdSubTab("riil-ads")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all whitespace-nowrap cursor-pointer ${
+                      adSubTab === "riil-ads"
+                        ? "bg-white dark:bg-slate-850 text-blue-600 dark:text-blue-400 shadow-xs"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    📈 Metrik Riil & KPI
+                  </button>
+                  <button
+                    onClick={() => setAdSubTab("input-form")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all whitespace-nowrap cursor-pointer ${
+                      adSubTab === "input-form"
+                        ? "bg-white dark:bg-slate-850 text-blue-600 dark:text-blue-400 shadow-xs"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    ⚙️ Input & Atur KPI
+                  </button>
+                  <button
+                    onClick={() => setAdSubTab("crm-auto")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all whitespace-nowrap cursor-pointer ${
+                      adSubTab === "crm-auto"
+                        ? "bg-white dark:bg-slate-850 text-blue-600 dark:text-blue-400 shadow-xs"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    📊 Estimasi CRM
+                  </button>
+                </div>
               </div>
 
-              {showCostConfig && (
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4 animate-fade-in">
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Meta Ads / FB CPL</label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
-                      <input
-                        type="number"
-                        value={costMetaAds}
-                        onChange={(e) => setCostMetaAds(Math.max(0, parseInt(e.target.value) || 0))}
-                        className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
-                      />
+              {/* PILL 1: REAL METRICS LIST & KPI EVALUATION CARDS */}
+              {adSubTab === "riil-ads" && (
+                <div className="space-y-6 animate-fade-in">
+                  {/* KPI Standard Summary Cards compared against Targets */}
+                  <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+                    {/* CARD 1: CTR */}
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs relative overflow-hidden">
+                      <span className="text-[9px] text-slate-450 uppercase font-black tracking-widest block">Rata-rata CTR</span>
+                      <div className="flex items-baseline gap-2 mt-2">
+                        <span className="text-xl font-extrabold text-slate-900 dark:text-slate-100">{avgCtrVal}%</span>
+                        <span className={`text-[10px] font-black px-1.5 py-0.5 rounded ${
+                          avgCtrVal >= (adKpiTargets?.ctr || 1.5)
+                            ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-450"
+                            : "bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-450"
+                        }`}>
+                          KPI: {adKpiTargets?.ctr || 1.5}%
+                        </span>
+                      </div>
+                      <div className="mt-2 text-[9px] text-slate-400 font-medium">
+                        Rasio klik per impresi penayangan.
+                      </div>
                     </div>
-                    <span className="text-[9px] text-slate-400 block">Biaya per Lead Meta Ads</span>
+
+                    {/* CARD 2: CPC */}
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs relative overflow-hidden">
+                      <span className="text-[9px] text-slate-450 uppercase font-black tracking-widest block">Rata-rata CPC</span>
+                      <div className="flex flex-col gap-0.5 mt-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-sm lg:text-base font-extrabold text-slate-900 dark:text-slate-100">Rp {avgCpcVal.toLocaleString("id-ID")}</span>
+                        </div>
+                        <span className={`text-[9px] font-black px-1.5 py-0.5 rounded self-start mt-1 ${
+                          avgCpcVal <= (adKpiTargets?.cpc || 3000)
+                            ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-450"
+                            : "bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-450"
+                        }`}>
+                          KPI: &le; Rp {adKpiTargets?.cpc.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* CARD 3: CPL */}
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs relative overflow-hidden">
+                      <span className="text-[9px] text-slate-450 uppercase font-black tracking-widest block">Rata-rata CPL (Prospek)</span>
+                      <div className="flex flex-col gap-0.5 mt-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-sm lg:text-base font-extrabold text-slate-900 dark:text-slate-100">Rp {avgCplVal.toLocaleString("id-ID")}</span>
+                        </div>
+                        <span className={`text-[9px] font-black px-1.5 py-0.5 rounded self-start mt-1 ${
+                          avgCplVal <= (adKpiTargets?.cpl || 45000)
+                            ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-450"
+                            : "bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-450"
+                        }`}>
+                          KPI: &le; Rp {adKpiTargets?.cpl.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* CARD 4: CPM */}
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs relative overflow-hidden">
+                      <span className="text-[9px] text-slate-450 uppercase font-black tracking-widest block">Rata-rata CPM</span>
+                      <div className="flex flex-col gap-0.5 mt-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-sm lg:text-base font-extrabold text-slate-900 dark:text-slate-100">Rp {avgCpmVal.toLocaleString("id-ID")}</span>
+                        </div>
+                        <span className={`text-[9px] font-black px-1.5 py-0.5 rounded self-start mt-1 ${
+                          avgCpmVal <= (adKpiTargets?.cpm || 50000)
+                            ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-450"
+                            : "bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-450"
+                        }`}>
+                          KPI: &le; Rp {adKpiTargets?.cpm.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* CARD 5: CPA */}
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs relative overflow-hidden">
+                      <span className="text-[9px] text-slate-450 uppercase font-black tracking-widest block">Rata-rata CPA (Closing)</span>
+                      <div className="flex flex-col gap-0.5 mt-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-sm lg:text-base font-extrabold text-slate-900 dark:text-slate-100">Rp {avgCpaVal.toLocaleString("id-ID")}</span>
+                        </div>
+                        <span className={`text-[9px] font-black px-1.5 py-0.5 rounded self-start mt-1 ${
+                          avgCpaVal <= (adKpiTargets?.cpa || 500000)
+                            ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-450"
+                            : "bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-450"
+                        }`}>
+                          KPI: &le; Rp {adKpiTargets?.cpa.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Hunter CPL</label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
-                      <input
-                        type="number"
-                        value={costHunter}
-                        onChange={(e) => setCostHunter(Math.max(0, parseInt(e.target.value) || 0))}
-                        className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
-                      />
+                  {/* Summary Totals Indicator Banner */}
+                  <div className="bg-slate-50 dark:bg-slate-950 border border-slate-150 dark:border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-around gap-4 text-center">
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Total Anggaran Pemasaran</span>
+                      <span className="text-sm font-black text-slate-800 dark:text-slate-100">Rp {totalSpendInputted.toLocaleString("id-ID")}</span>
                     </div>
-                    <span className="text-[9px] text-slate-400 block">Biaya per Lead TikTok/Google</span>
+                    <div className="h-6 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block"></div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Total Impresi Penayangan</span>
+                      <span className="text-sm font-black text-slate-800 dark:text-slate-100">{totalImpressionsInputted.toLocaleString("id-ID")}</span>
+                    </div>
+                    <div className="h-6 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block"></div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Total Klik Didapat</span>
+                      <span className="text-sm font-black text-slate-800 dark:text-slate-100">{totalClicksInputted.toLocaleString("id-ID")}</span>
+                    </div>
+                    <div className="h-6 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block"></div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Total Prospek Masuk</span>
+                      <span className="text-sm font-black text-slate-800 dark:text-slate-100">{totalLeadsInputtedCount.toLocaleString("id-ID")} leads</span>
+                    </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Affiliate Commission</label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
-                      <input
-                        type="number"
-                        value={costAffiliate}
-                        onChange={(e) => setCostAffiliate(Math.max(0, parseInt(e.target.value) || 0))}
-                        className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
-                      />
+                  {/* Trends Visualization Chart */}
+                  {sortedChartData.length > 0 && (
+                    <div className="bg-slate-50 dark:bg-slate-950/20 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+                      <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-4 text-center">
+                        Grafik Tren Real Cost Per Lead (CPL) Vs Target KPI Iklan (Rp)
+                      </h5>
+                      <div className="h-64">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <AreaChart data={sortedChartData}>
+                            <defs>
+                              <linearGradient id="colorCpl" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.2}/>
+                                <stop offset="95%" stopColor="#3B82F6" stopOpacity={0}/>
+                              </linearGradient>
+                            </defs>
+                            <CartesianGrid strokeDasharray="3 3" opacity={0.1} />
+                            <XAxis dataKey="date" tick={{ fontSize: 9 }} />
+                            <YAxis tick={{ fontSize: 9 }} />
+                            <Tooltip formatter={(value) => [`Rp ${Number(value).toLocaleString("id-ID")}`]} />
+                            <Legend />
+                            <Area type="monotone" dataKey="cpl" name="CPL Riil (Rp)" stroke="#3B82F6" strokeWidth={2.5} fillOpacity={1} fill="url(#colorCpl)" />
+                            <Line type="monotone" dataKey={() => adKpiTargets?.cpl || 45000} name="Batas CPL Target KPI" stroke="#EF4444" strokeDasharray="5 5" strokeWidth={1.5} />
+                          </AreaChart>
+                        </ResponsiveContainer>
+                      </div>
                     </div>
-                    <span className="text-[9px] text-slate-400 block">Biaya per Closing Terbit</span>
+                  )}
+
+                  {/* REAL DATA TABLE */}
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden bg-white dark:bg-slate-900/40 shadow-xs">
+                    <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                        <span className="text-xs font-extrabold uppercase text-slate-800 dark:text-slate-200 tracking-wider">
+                          Tabel Laporan Harian Performa Iklan Riil
+                        </span>
+                      </div>
+                      <button
+                        onClick={() => handleExportToCSV(adMetrics || [], "metrik-iklan-riil")}
+                        className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-755 text-slate-700 dark:text-slate-300 rounded-lg text-[10px] font-bold transition-colors uppercase cursor-pointer"
+                      >
+                        Excel Download
+                      </button>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-slate-800 text-[9.5px] text-slate-400 font-black uppercase tracking-wider bg-slate-50 dark:bg-slate-950/10">
+                            <th className="py-3 px-4">Tanggal / Platform</th>
+                            <th className="py-3 px-4 text-right">Spend (Anggaran)</th>
+                            <th className="py-3 px-4 text-center">Impressions & Clicks</th>
+                            <th className="py-3 px-4 text-center">CTR</th>
+                            <th className="py-3 px-4 text-center">CPC</th>
+                            <th className="py-3 px-4 text-center">Leads & CPL</th>
+                            <th className="py-3 px-4 text-center">CPA (Akuisisi)</th>
+                            <th className="py-3 px-4 text-center">Dibuat Oleh</th>
+                            <th className="py-3 px-4 text-center">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-850">
+                          {adMetrics && adMetrics.length > 0 ? (
+                            adMetrics.map((item) => {
+                              const isCtrOk = item.ctr >= (adKpiTargets?.ctr || 1.5);
+                              const isCpcOk = item.cpc <= (adKpiTargets?.cpc || 3000);
+                              const isCplOk = item.cpl <= (adKpiTargets?.cpl || 45000);
+                              const isCpaOk = item.cpa <= (adKpiTargets?.cpa || 500000);
+
+                              return (
+                                <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/40 transition-colors">
+                                  <td className="py-3 px-4">
+                                    <div className="font-bold text-slate-900 dark:text-slate-100">{item.date}</div>
+                                    <span className="px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase bg-blue-50 dark:bg-blue-950/45 text-blue-600 dark:text-blue-400 mt-1 inline-block">
+                                      {item.platform}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-right font-mono font-black text-slate-800 dark:text-slate-100">
+                                    Rp {item.spend.toLocaleString("id-ID")}
+                                  </td>
+                                  <td className="py-3 px-4 text-center font-mono text-[10px] text-slate-500">
+                                    <div>Imp: {item.impressions?.toLocaleString("id-ID") || 0}</div>
+                                    <div className="text-blue-600 dark:text-blue-400 font-medium">Klik: {item.clicks?.toLocaleString("id-ID") || 0}</div>
+                                  </td>
+                                  <td className="py-3 px-4 text-center">
+                                    <span className={`px-2 py-1 rounded font-mono text-[10px] font-extrabold ${
+                                      isCtrOk 
+                                        ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400"
+                                        : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400"
+                                    }`}>
+                                      {item.ctr}%
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-center">
+                                    <span className={`px-2 py-1 rounded font-mono text-[10px] font-extrabold ${
+                                      isCpcOk
+                                        ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400"
+                                        : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400"
+                                    }`}>
+                                      Rp {item.cpc.toLocaleString("id-ID")}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-center font-mono">
+                                    <div className="text-slate-800 dark:text-slate-200 text-[11px] font-bold">{item.leads || 0} leads</div>
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold mt-1 inline-block ${
+                                      isCplOk
+                                        ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400"
+                                        : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400"
+                                    }`}>
+                                      CPL: Rp {item.cpl.toLocaleString("id-ID")}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-center">
+                                    <span className={`px-2 py-1 rounded font-mono text-[10px] font-extrabold ${
+                                      isCpaOk
+                                        ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400"
+                                        : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400"
+                                    }`}>
+                                      Rp {item.cpa.toLocaleString("id-ID")}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-center text-[10px] text-slate-500 font-medium">
+                                    {item.inputtedByName}
+                                  </td>
+                                  <td className="py-3 px-4 text-center">
+                                    <div className="flex items-center justify-center gap-1.5">
+                                      <button
+                                        onClick={() => handleEditAdMetric(item)}
+                                        className="p-1 text-slate-400 hover:text-blue-500 dark:hover:text-blue-400 transition-colors"
+                                        title="Edit Laporan"
+                                      >
+                                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
+                                      </button>
+                                      <button
+                                        onClick={() => {
+                                          if (confirm(`Yakin ingin menghapus laporan platform ${item.platform} tanggal ${item.date}?`)) {
+                                            deleteAdMetric(item.id);
+                                          }
+                                        }}
+                                        className="p-1 text-slate-400 hover:text-rose-500 dark:hover:text-rose-400 transition-colors"
+                                        title="Hapus Laporan"
+                                      >
+                                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          ) : (
+                            <tr>
+                              <td colSpan={9} className="py-12 text-center text-slate-400 italic">
+                                Belum ada laporan metrik iklan riil yang diinputkan staff. Silakan klik tombol "Input & Atur KPI" untuk memasukkan data harian.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* PILL 2: STAFF INPUT FORM & OWNER KPI CONFIGURATION TARGETS */}
+              {adSubTab === "input-form" && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-fade-in">
+                  {/* FORM INPUT METRIK - LEFT COLUMN (COL-SPAN-7) */}
+                  <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-xs">
+                    <div className="flex items-center gap-2 pb-4 border-b border-slate-100 dark:border-slate-800 mb-4 justify-between">
+                      <div className="flex items-center gap-2">
+                        <Calculator className="w-4 h-4 text-blue-500" />
+                        <h5 className="text-xs font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wider font-mono">
+                          {editingMetricId ? "Ubah Laporan Metrik Iklan" : "Form Input Metrik Iklan Harian / Mingguan"}
+                        </h5>
+                      </div>
+                      {editingMetricId && (
+                        <button
+                          onClick={() => {
+                            setEditingMetricId(null);
+                            setFormSpend(0);
+                            setFormImpressions(0);
+                            setFormClicks(0);
+                            setFormLeads(0);
+                            setFormCtr("");
+                            setFormCpc("");
+                            setFormCpl("");
+                            setFormCpm("");
+                            setFormCpa("");
+                            setAdSubTab("riil-ads");
+                          }}
+                          className="px-2 py-1 text-[9.5px] font-black uppercase text-slate-500 bg-slate-100 dark:bg-slate-800 rounded-md hover:bg-slate-200 transition-colors"
+                        >
+                          Batal Edit
+                        </button>
+                      )}
+                    </div>
+
+                    <form onSubmit={handleSaveAdMetric} className="space-y-4">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Platform Iklan</label>
+                          <select
+                            value={formPlatform}
+                            onChange={(e) => setFormPlatform(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="Meta Ads">Meta Ads (Facebook/Instagram)</option>
+                            <option value="Google Ads">Google Ads / YouTube</option>
+                            <option value="TikTok Ads">TikTok Ads</option>
+                            <option value="Lainnya">Lainnya / Konten Mandiri</option>
+                          </select>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Tanggal Laporan</label>
+                          <input
+                            type="date"
+                            value={formDate}
+                            onChange={(e) => setFormDate(e.target.value)}
+                            required
+                            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                          />
+                        </div>
+                      </div>
+
+                      {/* RAW INPUTS GROUP */}
+                      <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-100 dark:border-slate-850 space-y-3.5">
+                        <span className="text-[9.5px] text-slate-450 font-black uppercase tracking-widest block">
+                          Data Kasar Dari Dashboard Meta/Google Ads
+                        </span>
+                        
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                          <div className="space-y-1">
+                            <label className="text-[9.5px] text-slate-400 font-bold block">Total Spend (Anggaran Rupiah)</label>
+                            <div className="relative">
+                              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-450">Rp</span>
+                              <input
+                                type="number"
+                                placeholder="450000"
+                                value={formSpend || ""}
+                                onChange={(e) => setFormSpend(Math.max(0, parseInt(e.target.value) || 0))}
+                                required
+                                className="w-full pl-8 pr-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-1 focus:ring-blue-500 font-mono"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[9.5px] text-slate-400 font-bold block">Impresi Penayangan (Views)</label>
+                            <input
+                              type="number"
+                              placeholder="15000"
+                              value={formImpressions || ""}
+                              onChange={(e) => setFormImpressions(Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-1 focus:ring-blue-500 font-mono"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[9.5px] text-slate-400 font-bold block">Klik Didapat (Clicks)</label>
+                            <input
+                              type="number"
+                              placeholder="320"
+                              value={formClicks || ""}
+                              onChange={(e) => setFormClicks(Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-1 focus:ring-blue-500 font-mono"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[9.5px] text-slate-400 font-bold block">Prospek Terkumpul (Leads)</label>
+                            <input
+                              type="number"
+                              placeholder="12"
+                              value={formLeads || ""}
+                              onChange={(e) => setFormLeads(Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-1 focus:ring-blue-500 font-mono"
+                            />
+                          </div>
+                        </div>
+
+                        {/* AUTO-CALCULATE HELPER BUTTON */}
+                        <button
+                          type="button"
+                          onClick={handleAutoCalculate}
+                          className="w-full py-1.5 bg-blue-50 dark:bg-blue-950 hover:bg-blue-100 dark:hover:bg-blue-900 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-900 text-[10px] font-black uppercase rounded-lg transition-colors cursor-pointer active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
+                        >
+                          ⚡ ISI OTOMATIS BERDASARKAN FORMULA STANDAR
+                        </button>
+                      </div>
+
+                      {/* CALCULATED METRICS WITH MANUAL OVERRIDE */}
+                      <div className="space-y-3.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[9.5px] text-slate-450 font-black uppercase tracking-widest block">
+                            Metrik Akhir (Dapat diketik manual dari Dashboard Iklan)
+                          </span>
+                          <span className="text-[8.5px] text-amber-500 font-extrabold uppercase italic">
+                            * Ketik manual agar 100% cocok dengan platform
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                          <div className="space-y-1">
+                            <label className="text-[9px] text-slate-400 font-bold block">CTR (%)</label>
+                            <input
+                              type="text"
+                              placeholder="2.13"
+                              value={formCtr}
+                              onChange={(e) => setFormCtr(e.target.value)}
+                              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-extrabold text-blue-600 dark:text-blue-400 font-mono focus:ring-1 focus:ring-blue-500 text-center"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[9px] text-slate-400 font-bold block">CPC (Rp)</label>
+                            <input
+                              type="text"
+                              placeholder="1406"
+                              value={formCpc}
+                              onChange={(e) => setFormCpc(e.target.value)}
+                              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-extrabold text-blue-600 dark:text-blue-400 font-mono focus:ring-1 focus:ring-blue-500 text-center"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[9px] text-slate-400 font-bold block">CPL (Rp)</label>
+                            <input
+                              type="text"
+                              placeholder="37500"
+                              value={formCpl}
+                              onChange={(e) => setFormCpl(e.target.value)}
+                              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-extrabold text-blue-600 dark:text-blue-400 font-mono focus:ring-1 focus:ring-blue-500 text-center"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[9px] text-slate-400 font-bold block">CPM (Rp)</label>
+                            <input
+                              type="text"
+                              placeholder="30000"
+                              value={formCpm}
+                              onChange={(e) => setFormCpm(e.target.value)}
+                              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-extrabold text-blue-600 dark:text-blue-400 font-mono focus:ring-1 focus:ring-blue-500 text-center"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[9px] text-slate-400 font-bold block">CPA (Rp)</label>
+                            <input
+                              type="text"
+                              placeholder="450000"
+                              value={formCpa}
+                              onChange={(e) => setFormCpa(e.target.value)}
+                              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-extrabold text-blue-600 dark:text-blue-400 font-mono focus:ring-1 focus:ring-blue-500 text-center"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer active:scale-95 uppercase tracking-wide"
+                      >
+                        {editingMetricId ? "💾 Simpan Pembaruan Data" : "➕ Masukkan ke Database Metrik Iklan"}
+                      </button>
+                    </form>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Organic / Referral CPL</label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
-                      <input
-                        type="number"
-                        value={costOther}
-                        onChange={(e) => setCostOther(Math.max(0, parseInt(e.target.value) || 0))}
-                        className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
-                      />
+                  {/* CONFIGURATION TARGET KPI - RIGHT COLUMN (COL-SPAN-5) */}
+                  <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl shadow-xs space-y-5">
+                    <div className="flex items-center gap-2 pb-4 border-b border-slate-100 dark:border-slate-800">
+                      <Target className="w-4 h-4 text-emerald-500" />
+                      <h5 className="text-xs font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wider font-mono">
+                        Pengaturan Batas Acuan Target KPI Iklan
+                      </h5>
                     </div>
-                    <span className="text-[9px] text-slate-400 block">Biaya per Lead Organik</span>
+
+                    <p className="text-[10px] text-slate-400 leading-relaxed">
+                      Atur acuan target ideal performa iklan perusahaan Anda. Sistem akan memberikan indikasi warna **Hijau** (Mencapai KPI) atau **Merah** (Di bawah standar) pada setiap laporan harian staff pemasaran.
+                    </p>
+
+                    <form onSubmit={handleSaveKpiTargets} className="space-y-4">
+                      <div className="space-y-3">
+                        {/* KPI CTR TARGET */}
+                        <div className="space-y-1">
+                          <label className="text-[9.5px] text-slate-450 uppercase font-black tracking-wider block">Minimal CTR Target (%)</label>
+                          <div className="relative">
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={kpiCtr}
+                              onChange={(e) => setKpiCtr(parseFloat(e.target.value) || 0)}
+                              required
+                              className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-emerald-500 font-mono"
+                            />
+                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">%</span>
+                          </div>
+                          <span className="text-[8.5px] text-slate-400 block">Rasio klik/impresi minimum yang diinginkan (Contoh: 1.50%)</span>
+                        </div>
+
+                        {/* KPI CPC TARGET */}
+                        <div className="space-y-1">
+                          <label className="text-[9.5px] text-slate-450 uppercase font-black tracking-wider block">Maksimal CPC Target (Rupiah)</label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                            <input
+                              type="number"
+                              value={kpiCpc}
+                              onChange={(e) => setKpiCpc(parseInt(e.target.value) || 0)}
+                              required
+                              className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-emerald-500 font-mono"
+                            />
+                          </div>
+                          <span className="text-[8.5px] text-slate-400 block">Batas atas biaya per klik ideal (Contoh: Rp 3.000)</span>
+                        </div>
+
+                        {/* KPI CPL TARGET */}
+                        <div className="space-y-1">
+                          <label className="text-[9.5px] text-slate-450 uppercase font-black tracking-wider block">Maksimal CPL Target (Rupiah)</label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                            <input
+                              type="number"
+                              value={kpiCpl}
+                              onChange={(e) => setKpiCpl(parseInt(e.target.value) || 0)}
+                              required
+                              className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-emerald-500 font-mono"
+                            />
+                          </div>
+                          <span className="text-[8.5px] text-slate-400 block">Batas atas biaya per prospek ideal (Contoh: Rp 45.000)</span>
+                        </div>
+
+                        {/* KPI CPM TARGET */}
+                        <div className="space-y-1">
+                          <label className="text-[9.5px] text-slate-450 uppercase font-black tracking-wider block">Maksimal CPM Target (Rupiah)</label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                            <input
+                              type="number"
+                              value={kpiCpm}
+                              onChange={(e) => setKpiCpm(parseInt(e.target.value) || 0)}
+                              required
+                              className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-emerald-500 font-mono"
+                            />
+                          </div>
+                          <span className="text-[8.5px] text-slate-400 block">Batas atas biaya per seribu tayangan (Contoh: Rp 50.000)</span>
+                        </div>
+
+                        {/* KPI CPA TARGET */}
+                        <div className="space-y-1">
+                          <label className="text-[9.5px] text-slate-450 uppercase font-black tracking-wider block">Maksimal CPA Target (Rupiah)</label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                            <input
+                              type="number"
+                              value={kpiCpa}
+                              onChange={(e) => setKpiCpa(parseInt(e.target.value) || 0)}
+                              required
+                              className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-emerald-500 font-mono"
+                            />
+                          </div>
+                          <span className="text-[8.5px] text-slate-400 block">Batas atas biaya per akuisisi closing (Contoh: Rp 500.000)</span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors cursor-pointer active:scale-95 uppercase tracking-wide"
+                      >
+                        💾 Simpan Acuan Target KPI Iklan
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {/* PILL 3: ESTIMATED LEADS EFFICIENCY FROM CRM (THE ORIGINAL AUTODERIVED ONE) */}
+              {adSubTab === "crm-auto" && (
+                <div className="space-y-6 animate-fade-in">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs">
+                    <div>
+                      <h4 className="text-xs font-extrabold uppercase text-slate-400 tracking-wider">Perbandingan Cost Per Lead Vs Closing</h4>
+                      <p className="text-[10px] text-slate-450">Sumber data diperoleh real-time dari pengkategorian leads yang masuk ke sistem CRM.</p>
+                    </div>
+
+                    <button
+                      onClick={() => handleExportToCSV(leadSourceEfficiency, "efisiensi-sumber-prospek")}
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer active:scale-95"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Export to Excel (CSV)</span>
+                    </button>
+                  </div>
+
+                  {/* COST CONFIGURATION PANEL (USER ADJUSTABLE) */}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs">
+                    <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+                      <div className="flex items-center gap-2">
+                        <Settings className="w-4 h-4 text-blue-500" />
+                        <h5 className="text-xs font-bold text-slate-800 dark:text-slate-100 uppercase tracking-wider font-mono">
+                          Konfigurasi Standar Biaya Saluran (Budget Pemasaran)
+                        </h5>
+                      </div>
+                      <button
+                        onClick={() => setShowCostConfig(!showCostConfig)}
+                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-850 dark:hover:bg-slate-800 rounded-lg text-[10px] font-bold text-blue-600 dark:text-blue-400 transition-colors uppercase cursor-pointer"
+                      >
+                        {showCostConfig ? "Sembunyikan" : "Sesuaikan Budget"}
+                      </button>
+                    </div>
+
+                    {showCostConfig && (
+                      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mt-4 animate-fade-in">
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Meta Ads / FB CPL</label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                            <input
+                              type="number"
+                              value={costMetaAds}
+                              onChange={(e) => setCostMetaAds(Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                            />
+                          </div>
+                          <span className="text-[9px] text-slate-400 block">Biaya per Lead Meta Ads</span>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Hunter CPL</label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                            <input
+                              type="number"
+                              value={costHunter}
+                              onChange={(e) => setCostHunter(Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                            />
+                          </div>
+                          <span className="text-[9px] text-slate-400 block">Biaya per Lead TikTok/Google</span>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Affiliate Commission</label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                            <input
+                              type="number"
+                              value={costAffiliate}
+                              onChange={(e) => setCostAffiliate(Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                            />
+                          </div>
+                          <span className="text-[9px] text-slate-400 block">Biaya per Closing Terbit</span>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Organic / Referral CPL</label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                            <input
+                              type="number"
+                              value={costOther}
+                              onChange={(e) => setCostOther(Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                            />
+                          </div>
+                          <span className="text-[9px] text-slate-400 block">Biaya per Lead Organik</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Meta cost chart visualization */}
+                  <div className="bg-slate-50 dark:bg-slate-950/20 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+                    <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-4 text-center">
+                      Visualisasi Performa Rasio Closing per Sumber Leads (%)
+                    </h5>
+                    <div className="h-64">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={leadSourceEfficiency}>
+                          <CartesianGrid strokeDasharray="3 3" opacity={0.1} />
+                          <XAxis dataKey="sumber" tick={{ fontSize: 9 }} />
+                          <YAxis label={{ value: 'Rasio Closing (%)', angle: -90, position: 'insideLeft', fontSize: 10 }} />
+                          <Tooltip />
+                          <Bar dataKey="rate" name="Rasio Konversi (%)" fill="#3B82F6">
+                            {leadSourceEfficiency.map((entry, index) => (
+                              <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+
+                  {/* THE LEAD SOURCE EFFICIENCY COMPARISON TABLE */}
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900/40 shadow-xs">
+                    <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                      <span className="text-xs font-extrabold uppercase text-slate-800 dark:text-slate-200 tracking-wider">
+                        Tabel Perbandingan Lead Source Efficiency
+                      </span>
+                      <span className="text-[9px] bg-red-500/10 text-rose-600 dark:text-rose-450 py-0.5 px-2.5 rounded font-black uppercase">
+                        Closing Rate Tertinggi di Atas
+                      </span>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] text-slate-400 font-bold uppercase tracking-widest bg-slate-50 dark:bg-slate-950/10">
+                            <th className="py-3 px-4">Badges</th>
+                            <th className="py-3 px-4">Sumber Prospek (Channel Pemasaran)</th>
+                            <th className="py-3 px-4 text-center">Volume Leads</th>
+                            <th className="py-3 px-4 text-center">Pencapaian Closing</th>
+                            <th className="py-3 px-4 text-center">Rasio Konversi Closing (%)</th>
+                            <th className="py-3 px-4 text-center">Estimasi Pengeluaran Pemasaran</th>
+                            <th className="py-3 px-4 text-center">Cost Per Closing (CPL/Deal)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {leadSourceEfficiency.map((row, index) => {
+                            const badgeBg = index === 0 ? "bg-yellow-500 text-white" : index === 1 ? "bg-slate-350 text-slate-800" : "bg-orange-600 text-white";
+                            return (
+                              <tr key={row.sumber} className="hover:bg-slate-50 dark:hover:bg-slate-850/40 transition-colors">
+                                <td className="py-3 px-4">
+                                  <span className={`px-2 py-0.5 font-mono text-[9px] font-black rounded ${index < 3 ? badgeBg : "bg-slate-100 dark:bg-slate-800 text-slate-400"}`}>
+                                    RANK {index + 1}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4 font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: COLORS[index % COLORS.length] }}></span>
+                                  <span>{row.sumber}</span>
+                                </td>
+                                <td className="py-3 px-4 text-center font-mono">{row.leads} prospek</td>
+                                <td className="py-3 px-4 text-center font-mono font-bold text-slate-900 dark:text-slate-250">{row.dealWon} unit</td>
+                                <td className="py-3 px-4 text-center">
+                                  <div className="flex items-center justify-center gap-2">
+                                    <span className="font-mono font-black text-emerald-600 dark:text-emerald-400">{row.rate}%</span>
+                                    <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                                      <div className="h-full bg-emerald-500" style={{ width: `${row.rate}%` }} />
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4 text-center font-mono text-slate-600 dark:text-slate-350">{formatIDR(row.spend)}</td>
+                                <td className="py-3 px-4 text-center font-mono font-black text-blue-600 dark:text-blue-400">{formatIDR(row.cpc)}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="p-3 bg-slate-50/80 dark:bg-slate-950/20 border-t border-slate-100 dark:border-slate-800 text-[10.5px] text-slate-500 dark:text-slate-400 italic">
+                      <strong>* Estimasi Biaya:</strong> Nominal pengeluaran di atas merupakan estimasi biaya operasional standar industri dan bukan tagihan iklan riil.
+                    </div>
                   </div>
                 </div>
               )}
             </div>
-
-            {/* Meta cost chart visualization */}
-            <div className="bg-slate-50 dark:bg-slate-950/20 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-              <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-4 text-center">
-                Visualisasi Performa Rasio Closing per Sumber Leads (%)
-              </h5>
-              <div className="h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={leadSourceEfficiency}>
-                    <CartesianGrid strokeDasharray="3 3" opacity={0.1} />
-                    <XAxis dataKey="sumber" tick={{ fontSize: 9 }} />
-                    <YAxis label={{ value: 'Rasio Closing (%)', angle: -90, position: 'insideLeft', fontSize: 10 }} />
-                    <Tooltip />
-                    <Bar dataKey="rate" name="Rasio Konversi (%)" fill="#3B82F6">
-                      {leadSourceEfficiency.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* THE LEAD SOURCE EFFICIENCY COMPARISON TABLE */}
-            <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900/40 shadow-xs">
-              <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                <span className="text-xs font-extrabold uppercase text-slate-800 dark:text-slate-200 tracking-wider">
-                  Tabel Perbandingan Lead Source Efficiency
-                </span>
-                <span className="text-[9px] bg-red-500/10 text-rose-600 dark:text-rose-450 py-0.5 px-2.5 rounded font-black uppercase">
-                  Closing Rate Tertinggi di Atas
-                </span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] text-slate-400 font-bold uppercase tracking-widest bg-slate-50 dark:bg-slate-950/10">
-                      <th className="py-3 px-4">Badges</th>
-                      <th className="py-3 px-4">Sumber Prospek (Channel Pemasaran)</th>
-                      <th className="py-3 px-4 text-center">Volume Leads</th>
-                      <th className="py-3 px-4 text-center">Pencapaian Closing</th>
-                      <th className="py-3 px-4 text-center">Rasio Konversi Closing (%)</th>
-                      <th className="py-3 px-4 text-center">Estimasi Pengeluaran Pemasaran</th>
-                      <th className="py-3 px-4 text-center">Cost Per Closing (CPL/Deal)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {leadSourceEfficiency.map((row, index) => {
-                      const badgeBg = index === 0 ? "bg-yellow-500 text-white" : index === 1 ? "bg-slate-350 text-slate-800" : "bg-orange-600 text-white";
-                      return (
-                        <tr key={row.sumber} className="hover:bg-slate-50 dark:hover:bg-slate-850/40 transition-colors">
-                          <td className="py-3 px-4">
-                            <span className={`px-2 py-0.5 font-mono text-[9px] font-black rounded ${index < 3 ? badgeBg : "bg-slate-100 dark:bg-slate-800 text-slate-400"}`}>
-                              RANK {index + 1}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: COLORS[index % COLORS.length] }}></span>
-                            <span>{row.sumber}</span>
-                          </td>
-                          <td className="py-3 px-4 text-center font-mono">{row.leads} prospek</td>
-                          <td className="py-3 px-4 text-center font-mono font-bold text-slate-900 dark:text-slate-250">{row.dealWon} unit</td>
-                          <td className="py-3 px-4 text-center">
-                            <div className="flex items-center justify-center gap-2">
-                              <span className="font-mono font-black text-emerald-600 dark:text-emerald-400">{row.rate}%</span>
-                              <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                                <div className="h-full bg-emerald-500" style={{ width: `${row.rate}%` }} />
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 text-center font-mono text-slate-600 dark:text-slate-350">{formatIDR(row.spend)}</td>
-                          <td className="py-3 px-4 text-center font-mono font-black text-blue-600 dark:text-blue-400">{formatIDR(row.cpc)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <div className="p-3 bg-slate-50/80 dark:bg-slate-950/20 border-t border-slate-100 dark:border-slate-800 text-[10.5px] text-slate-500 dark:text-slate-400 italic">
-                <strong>* Estimasi Biaya:</strong> Nominal pengeluaran di atas merupakan estimasi biaya operasional standar industri dan bukan tagihan iklan riil.
-              </div>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* VIEW 3: WEEKLY/MONTHLY & AUTO-REPORTS TO DIRECTOR */}
         {activeTab === "reporting-bulanan" && (

@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance } from "../types";
+import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance, AdMetric, AdKpiTargets } from "../types";
 import { initialLeads, initialActivities, initialProjects, initialTeamMembers } from "../dummyData";
 import { collection, doc, getDocs, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 import { db, auth } from "../firebase";
@@ -91,6 +91,12 @@ interface CRMContextType {
     lateThreshold: string;
   };
   updateAttendanceSettings: (settings: { lateThreshold: string }) => void;
+  adMetrics: AdMetric[];
+  adKpiTargets: AdKpiTargets;
+  addAdMetric: (metric: Omit<AdMetric, "id">) => void;
+  updateAdMetric: (metric: AdMetric) => void;
+  deleteAdMetric: (id: string) => void;
+  updateAdKpiTargets: (targets: AdKpiTargets) => void;
 }
 
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
@@ -202,6 +208,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let unsubTargets: (() => void) | undefined;
     let unsubWeights: (() => void) | undefined;
     let unsubAttendanceConfig: (() => void) | undefined;
+    let unsubAdMetrics: (() => void) | undefined;
+    let unsubAdKpi: (() => void) | undefined;
 
     const initializeAndSubscribe = async () => {
       try {
@@ -468,6 +476,32 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, (error) => {
         console.error("Gagal sinkronisasi settings attendance_config dari Firebase:", error);
       });
+
+      unsubAdMetrics = onSnapshot(collection(db, "ad_metrics"), (snapshot) => {
+        const loaded = snapshot.docs.map(d => d.data() as AdMetric);
+        loaded.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        setAdMetrics(loaded);
+      }, (error) => {
+        console.error("Gagal sinkronisasi data ad_metrics dari Firebase:", error);
+      });
+
+      unsubAdKpi = onSnapshot(doc(db, "settings", "ad_kpi_targets"), async (snapshot) => {
+        if (snapshot.exists()) {
+          setAdKpiTargets(snapshot.data() as AdKpiTargets);
+        } else {
+          const defaultKpis: AdKpiTargets = {
+            ctr: 1.5,
+            cpc: 3000,
+            cpl: 45000,
+            cpm: 50000,
+            cpa: 500000
+          };
+          await setDoc(doc(db, "settings", "ad_kpi_targets"), defaultKpis);
+          setAdKpiTargets(defaultKpis);
+        }
+      }, (error) => {
+        console.error("Gagal sinkronisasi settings ad_kpi_targets dari Firebase:", error);
+      });
     };
 
     initializeAndSubscribe();
@@ -483,6 +517,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (unsubTargets) unsubTargets();
       if (unsubWeights) unsubWeights();
       if (unsubAttendanceConfig) unsubAttendanceConfig();
+      if (unsubAdMetrics) unsubAdMetrics();
+      if (unsubAdKpi) unsubAdKpi();
     };
   }, []);
 
@@ -605,8 +641,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addLead = (newLeadData: Omit<Lead, "id" | "createdAt" | "updatedAt" | "followUpHistory"> & { createdAt?: string }) => {
     const { createdAt, ...restData } = newLeadData;
     const finalCreatedAt = createdAt || new Date().toISOString();
+    
+    const validStatuses: LeadStatus[] = ["Cold Leads", "Warm Leads", "Hot Leads", "Survey", "Negosiasi", "Booking", "Closing"];
+    const sanitizedStatus = validStatuses.includes(restData.status) ? restData.status : "Cold Leads";
+
     const newLead: Lead = {
       ...restData,
+      status: sanitizedStatus,
       id: "lead-" + Date.now(),
       inputtedBySalesId: currentUser?.id || "system",
       inputtedBySalesName: currentUser?.name || "System",
@@ -1131,6 +1172,144 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  const [adMetrics, setAdMetrics] = useState<AdMetric[]>(() => {
+    const saved = localStorage.getItem("best_crm_ad_metrics");
+    if (saved) return JSON.parse(saved);
+    return [
+      {
+        id: "ad-1",
+        date: "2026-06-24",
+        platform: "Meta Ads",
+        spend: 450000,
+        impressions: 15000,
+        clicks: 320,
+        leads: 12,
+        ctr: 2.13,
+        cpc: 1406,
+        cpl: 37500,
+        cpm: 30000,
+        cpa: 450000,
+        inputtedById: "user-1",
+        inputtedByName: "Admin Best CRM",
+        createdAt: "2026-06-24T18:00:00.000Z",
+        updatedAt: "2026-06-24T18:00:00.000Z"
+      },
+      {
+        id: "ad-2",
+        date: "2026-06-25",
+        platform: "Meta Ads",
+        spend: 500000,
+        impressions: 18000,
+        clicks: 290,
+        leads: 10,
+        ctr: 1.61,
+        cpc: 1724,
+        cpl: 50000,
+        cpm: 27777,
+        cpa: 500000,
+        inputtedById: "user-1",
+        inputtedByName: "Admin Best CRM",
+        createdAt: "2026-06-25T18:00:00.000Z",
+        updatedAt: "2026-06-25T18:00:00.000Z"
+      },
+      {
+        id: "ad-3",
+        date: "2026-06-26",
+        platform: "TikTok Ads",
+        spend: 600000,
+        impressions: 25000,
+        clicks: 450,
+        leads: 14,
+        ctr: 1.80,
+        cpc: 1333,
+        cpl: 42857,
+        cpm: 24000,
+        cpa: 600000,
+        inputtedById: "user-1",
+        inputtedByName: "Admin Best CRM",
+        createdAt: "2026-06-26T18:00:00.000Z",
+        updatedAt: "2026-06-26T18:00:00.000Z"
+      }
+    ];
+  });
+
+  const [adKpiTargets, setAdKpiTargets] = useState<AdKpiTargets>(() => {
+    const saved = localStorage.getItem("best_crm_ad_kpi_targets");
+    return saved ? JSON.parse(saved) : {
+      ctr: 1.5,
+      cpc: 3000,
+      cpl: 45000,
+      cpm: 50000,
+      cpa: 500000
+    };
+  });
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_ad_metrics", JSON.stringify(adMetrics));
+  }, [adMetrics]);
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_ad_kpi_targets", JSON.stringify(adKpiTargets));
+  }, [adKpiTargets]);
+
+  const addAdMetric = (newMetric: Omit<AdMetric, "id">) => {
+    const id = "ad-" + Date.now();
+    const metric: AdMetric = {
+      ...newMetric,
+      id,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    setAdMetrics(prev => [metric, ...prev]);
+    setDoc(doc(db, "ad_metrics", id), metric).catch(e => console.error(e));
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Input Metrik Iklan",
+      `Memasukkan laporan performa iklan untuk platform ${metric.platform} tanggal ${metric.date} (Spend: Rp ${metric.spend.toLocaleString("id-ID")})`
+    );
+  };
+
+  const updateAdMetric = (updated: AdMetric) => {
+    const finalMetric = {
+      ...updated,
+      updatedAt: new Date().toISOString()
+    };
+    setAdMetrics(prev => prev.map(item => item.id === updated.id ? finalMetric : item));
+    setDoc(doc(db, "ad_metrics", updated.id), finalMetric).catch(e => console.error(e));
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Update Metrik Iklan",
+      `Memperbarui laporan performa iklan platform ${updated.platform} tanggal ${updated.date}`
+    );
+  };
+
+  const deleteAdMetric = (id: string) => {
+    const target = adMetrics.find(item => item.id === id);
+    setAdMetrics(prev => prev.filter(item => item.id !== id));
+    deleteDoc(doc(db, "ad_metrics", id)).catch(e => console.error(e));
+    if (target) {
+      addActivityLog(
+        currentUser?.id || "system",
+        currentUser?.name || "System",
+        "Hapus Metrik Iklan",
+        `Menghapus laporan performa iklan platform ${target.platform} tanggal ${target.date}`
+      );
+    }
+  };
+
+  const updateAdKpiTargets = (newTargets: AdKpiTargets) => {
+    setAdKpiTargets(newTargets);
+    setDoc(doc(db, "settings", "ad_kpi_targets"), newTargets).catch(e => console.error(e));
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Update Target KPI Iklan",
+      `Mengubah acuan standar target KPI iklan (CPL target: Rp ${newTargets.cpl.toLocaleString("id-ID")})`
+    );
+  };
+
   const [attendances, setAttendances] = useState<Attendance[]>(() => {
     const saved = localStorage.getItem("best_crm_attendances");
     if (saved) return JSON.parse(saved);
@@ -1340,6 +1519,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         submitLeaveRecord,
         attendanceSettings,
         updateAttendanceSettings,
+        adMetrics,
+        adKpiTargets,
+        addAdMetric,
+        updateAdMetric,
+        deleteAdMetric,
+        updateAdKpiTargets,
       }}
     >
       {children}

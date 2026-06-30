@@ -326,9 +326,18 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
 
       const catatan = getFileCellValue("catatan") || "-";
 
+      const getFallbackSalesId = () => {
+        const activeSales = teamMembers.find(m => m.role === "Sales" && !m.isDeleted && (m.status || "active") === "active");
+        if (activeSales) return activeSales.id;
+        const activeManager = teamMembers.find(m => (m.role === "Manager" || m.role === "Admin") && !m.isDeleted && (m.status || "active") === "active");
+        if (activeManager) return activeManager.id;
+        const anyActive = teamMembers.find(m => !m.isDeleted && (m.status || "active") === "active");
+        return anyActive ? anyActive.id : (teamMembers[0]?.id || "user-1");
+      };
+
       const assignedSalesIdByRole = (currentUser?.role === "Sales")
         ? currentUser.id
-        : (teamMembers.find(m => m.role === "Sales")?.id || "member-1");
+        : (teamMembers.find(m => m.role === "Sales" && !m.isDeleted && (m.status || "active") === "active")?.id || getFallbackSalesId());
 
       const mappedLead = {
         index: idx + 1,

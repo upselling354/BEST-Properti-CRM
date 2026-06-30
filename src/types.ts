@@ -126,3 +126,31 @@ export interface Attendance {
   bookingCount?: number;
 }
 
+export interface AdMetric {
+  id: string;
+  date: string; // YYYY-MM-DD
+  platform: string; // "Meta Ads", "Google Ads", "TikTok Ads", etc.
+  spend: number; // Spend / Anggaran, Rp
+  impressions: number; // Impressions / Jangkauan
+  clicks: number; // Klik / Clicks
+  leads: number; // Prospek / Leads
+  ctr: number; // Click-Through Rate, %
+  cpc: number; // Cost Per Click, Rp
+  cpl: number; // Cost Per Lead, Rp
+  cpm: number; // Cost Per Mille (1000 Impressions), Rp
+  cpa: number; // Cost Per Acquisition (CPA), Rp
+  inputtedById?: string;
+  inputtedByName?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AdKpiTargets {
+  ctr: number; // Target CTR, e.g., 1.5%
+  cpc: number; // Target CPC, e.g., 3000
+  cpl: number; // Target CPL, e.g., 45000
+  cpm: number; // Target CPM, e.g., 50000
+  cpa: number; // Target CPA, e.g., 500000
+}
+
+

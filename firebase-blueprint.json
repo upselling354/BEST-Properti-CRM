@@ -126,6 +126,42 @@
         "details": { "type": "string" }
       },
       "required": ["id", "userId", "userName", "action", "timestamp", "details"]
+    },
+    "AdMetric": {
+      "title": "AdMetric",
+      "description": "Daily/Weekly advertising campaign metric entry, manually inputted",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "date": { "type": "string" },
+        "platform": { "type": "string" },
+        "spend": { "type": "number" },
+        "impressions": { "type": "number" },
+        "clicks": { "type": "number" },
+        "leads": { "type": "number" },
+        "ctr": { "type": "number" },
+        "cpc": { "type": "number" },
+        "cpl": { "type": "number" },
+        "cpm": { "type": "number" },
+        "cpa": { "type": "number" },
+        "inputtedById": { "type": "string" },
+        "inputtedByName": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "date", "platform", "spend"]
+    },
+    "AdKpiTargets": {
+      "title": "AdKpiTargets",
+      "description": "Reference targets for ad performance indicators",
+      "type": "object",
+      "properties": {
+        "ctr": { "type": "number" },
+        "cpc": { "type": "number" },
+        "cpl": { "type": "number" },
+        "cpm": { "type": "number" },
+        "cpa": { "type": "number" }
+      }
     }
   },
   "firestore": {
@@ -152,6 +188,14 @@
     "user_activity_logs/{logId}": {
       "schema": "UserActivityLog",
       "description": "Audit trails for actions done"
+    },
+    "ad_metrics/{metricId}": {
+      "schema": "AdMetric",
+      "description": "Inputted campaign metrics"
+    },
+    "settings/ad_kpi_targets": {
+      "schema": "AdKpiTargets",
+      "description": "Ad KPI standard references"
     }
   }
 }
