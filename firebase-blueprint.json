@@ -135,6 +135,8 @@
         "id": { "type": "string" },
         "date": { "type": "string" },
         "platform": { "type": "string" },
+        "adAccount": { "type": "string" },
+        "campaignName": { "type": "string" },
         "spend": { "type": "number" },
         "impressions": { "type": "number" },
         "clicks": { "type": "number" },

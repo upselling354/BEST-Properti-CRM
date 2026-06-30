@@ -130,6 +130,8 @@ export interface AdMetric {
   id: string;
   date: string; // YYYY-MM-DD
   platform: string; // "Meta Ads", "Google Ads", "TikTok Ads", etc.
+  adAccount?: string; // Nama/ID Akun Iklan, e.g., "Akun Iklan Utama"
+  campaignName?: string; // Nama Campaign, e.g., "Promo Ramadhan"
   spend: number; // Spend / Anggaran, Rp
   impressions: number; // Impressions / Jangkauan
   clicks: number; // Klik / Clicks

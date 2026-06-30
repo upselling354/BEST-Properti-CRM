@@ -124,6 +124,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [formCpa, setFormCpa] = useState<string>("");
   const [editingMetricId, setEditingMetricId] = useState<string | null>(null);
 
+  // New states for multiple ad accounts and campaigns support
+  const [formAdAccount, setFormAdAccount] = useState<string>("");
+  const [formCampaignName, setFormCampaignName] = useState<string>("");
+  const [filterAdAccount, setFilterAdAccount] = useState<string>("All");
+  const [filterCampaignName, setFilterCampaignName] = useState<string>("All");
+  const [filterPlatform, setFilterPlatform] = useState<string>("All");
+
   // KPI Targets Local States
   const [kpiCtr, setKpiCtr] = useState<number>(adKpiTargets?.ctr || 1.5);
   const [kpiCpc, setKpiCpc] = useState<number>(adKpiTargets?.cpc || 3000);
@@ -283,6 +290,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const payload = {
       date: formDate,
       platform: formPlatform,
+      adAccount: formAdAccount.trim() || "Default Account",
+      campaignName: formCampaignName.trim() || "General Campaign",
       spend: formSpend,
       impressions: formImpressions,
       clicks: formClicks,
@@ -316,6 +325,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     setFormCpl("");
     setFormCpm("");
     setFormCpa("");
+    setFormAdAccount("");
+    setFormCampaignName("");
     
     // Switch to view list
     setAdSubTab("riil-ads");
@@ -334,6 +345,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     setFormCpl(item.cpl.toString());
     setFormCpm(item.cpm.toString());
     setFormCpa(item.cpa.toString());
+    setFormAdAccount(item.adAccount || "");
+    setFormCampaignName(item.campaignName || "");
     setAdSubTab("input-form");
   };
 
@@ -721,30 +734,43 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
         {/* VIEW 2: EFEKTIVITAS IKLAN / LEAD SOURCE EFFICIENCY */}
         {activeTab === "reporting-iklan" && (() => {
-          // Calculate summary metrics for the real inputted data
-          const totalSpendInputted = adMetrics?.reduce((sum, item) => sum + item.spend, 0) || 0;
-          const totalImpressionsInputted = adMetrics?.reduce((sum, item) => sum + (item.impressions || 0), 0) || 0;
-          const totalClicksInputted = adMetrics?.reduce((sum, item) => sum + (item.clicks || 0), 0) || 0;
-          const totalLeadsInputtedCount = adMetrics?.reduce((sum, item) => sum + (item.leads || 0), 0) || 0;
+          // Extract unique accounts, campaigns and platforms
+          const uniqueAccounts = Array.from(new Set((adMetrics || []).map(item => item.adAccount).filter(Boolean))) as string[];
+          const uniqueCampaigns = Array.from(new Set((adMetrics || []).map(item => item.campaignName).filter(Boolean))) as string[];
+          const uniquePlatforms = Array.from(new Set((adMetrics || []).map(item => item.platform).filter(Boolean))) as string[];
 
-          const avgCtrVal = adMetrics && adMetrics.length > 0 
-            ? parseFloat((adMetrics.reduce((sum, item) => sum + item.ctr, 0) / adMetrics.length).toFixed(2)) 
+          // Generate filtered list based on selected filters
+          const filteredMetrics = (adMetrics || []).filter(item => {
+            const matchPlatform = filterPlatform === "All" || item.platform === filterPlatform;
+            const matchAdAccount = filterAdAccount === "All" || item.adAccount === filterAdAccount;
+            const matchCampaign = filterCampaignName === "All" || item.campaignName === filterCampaignName;
+            return matchPlatform && matchAdAccount && matchCampaign;
+          });
+
+          // Calculate summary metrics for the filtered data
+          const totalSpendInputted = filteredMetrics.reduce((sum, item) => sum + item.spend, 0);
+          const totalImpressionsInputted = filteredMetrics.reduce((sum, item) => sum + (item.impressions || 0), 0);
+          const totalClicksInputted = filteredMetrics.reduce((sum, item) => sum + (item.clicks || 0), 0);
+          const totalLeadsInputtedCount = filteredMetrics.reduce((sum, item) => sum + (item.leads || 0), 0);
+
+          const avgCtrVal = filteredMetrics.length > 0 
+            ? parseFloat((filteredMetrics.reduce((sum, item) => sum + item.ctr, 0) / filteredMetrics.length).toFixed(2)) 
             : 0;
-          const avgCpcVal = adMetrics && adMetrics.length > 0 
-            ? Math.round(adMetrics.reduce((sum, item) => sum + item.cpc, 0) / adMetrics.length) 
+          const avgCpcVal = filteredMetrics.length > 0 
+            ? Math.round(filteredMetrics.reduce((sum, item) => sum + item.cpc, 0) / filteredMetrics.length) 
             : 0;
-          const avgCplVal = adMetrics && adMetrics.length > 0 
-            ? Math.round(adMetrics.reduce((sum, item) => sum + item.cpl, 0) / adMetrics.length) 
+          const avgCplVal = filteredMetrics.length > 0 
+            ? Math.round(filteredMetrics.reduce((sum, item) => sum + item.cpl, 0) / filteredMetrics.length) 
             : 0;
-          const avgCpmVal = adMetrics && adMetrics.length > 0 
-            ? Math.round(adMetrics.reduce((sum, item) => sum + item.cpm, 0) / adMetrics.length) 
+          const avgCpmVal = filteredMetrics.length > 0 
+            ? Math.round(filteredMetrics.reduce((sum, item) => sum + item.cpm, 0) / filteredMetrics.length) 
             : 0;
-          const avgCpaVal = adMetrics && adMetrics.length > 0 
-            ? Math.round(adMetrics.reduce((sum, item) => sum + item.cpa, 0) / adMetrics.length) 
+          const avgCpaVal = filteredMetrics.length > 0 
+            ? Math.round(filteredMetrics.reduce((sum, item) => sum + item.cpa, 0) / filteredMetrics.length) 
             : 0;
 
           // Prepare chronological chart data for real ad metrics
-          const sortedChartData = adMetrics ? [...adMetrics].reverse() : [];
+          const sortedChartData = [...filteredMetrics].reverse();
 
           return (
             <div className="space-y-6 animate-fade-in">
@@ -797,6 +823,72 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               {/* PILL 1: REAL METRICS LIST & KPI EVALUATION CARDS */}
               {adSubTab === "riil-ads" && (
                 <div className="space-y-6 animate-fade-in">
+                  {/* Dynamic Filter Controls Panel */}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="flex items-center gap-2">
+                        <span className="p-1.5 bg-blue-50 dark:bg-blue-950/40 text-blue-600 rounded-lg">
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 8.293A1 1 0 013 7.586V4z" />
+                          </svg>
+                        </span>
+                        <div>
+                          <h5 className="text-xs font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wide">
+                            Filter Akun & Campaign Aktif
+                          </h5>
+                          <p className="text-[10px] text-slate-450">Pilih akun iklan atau nama campaign untuk menganalisis performa secara spesifik.</p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 w-full lg:w-auto">
+                        {/* Platform Filter */}
+                        <div className="space-y-1">
+                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Platform</label>
+                          <select
+                            value={filterPlatform}
+                            onChange={(e) => setFilterPlatform(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="All">Semua Platform</option>
+                            {uniquePlatforms.map(plat => (
+                              <option key={plat} value={plat}>{plat}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Ad Account Filter */}
+                        <div className="space-y-1">
+                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Akun Iklan (Ad Account)</label>
+                          <select
+                            value={filterAdAccount}
+                            onChange={(e) => setFilterAdAccount(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="All">Semua Akun Iklan</option>
+                            {uniqueAccounts.map(acc => (
+                              <option key={acc} value={acc}>{acc}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Campaign Name Filter */}
+                        <div className="space-y-1">
+                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Nama Campaign</label>
+                          <select
+                            value={filterCampaignName}
+                            onChange={(e) => setFilterCampaignName(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="All">Semua Campaign</option>
+                            {uniqueCampaigns.map(camp => (
+                              <option key={camp} value={camp}>{camp}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   {/* KPI Standard Summary Cards compared against Targets */}
                   <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
                     {/* CARD 1: CTR */}
@@ -937,6 +1029,122 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     </div>
                   )}
 
+                  {/* AGGREGATE BREAKDOWN OF CAMPAIGNS AND ACCOUNTS */}
+                  {(() => {
+                    const groupMap: Record<string, {
+                      adAccount: string;
+                      campaignName: string;
+                      platform: string;
+                      spend: number;
+                      impressions: number;
+                      clicks: number;
+                      leads: number;
+                    }> = {};
+
+                    (adMetrics || []).forEach(item => {
+                      const acc = item.adAccount || "Default Account";
+                      const camp = item.campaignName || "General Campaign";
+                      const key = `${acc} ||| ${camp}`;
+                      if (!groupMap[key]) {
+                        groupMap[key] = {
+                          adAccount: acc,
+                          campaignName: camp,
+                          platform: item.platform,
+                          spend: 0,
+                          impressions: 0,
+                          clicks: 0,
+                          leads: 0
+                        };
+                      }
+                      groupMap[key].spend += item.spend;
+                      groupMap[key].impressions += (item.impressions || 0);
+                      groupMap[key].clicks += (item.clicks || 0);
+                      groupMap[key].leads += (item.leads || 0);
+                    });
+
+                    const groupedAnalyses = Object.values(groupMap);
+
+                    if (groupedAnalyses.length === 0) return null;
+
+                    return (
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs space-y-4">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                          <div className="flex items-center gap-2">
+                            <span className="p-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 rounded-lg">
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 3.055A9.003 9.003 0 1020.945 13H11V3.055z" />
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M20.488 9H15V3.512A9.025 9.025 0 0120.488 9z" />
+                              </svg>
+                            </span>
+                            <div>
+                              <h5 className="text-xs font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wide">
+                                Analisis Akurasi Agregat Kampanye & Akun Iklan
+                              </h5>
+                              <p className="text-[10px] text-slate-450">Bandingkan efisiensi alokasi anggaran lintas akun iklan dan campaign aktif secara kumulatif.</p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {groupedAnalyses.map((group, index) => {
+                            const ctr = group.impressions > 0 ? parseFloat(((group.clicks / group.impressions) * 100).toFixed(2)) : 0;
+                            const cpc = group.clicks > 0 ? Math.round(group.spend / group.clicks) : 0;
+                            const cpl = group.leads > 0 ? Math.round(group.spend / group.leads) : 0;
+
+                            const isCtrOk = ctr >= (adKpiTargets?.ctr || 1.5);
+                            const isCpcOk = cpc <= (adKpiTargets?.cpc || 3000);
+                            const isCplOk = cpl <= (adKpiTargets?.cpl || 45000);
+
+                            return (
+                              <div key={index} className="bg-slate-50 dark:bg-slate-950/45 border border-slate-150 dark:border-slate-850 rounded-xl p-3.5 space-y-2.5 hover:shadow-xs transition-shadow">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <h6 className="text-[11px] font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide line-clamp-1">
+                                      {group.campaignName}
+                                    </h6>
+                                    <span className="text-[9px] text-slate-400 font-bold block mt-0.5 uppercase tracking-wider">
+                                      {group.platform} • {group.adAccount}
+                                    </span>
+                                  </div>
+                                  <span className={`text-[8.5px] px-1.5 py-0.5 rounded-full font-black uppercase tracking-wider ${
+                                    isCplOk 
+                                      ? "bg-emerald-100 dark:bg-emerald-950/45 text-emerald-700 dark:text-emerald-450"
+                                      : "bg-rose-100 dark:bg-rose-950/45 text-rose-700 dark:text-rose-450"
+                                  }`}>
+                                    {isCplOk ? "Efektif (KPI OK)" : "Butuh Optimasi"}
+                                  </span>
+                                </div>
+
+                                <div className="grid grid-cols-4 gap-2 border-t border-slate-200/50 dark:border-slate-800/50 pt-2 text-[10px]">
+                                  <div>
+                                    <span className="text-slate-400 font-medium block">Total Spend</span>
+                                    <span className="font-mono font-bold text-slate-800 dark:text-slate-200">Rp {group.spend.toLocaleString("id-ID")}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-slate-400 font-medium block">Leads</span>
+                                    <span className="font-mono font-extrabold text-slate-800 dark:text-slate-200">{group.leads} prospek</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-slate-400 font-medium block">CPL</span>
+                                    <span className={`font-mono font-bold ${isCplOk ? "text-emerald-600" : "text-rose-600"}`}>
+                                      Rp {cpl.toLocaleString("id-ID")}
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <span className="text-slate-400 font-medium block">CTR</span>
+                                    <span className={`font-mono font-bold ${isCtrOk ? "text-emerald-600" : "text-rose-600"}`}>
+                                      {ctr}%
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {/* REAL DATA TABLE */}
                   <div className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden bg-white dark:bg-slate-900/40 shadow-xs">
                     <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
@@ -947,7 +1155,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         </span>
                       </div>
                       <button
-                        onClick={() => handleExportToCSV(adMetrics || [], "metrik-iklan-riil")}
+                        onClick={() => handleExportToCSV(filteredMetrics, "metrik-iklan-riil")}
                         className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-755 text-slate-700 dark:text-slate-300 rounded-lg text-[10px] font-bold transition-colors uppercase cursor-pointer"
                       >
                         Excel Download
@@ -958,7 +1166,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       <table className="w-full text-left text-xs border-collapse">
                         <thead>
                           <tr className="border-b border-slate-200 dark:border-slate-800 text-[9.5px] text-slate-400 font-black uppercase tracking-wider bg-slate-50 dark:bg-slate-950/10">
-                            <th className="py-3 px-4">Tanggal / Platform</th>
+                            <th className="py-3 px-4">Tanggal / Kampanye</th>
                             <th className="py-3 px-4 text-right">Spend (Anggaran)</th>
                             <th className="py-3 px-4 text-center">Impressions & Clicks</th>
                             <th className="py-3 px-4 text-center">CTR</th>
@@ -970,8 +1178,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-850">
-                          {adMetrics && adMetrics.length > 0 ? (
-                            adMetrics.map((item) => {
+                          {filteredMetrics && filteredMetrics.length > 0 ? (
+                            filteredMetrics.map((item) => {
                               const isCtrOk = item.ctr >= (adKpiTargets?.ctr || 1.5);
                               const isCpcOk = item.cpc <= (adKpiTargets?.cpc || 3000);
                               const isCplOk = item.cpl <= (adKpiTargets?.cpl || 45000);
@@ -981,8 +1189,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                 <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/40 transition-colors">
                                   <td className="py-3 px-4">
                                     <div className="font-bold text-slate-900 dark:text-slate-100">{item.date}</div>
+                                    <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold line-clamp-1">{item.campaignName || "General Campaign"}</div>
                                     <span className="px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase bg-blue-50 dark:bg-blue-950/45 text-blue-600 dark:text-blue-400 mt-1 inline-block">
-                                      {item.platform}
+                                      {item.platform} • {item.adAccount || "Default Account"}
                                     </span>
                                   </td>
                                   <td className="py-3 px-4 text-right font-mono font-black text-slate-800 dark:text-slate-100">
@@ -1096,6 +1305,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             setFormCpl("");
                             setFormCpm("");
                             setFormCpa("");
+                            setFormAdAccount("");
+                            setFormCampaignName("");
                             setAdSubTab("riil-ads");
                           }}
                           className="px-2 py-1 text-[9.5px] font-black uppercase text-slate-500 bg-slate-100 dark:bg-slate-800 rounded-md hover:bg-slate-200 transition-colors"
@@ -1127,6 +1338,33 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             type="date"
                             value={formDate}
                             onChange={(e) => setFormDate(e.target.value)}
+                            required
+                            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                          />
+                        </div>
+                      </div>
+
+                      {/* AKUN IKLAN & NAMA CAMPAIGN */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Akun Iklan (Ad Account)</label>
+                          <input
+                            type="text"
+                            placeholder="Contoh: Meta Account Utama, Google Ads Corp"
+                            value={formAdAccount}
+                            onChange={(e) => setFormAdAccount(e.target.value)}
+                            required
+                            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Nama Campaign (Campaign Name)</label>
+                          <input
+                            type="text"
+                            placeholder="Contoh: Leads Gen Cluster Emerald, Promo Ramadhan"
+                            value={formCampaignName}
+                            onChange={(e) => setFormCampaignName(e.target.value)}
                             required
                             className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
                           />
