@@ -194,6 +194,46 @@
         "weeklyAdsTarget": { "type": "number" }
       },
       "required": ["weeklyReelsTarget", "weeklyAdsTarget"]
+    },
+    "KPRDocumentChecklist": {
+      "title": "KPRDocumentChecklist",
+      "description": "Checkbox indicators of required documents",
+      "type": "object",
+      "properties": {
+        "ktp": { "type": "boolean" },
+        "kk": { "type": "boolean" },
+        "npwp": { "type": "boolean" },
+        "slipGaji": { "type": "boolean" },
+        "rekeningKoran": { "type": "boolean" },
+        "spt": { "type": "boolean" },
+        "skk": { "type": "boolean" }
+      },
+      "required": ["ktp", "kk", "npwp", "slipGaji", "rekeningKoran", "spt", "skk"]
+    },
+    "KPRMonitoring": {
+      "title": "KPRMonitoring",
+      "description": "Home loan financing monitoring records",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "leadId": { "type": "string" },
+        "leadName": { "type": "string" },
+        "projectName": { "type": "string" },
+        "unitType": { "type": "string" },
+        "unitPrice": { "type": "number" },
+        "bankName": { "type": "string" },
+        "documentChecklist": { "$ref": "#/definitions/KPRDocumentChecklist" },
+        "coachingStatus": { "type": "string", "enum": ["Belum Mulai", "Proses Coaching", "Selesai Coaching", "Tidak Perlu"] },
+        "interviewStatus": { "type": "string", "enum": ["Belum Dijadwalkan", "Dijadwalkan", "Selesai", "Ditolak / Reschedule"] },
+        "interviewDate": { "type": "string" },
+        "creditApprovalStatus": { "type": "string", "enum": ["Menunggu", "Disetujui", "Ditolak", "Banding"] },
+        "approvedPlafon": { "type": "number" },
+        "targetAkadDate": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "leadId", "leadName", "projectName", "unitType", "unitPrice", "bankName", "documentChecklist", "coachingStatus", "interviewStatus", "creditApprovalStatus", "approvedPlafon"]
     }
   },
   "firestore": {
@@ -236,6 +276,10 @@
     "settings/content_kpi_targets": {
       "schema": "ContentKpiTargets",
       "description": "Weekly content creation targets"
+    },
+    "kpr_monitorings/{kprId}": {
+      "schema": "KPRMonitoring",
+      "description": "Monitored KPR financing files"
     }
   }
 }

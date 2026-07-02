@@ -12,6 +12,7 @@ import { SettingsView } from "./SettingsView";
 import { UserManagementView } from "./UserManagementView";
 import { AttendanceView } from "./AttendanceView";
 import { ContentProductionView } from "./ContentProductionView";
+import { KPRMonitoringView } from "./KPRMonitoringView";
 import { LoginPage } from "./LoginPage";
 import { useCRM } from "../context/CRMContext";
 
@@ -56,6 +57,8 @@ export const Layout: React.FC = () => {
         return <AttendanceView />;
       case "content":
         return <ContentProductionView />;
+      case "kpr":
+        return <KPRMonitoringView />;
       case "activity":
         return <ActivityMonitoringView />;
       case "projects":

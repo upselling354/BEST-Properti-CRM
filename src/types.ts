@@ -175,4 +175,35 @@ export interface ContentKpiTargets {
   weeklyAdsTarget: number;   // Target video ads per week (default 3)
 }
 
+export interface KPRDocumentChecklist {
+  ktp: boolean;
+  kk: boolean;
+  npwp: boolean;
+  slipGaji: boolean;
+  rekeningKoran: boolean;
+  spt: boolean;
+  skk: boolean; // Surat Keterangan Kerja
+}
+
+export interface KPRMonitoring {
+  id: string;
+  leadId: string;
+  leadName: string;
+  projectName: string;
+  unitType: string;
+  unitPrice: number;
+  bankName: string;
+  documentChecklist: KPRDocumentChecklist;
+  coachingStatus: "Belum Mulai" | "Proses Coaching" | "Selesai Coaching" | "Tidak Perlu";
+  interviewStatus: "Belum Dijadwalkan" | "Dijadwalkan" | "Selesai" | "Ditolak / Reschedule";
+  interviewDate?: string; // YYYY-MM-DD
+  creditApprovalStatus: "Menunggu" | "Disetujui" | "Ditolak" | "Banding";
+  approvedPlafon: number;
+  targetAkadDate?: string; // YYYY-MM-DD
+  notes?: string;
+  updatedAt?: string;
+  createdAt?: string;
+}
+
+
 

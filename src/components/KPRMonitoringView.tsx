@@ -1,0 +1,1134 @@
+import React, { useState, useMemo } from "react";
+import { useCRM } from "../context/CRMContext";
+import { KPRMonitoring, KPRDocumentChecklist, Lead } from "../types";
+import { 
+  Building2, 
+  Plus, 
+  Trash2, 
+  Edit, 
+  Check, 
+  X, 
+  Calendar, 
+  FileText, 
+  DollarSign, 
+  TrendingUp, 
+  Search, 
+  Users, 
+  CheckSquare, 
+  Clock, 
+  CheckCircle2, 
+  AlertCircle,
+  HelpCircle,
+  Briefcase,
+  ChevronRight,
+  Sparkles,
+  Award
+} from "lucide-react";
+import { motion, AnimatePresence } from "motion/react";
+
+export const KPRMonitoringView: React.FC = () => {
+  const { 
+    kprs, 
+    addKPR, 
+    updateKPR, 
+    deleteKPR, 
+    leads, 
+    projects,
+    currentUser 
+  } = useCRM();
+
+  // View settings
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterProject, setFilterProject] = useState("All");
+  const [filterBank, setFilterBank] = useState("All");
+  const [filterStatus, setFilterStatus] = useState("All");
+
+  // Modals state
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [selectedKpr, setSelectedKpr] = useState<KPRMonitoring | null>(null);
+
+  // Form states for adding KPR
+  const [selectedLeadId, setSelectedLeadId] = useState("");
+  const [newUnitType, setNewUnitType] = useState("");
+  const [newUnitPrice, setNewUnitPrice] = useState<number>(0);
+  const [newBankName, setNewBankName] = useState("Bank Mandiri");
+  const [newCoaching, setNewCoaching] = useState<KPRMonitoring["coachingStatus"]>("Belum Mulai");
+  const [newInterview, setNewInterview] = useState<KPRMonitoring["interviewStatus"]>("Belum Dijadwalkan");
+  const [newInterviewDate, setNewInterviewDate] = useState("");
+  const [newApproval, setNewApproval] = useState<KPRMonitoring["creditApprovalStatus"]>("Menunggu");
+  const [newApprovedPlafon, setNewApprovedPlafon] = useState<number>(0);
+  const [newTargetAkad, setNewTargetAkad] = useState("");
+  const [newNotes, setNewNotes] = useState("");
+  const [newChecklist, setNewChecklist] = useState<KPRDocumentChecklist>({
+    ktp: false,
+    kk: false,
+    npwp: false,
+    slipGaji: false,
+    rekeningKoran: false,
+    spt: false,
+    skk: false
+  });
+
+  // Form states for editing KPR
+  const [editUnitType, setEditUnitType] = useState("");
+  const [editUnitPrice, setEditUnitPrice] = useState<number>(0);
+  const [editBankName, setEditBankName] = useState("");
+  const [editCoaching, setEditCoaching] = useState<KPRMonitoring["coachingStatus"]>("Belum Mulai");
+  const [editInterview, setEditInterview] = useState<KPRMonitoring["interviewStatus"]>("Belum Dijadwalkan");
+  const [editInterviewDate, setEditInterviewDate] = useState("");
+  const [editApproval, setEditApproval] = useState<KPRMonitoring["creditApprovalStatus"]>("Menunggu");
+  const [editApprovedPlafon, setEditApprovedPlafon] = useState<number>(0);
+  const [editTargetAkad, setEditTargetAkad] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+  const [editChecklist, setEditChecklist] = useState<KPRDocumentChecklist>({
+    ktp: false,
+    kk: false,
+    npwp: false,
+    slipGaji: false,
+    rekeningKoran: false,
+    spt: false,
+    skk: false
+  });
+
+  // Helper lists
+  const availableBanks = ["Bank Syariah Indonesia (BSI)", "Bank Mandiri", "BRI", "BTN", "BTN Syariah", "BCA", "BBNI (BNI)", "CIMB Niaga"];
+
+  // Filter KPRs based on queries
+  const filteredKprs = useMemo(() => {
+    return kprs.filter(item => {
+      const matchSearch = item.leadName.toLowerCase().includes(searchQuery.toLowerCase()) || 
+                          item.projectName.toLowerCase().includes(searchQuery.toLowerCase()) || 
+                          (item.bankName || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+                          (item.unitType || "").toLowerCase().includes(searchQuery.toLowerCase());
+      const matchProject = filterProject === "All" || item.projectName === filterProject;
+      const matchBank = filterBank === "All" || item.bankName === filterBank;
+      const matchStatus = filterStatus === "All" || item.creditApprovalStatus === filterStatus;
+
+      return matchSearch && matchProject && matchBank && matchStatus;
+    });
+  }, [kprs, searchQuery, filterProject, filterBank, filterStatus]);
+
+  // Statistics summaries
+  const stats = useMemo(() => {
+    const total = filteredKprs.length;
+    const totalPlafon = filteredKprs.reduce((acc, curr) => acc + (curr.approvedPlafon || 0), 0);
+    const approvedCount = filteredKprs.filter(item => item.creditApprovalStatus === "Disetujui").length;
+    const pendingCount = filteredKprs.filter(item => item.creditApprovalStatus === "Menunggu").length;
+    
+    // Calculate document completion average
+    const documentCompletionRates = filteredKprs.map(item => {
+      const checks = Object.values(item.documentChecklist || {});
+      const completed = checks.filter(c => c === true).length;
+      return checks.length ? (completed / checks.length) * 100 : 0;
+    });
+    const avgDocs = documentCompletionRates.length 
+      ? Math.round(documentCompletionRates.reduce((a, b) => a + b, 0) / documentCompletionRates.length) 
+      : 0;
+
+    return {
+      total,
+      totalPlafon,
+      approvedCount,
+      pendingCount,
+      avgDocs
+    };
+  }, [filteredKprs]);
+
+  // Handle lead select in form to populate project & prefill unit if possible
+  const selectedLeadDetails = useMemo(() => {
+    return leads.find(l => l.id === selectedLeadId);
+  }, [selectedLeadId, leads]);
+
+  // Open add modal
+  const handleOpenAddModal = () => {
+    setSelectedLeadId("");
+    setNewUnitType("");
+    setNewUnitPrice(0);
+    setNewBankName("Bank Mandiri");
+    setNewCoaching("Belum Mulai");
+    setNewInterview("Belum Dijadwalkan");
+    setNewInterviewDate("");
+    setNewApproval("Menunggu");
+    setNewApprovedPlafon(0);
+    setNewTargetAkad("");
+    setNewNotes("");
+    setNewChecklist({
+      ktp: false,
+      kk: false,
+      npwp: false,
+      slipGaji: false,
+      rekeningKoran: false,
+      spt: false,
+      skk: false
+    });
+    setShowAddModal(true);
+  };
+
+  // Create KPR Record
+  const handleCreateKpr = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedLeadId) return;
+
+    const lead = leads.find(l => l.id === selectedLeadId);
+    if (!lead) return;
+
+    addKPR({
+      leadId: lead.id,
+      leadName: lead.nama,
+      projectName: lead.namaProyek || "Default Project",
+      unitType: newUnitType || lead.typeMinat || "Tipe Standar",
+      unitPrice: Number(newUnitPrice) || 0,
+      bankName: newBankName,
+      documentChecklist: newChecklist,
+      coachingStatus: newCoaching,
+      interviewStatus: newInterview,
+      interviewDate: newInterviewDate || undefined,
+      creditApprovalStatus: newApproval,
+      approvedPlafon: Number(newApprovedPlafon) || 0,
+      targetAkadDate: newTargetAkad || undefined,
+      notes: newNotes
+    });
+
+    setShowAddModal(false);
+  };
+
+  // Open edit modal
+  const handleOpenEditModal = (kpr: KPRMonitoring) => {
+    setSelectedKpr(kpr);
+    setEditUnitType(kpr.unitType);
+    setEditUnitPrice(kpr.unitPrice);
+    setEditBankName(kpr.bankName);
+    setEditCoaching(kpr.coachingStatus);
+    setEditInterview(kpr.interviewStatus);
+    setEditInterviewDate(kpr.interviewDate || "");
+    setEditApproval(kpr.creditApprovalStatus);
+    setEditApprovedPlafon(kpr.approvedPlafon);
+    setEditTargetAkad(kpr.targetAkadDate || "");
+    setEditNotes(kpr.notes || "");
+    setEditChecklist({
+      ktp: kpr.documentChecklist?.ktp || false,
+      kk: kpr.documentChecklist?.kk || false,
+      npwp: kpr.documentChecklist?.npwp || false,
+      slipGaji: kpr.documentChecklist?.slipGaji || false,
+      rekeningKoran: kpr.documentChecklist?.rekeningKoran || false,
+      spt: kpr.documentChecklist?.spt || false,
+      skk: kpr.documentChecklist?.skk || false
+    });
+    setShowEditModal(true);
+  };
+
+  // Update KPR Record
+  const handleUpdateKpr = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedKpr) return;
+
+    updateKPR({
+      ...selectedKpr,
+      unitType: editUnitType,
+      unitPrice: Number(editUnitPrice),
+      bankName: editBankName,
+      documentChecklist: editChecklist,
+      coachingStatus: editCoaching,
+      interviewStatus: editInterview,
+      interviewDate: editInterviewDate || undefined,
+      creditApprovalStatus: editApproval,
+      approvedPlafon: Number(editApprovedPlafon),
+      targetAkadDate: editTargetAkad || undefined,
+      notes: editNotes
+    });
+
+    setShowEditModal(false);
+  };
+
+  const handleDeleteKpr = (id: string) => {
+    if (confirm("Apakah Anda yakin ingin menghapus data pemantauan KPR ini?")) {
+      deleteKPR(id);
+      setShowEditModal(false);
+    }
+  };
+
+  // Checklist helper render
+  const getCompletedChecklistCount = (checklist: KPRDocumentChecklist) => {
+    if (!checklist) return 0;
+    return Object.values(checklist).filter(v => v === true).length;
+  };
+
+  const getChecklistPercentage = (checklist: KPRDocumentChecklist) => {
+    if (!checklist) return 0;
+    const values = Object.values(checklist);
+    const completed = values.filter(v => v === true).length;
+    return Math.round((completed / values.length) * 100);
+  };
+
+  return (
+    <div className="space-y-6 animate-fade-in text-left" id="kpr-monitoring-view-panel">
+      {/* HEADER SECTION */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 flex items-center gap-2 tracking-tight">
+            <span className="p-2 bg-gradient-to-tr from-emerald-500 to-teal-600 text-white rounded-xl shadow-md shadow-emerald-250 dark:shadow-none">
+              <Building2 className="w-5 h-5 sm:w-6 sm:h-6" />
+            </span>
+            KPR & Financing Monitor
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-400 mt-1">
+            Pantau real-time kelengkapan berkas konsumen, coaching, wawancara, plafon persetujuan kredit, dan jadwal akad.
+          </p>
+        </div>
+
+        <button
+          onClick={handleOpenAddModal}
+          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md shadow-emerald-200 dark:shadow-none transition-all cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          Mulai Monitoring KPR
+        </button>
+      </div>
+
+      {/* STATS BENTO ROW */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* TOTAL ACTIVE KPR */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-2xl p-4 shadow-xs relative overflow-hidden">
+          <div className="absolute top-0 right-0 -mt-2 -mr-2 w-20 h-20 bg-gradient-to-tr from-emerald-500/10 to-teal-500/10 rounded-full blur-xl" />
+          <div className="flex items-start justify-between">
+            <div className="space-y-1">
+              <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">Total Progres KPR</span>
+              <h4 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 font-mono">
+                {stats.total} <span className="text-xs text-slate-400 font-bold">Klien</span>
+              </h4>
+            </div>
+            <div className="p-2 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded-xl">
+              <Users className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-4 flex items-center gap-1.5 text-[10px]">
+            <span className="font-extrabold text-emerald-500 flex items-center gap-0.5">
+              <CheckCircle2 className="w-3.5 h-3.5 inline" /> {stats.approvedCount} Disetujui
+            </span>
+            <span className="text-slate-300 dark:text-slate-700">|</span>
+            <span className="text-slate-500 font-bold">{stats.pendingCount} Menunggu</span>
+          </div>
+        </div>
+
+        {/* TOTAL APPROVED PLAFON */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-2xl p-4 shadow-xs relative overflow-hidden">
+          <div className="absolute top-0 right-0 -mt-2 -mr-2 w-20 h-20 bg-gradient-to-tr from-indigo-500/10 to-blue-500/10 rounded-full blur-xl" />
+          <div className="flex items-start justify-between">
+            <div className="space-y-1">
+              <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">Total Plafon Disetujui</span>
+              <h4 className="text-lg sm:text-xl font-black text-slate-800 dark:text-slate-100 font-mono">
+                Rp {stats.totalPlafon.toLocaleString("id-ID")}
+              </h4>
+            </div>
+            <div className="p-2 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-xl">
+              <DollarSign className="w-5 h-5" />
+            </div>
+          </div>
+          <p className="text-[9.5px] text-slate-400 mt-4 font-bold italic">Akumulasi limit kredit yang sah disetujui Bank.</p>
+        </div>
+
+        {/* AVERAGE DOCUMENT COMPLETION */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-2xl p-4 shadow-xs relative overflow-hidden">
+          <div className="absolute top-0 right-0 -mt-2 -mr-2 w-20 h-20 bg-gradient-to-tr from-amber-500/10 to-orange-500/10 rounded-full blur-xl" />
+          <div className="flex items-start justify-between">
+            <div className="space-y-1">
+              <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">Rerata Kelengkapan Berkas</span>
+              <h4 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 font-mono">
+                {stats.avgDocs}%
+              </h4>
+            </div>
+            <div className="p-2 bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 rounded-xl">
+              <CheckSquare className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-4 space-y-1">
+            <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+              <div 
+                className="bg-gradient-to-r from-amber-500 to-orange-500 h-full rounded-full transition-all duration-500"
+                style={{ width: `${stats.avgDocs}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* TIME ZONE FRAME / BANK RATIO */}
+        <div className="bg-slate-900 text-white rounded-2xl p-4 shadow-md relative overflow-hidden flex flex-col justify-between">
+          <div className="absolute bottom-0 right-0 -mb-4 -mr-4 w-28 h-28 bg-emerald-500/10 rounded-full blur-2xl" />
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <span className="p-1 bg-slate-800 text-slate-200 rounded-lg">
+                <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+              </span>
+              <div>
+                <span className="text-[8px] font-bold text-slate-400 uppercase tracking-widest block font-mono">Hari Ini</span>
+                <span className="text-[10px] font-black font-mono text-emerald-300">
+                  {new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "short", year: "numeric" })}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 border-t border-slate-800 pt-3 flex items-center justify-between">
+            <div>
+              <span className="text-[8px] text-slate-400 uppercase font-bold block">Status Financing</span>
+              <span className="text-xs font-black text-emerald-400 flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5" />
+                Coaching Aktif
+              </span>
+            </div>
+            <div className="text-right">
+              <span className="text-[8px] text-slate-400 uppercase font-bold block font-mono">Target Akad</span>
+              <span className="text-xs font-mono font-black text-slate-200">
+                {filteredKprs.filter(item => item.targetAkadDate).length} Akad
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* FILTER & SEARCH ROW */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 p-4 rounded-2xl shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <span className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
+            <CheckSquare className="w-4 h-4 text-emerald-500" /> Filter & Monitoring Konsumen KPR
+          </span>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 w-full lg:w-auto">
+            {/* Search */}
+            <div className="relative">
+              <span className="absolute inset-y-0 left-0 flex items-center pl-2.5 pointer-events-none text-slate-400">
+                <Search className="w-3.5 h-3.5" />
+              </span>
+              <input
+                type="text"
+                placeholder="Cari nama / bank / tipe..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-8 pr-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              />
+            </div>
+
+            {/* Project filter */}
+            <select
+              value={filterProject}
+              onChange={(e) => setFilterProject(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            >
+              <option value="All">Semua Proyek</option>
+              {projects.map(p => (
+                <option key={p.id} value={p.name}>{p.name}</option>
+              ))}
+            </select>
+
+            {/* Bank filter */}
+            <select
+              value={filterBank}
+              onChange={(e) => setFilterBank(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            >
+              <option value="All">Semua Bank</option>
+              {availableBanks.map(b => (
+                <option key={b} value={b}>{b}</option>
+              ))}
+            </select>
+
+            {/* Approval status filter */}
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            >
+              <option value="All">Semua Status</option>
+              <option value="Menunggu">Menunggu</option>
+              <option value="Disetujui">Disetujui</option>
+              <option value="Ditolak">Ditolak</option>
+              <option value="Banding">Banding</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* CORE TIMELINE & LISTING CARD */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
+        <div className="p-4 border-b border-slate-150 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/20 flex items-center justify-between">
+          <span className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wide">
+            Progress Financing & KPR Nasabah
+          </span>
+          <span className="text-[10px] font-mono text-slate-400 font-extrabold uppercase">
+            {filteredKprs.length} Database Terdaftar
+          </span>
+        </div>
+
+        <div className="divide-y divide-slate-100 dark:divide-slate-850">
+          {filteredKprs.length === 0 ? (
+            <div className="p-12 text-center text-slate-400 space-y-2">
+              <FileText className="w-10 h-10 mx-auto text-slate-300" />
+              <p className="font-bold text-xs sm:text-sm">Tidak ada data pemantauan KPR yang cocok.</p>
+              <p className="text-[11px] text-slate-400">Silakan klik "Mulai Monitoring KPR" untuk menambahkan data baru.</p>
+            </div>
+          ) : (
+            filteredKprs.map((kpr) => {
+              const checklistPct = getChecklistPercentage(kpr.documentChecklist);
+              const checklistCompleted = getCompletedChecklistCount(kpr.documentChecklist);
+              
+              return (
+                <div key={kpr.id} className="p-4 sm:p-5 hover:bg-slate-50 dark:hover:bg-slate-900/40 transition-all space-y-4">
+                  {/* Row 1: Customer info and high level tags */}
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="text-sm font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide">
+                          {kpr.leadName}
+                        </h4>
+                        <span className="text-[8.5px] font-mono px-2 py-0.5 bg-slate-100 dark:bg-slate-850 text-slate-600 dark:text-slate-300 rounded font-black">
+                          {kpr.bankName}
+                        </span>
+                        
+                        <span className={`text-[8.5px] font-black px-2 py-0.5 rounded-full uppercase ${
+                          kpr.creditApprovalStatus === "Disetujui"
+                            ? "bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-450"
+                            : kpr.creditApprovalStatus === "Ditolak"
+                            ? "bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-450"
+                            : kpr.creditApprovalStatus === "Banding"
+                            ? "bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-450"
+                            : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                        }`}>
+                          {kpr.creditApprovalStatus}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-4 text-[11px] text-slate-400 font-bold flex-wrap">
+                        <span className="flex items-center gap-1">
+                          <Building2 className="w-3.5 h-3.5 text-slate-400" /> {kpr.projectName} - {kpr.unitType}
+                        </span>
+                        <span className="hidden sm:inline text-slate-200">|</span>
+                        <span>
+                          Harga Unit: <span className="font-mono text-slate-600 dark:text-slate-300">Rp {kpr.unitPrice.toLocaleString("id-ID")}</span>
+                        </span>
+                        {kpr.approvedPlafon > 0 && (
+                          <>
+                            <span className="hidden sm:inline text-slate-200">|</span>
+                            <span className="text-emerald-600 dark:text-emerald-400 font-black">
+                              Plafon SP3K: Rp {kpr.approvedPlafon.toLocaleString("id-ID")}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-end sm:self-auto">
+                      <button
+                        onClick={() => handleOpenEditModal(kpr)}
+                        className="p-1.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-emerald-50 dark:hover:bg-emerald-950 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg transition-all cursor-pointer"
+                        title="Update Progress"
+                      >
+                        <Edit className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Visual stage tracking pipeline */}
+                  <div className="grid grid-cols-1 md:grid-cols-5 gap-3.5 bg-slate-50 dark:bg-slate-950/40 p-4 rounded-xl border border-slate-150 dark:border-slate-850">
+                    
+                    {/* Stage 1: Document Checklist */}
+                    <div className="space-y-1.5">
+                      <span className="text-[8px] font-black uppercase text-slate-400 tracking-wider block">1. Dokumen</span>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300">
+                          {checklistCompleted} / 7 Berkas
+                        </span>
+                        <span className="text-[10px] font-mono font-black text-emerald-500">
+                          {checklistPct}%
+                        </span>
+                      </div>
+                      <div className="w-full bg-slate-200 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                        <div 
+                          className="bg-emerald-500 h-full rounded-full transition-all duration-300" 
+                          style={{ width: `${checklistPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Stage 2: Coaching */}
+                    <div className="space-y-1">
+                      <span className="text-[8px] font-black uppercase text-slate-400 tracking-wider block">2. Coaching</span>
+                      <div className="flex items-center gap-1.5">
+                        {kpr.coachingStatus === "Selesai Coaching" ? (
+                          <span className="p-0.5 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-500 rounded-full">
+                            <CheckCircle2 className="w-4 h-4" />
+                          </span>
+                        ) : kpr.coachingStatus === "Proses Coaching" ? (
+                          <span className="p-0.5 bg-amber-50 dark:bg-amber-950/50 text-amber-500 rounded-full animate-pulse">
+                            <Clock className="w-4 h-4" />
+                          </span>
+                        ) : kpr.coachingStatus === "Tidak Perlu" ? (
+                          <span className="p-0.5 bg-slate-50 dark:bg-slate-850 text-slate-405 rounded-full">
+                            <CheckSquare className="w-4 h-4" />
+                          </span>
+                        ) : (
+                          <span className="p-0.5 bg-slate-50 dark:bg-slate-850 text-slate-400 rounded-full">
+                            <AlertCircle className="w-4 h-4" />
+                          </span>
+                        )}
+                        <span className="text-[11px] font-black text-slate-700 dark:text-slate-300">
+                          {kpr.coachingStatus}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Stage 3: Wawancara / Interview Bank */}
+                    <div className="space-y-1">
+                      <span className="text-[8px] font-black uppercase text-slate-400 tracking-wider block">3. Wawancara</span>
+                      <div className="flex items-center gap-1.5">
+                        {kpr.interviewStatus === "Selesai" ? (
+                          <span className="p-0.5 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-500 rounded-full">
+                            <CheckCircle2 className="w-4 h-4" />
+                          </span>
+                        ) : kpr.interviewStatus === "Dijadwalkan" ? (
+                          <span className="p-0.5 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-500 rounded-full animate-bounce">
+                            <Calendar className="w-4 h-4" />
+                          </span>
+                        ) : kpr.interviewStatus === "Ditolak / Reschedule" ? (
+                          <span className="p-0.5 bg-rose-50 dark:bg-rose-950/50 text-rose-500 rounded-full">
+                            <AlertCircle className="w-4 h-4" />
+                          </span>
+                        ) : (
+                          <span className="p-0.5 bg-slate-50 dark:bg-slate-850 text-slate-400 rounded-full">
+                            <Clock className="w-4 h-4" />
+                          </span>
+                        )}
+                        <div>
+                          <span className="text-[11px] font-black text-slate-700 dark:text-slate-300 block leading-tight">
+                            {kpr.interviewStatus}
+                          </span>
+                          {kpr.interviewDate && (
+                            <span className="text-[9px] font-mono text-slate-400 font-bold block">
+                              Tgl: {kpr.interviewDate}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Stage 4: Credit Approval / SP3K */}
+                    <div className="space-y-1">
+                      <span className="text-[8px] font-black uppercase text-slate-400 tracking-wider block">4. Persetujuan Bank</span>
+                      <div className="flex items-center gap-1.5">
+                        {kpr.creditApprovalStatus === "Disetujui" ? (
+                          <span className="p-0.5 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-500 rounded-full">
+                            <CheckCircle2 className="w-4 h-4" />
+                          </span>
+                        ) : kpr.creditApprovalStatus === "Ditolak" ? (
+                          <span className="p-0.5 bg-rose-50 dark:bg-rose-950/50 text-rose-500 rounded-full">
+                            <AlertCircle className="w-4 h-4" />
+                          </span>
+                        ) : kpr.creditApprovalStatus === "Banding" ? (
+                          <span className="p-0.5 bg-amber-50 dark:bg-amber-950/50 text-amber-500 rounded-full">
+                            <TrendingUp className="w-4 h-4" />
+                          </span>
+                        ) : (
+                          <span className="p-0.5 bg-slate-50 dark:bg-slate-850 text-slate-400 rounded-full">
+                            <Clock className="w-4 h-4" />
+                          </span>
+                        )}
+                        <span className="text-[11px] font-black text-slate-700 dark:text-slate-300">
+                          {kpr.creditApprovalStatus === "Disetujui" ? "SP3K Terbit" : kpr.creditApprovalStatus}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Stage 5: Target Akad */}
+                    <div className="space-y-1">
+                      <span className="text-[8px] font-black uppercase text-slate-400 tracking-wider block">5. Akad Kredit</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="p-0.5 bg-slate-100 dark:bg-slate-800 text-slate-500 rounded-full">
+                          <Award className="w-4 h-4 text-amber-500" />
+                        </span>
+                        <div>
+                          <span className="text-[11px] font-black text-slate-700 dark:text-slate-300 block">
+                            {kpr.targetAkadDate ? "Rencana Akad" : "Belum Dijadwalkan"}
+                          </span>
+                          {kpr.targetAkadDate && (
+                            <span className="text-[10px] font-mono font-black text-indigo-600 dark:text-indigo-400 block">
+                              {kpr.targetAkadDate}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                  </div>
+
+                  {/* Notes / Brief logs if any */}
+                  {kpr.notes && (
+                    <div className="text-[11px] text-slate-450 bg-slate-50/50 dark:bg-slate-950/10 px-3 py-2 rounded-lg border-l-2 border-l-slate-300 dark:border-l-slate-800">
+                      <span className="font-extrabold text-slate-500 block uppercase text-[8px] tracking-wider mb-0.5">Catatan Tim:</span>
+                      "{kpr.notes}"
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* MODAL: ADD MONITORING KPR */}
+      {showAddModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl animate-scale-up text-left">
+            <div className="p-5 border-b border-slate-150 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-850 dark:text-slate-100 uppercase tracking-wider flex items-center gap-2">
+                <Plus className="w-4 h-4 text-emerald-500" /> Mulai Monitoring KPR Konsumen
+              </h3>
+              <button 
+                onClick={() => setShowAddModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateKpr} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto scrollbar-thin">
+              
+              {/* SELECT LEAD */}
+              <div className="space-y-1 text-left">
+                <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Pilih Konsumen / Prospek</label>
+                <select
+                  required
+                  value={selectedLeadId}
+                  onChange={(e) => setSelectedLeadId(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                >
+                  <option value="">-- Pilih Prospek (Pembayaran KPR) --</option>
+                  {leads.map(l => (
+                    <option key={l.id} value={l.id}>{l.nama} - {l.namaProyek || "No Project"} ({l.status})</option>
+                  ))}
+                </select>
+                <p className="text-[9px] text-slate-450 italic">KPR Financing idealnya dipantau untuk prospek yang memiliki metode bayar KPR.</p>
+              </div>
+
+              {/* DYNAMIC METRIC PREFILL IF SELECTED */}
+              {selectedLeadDetails && (
+                <div className="bg-slate-50 dark:bg-slate-950/40 p-3 rounded-xl border border-slate-150 dark:border-slate-850 space-y-3 grid grid-cols-2 gap-3 items-end">
+                  <div className="space-y-1 col-span-2 text-left">
+                    <span className="text-[8px] text-emerald-500 uppercase font-black block">Proyek Prospek:</span>
+                    <span className="text-xs font-extrabold text-slate-700 dark:text-slate-300">{selectedLeadDetails.namaProyek || "Tidak Terdaftar"}</span>
+                  </div>
+
+                  <div className="space-y-1 text-left">
+                    <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Type Unit</label>
+                    <input
+                      type="text"
+                      placeholder="Contoh: Type 45/90"
+                      value={newUnitType}
+                      onChange={(e) => setNewUnitType(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1 text-left">
+                    <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Harga Unit (Rp)</label>
+                    <input
+                      type="number"
+                      placeholder="Contoh: 750000000"
+                      value={newUnitPrice || ""}
+                      onChange={(e) => setNewUnitPrice(Number(e.target.value))}
+                      className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 rounded-lg text-xs font-bold text-slate-850 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* TARGET BANK & COACHING */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Pilihan Bank KPR</label>
+                  <select
+                    value={newBankName}
+                    onChange={(e) => setNewBankName(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  >
+                    {availableBanks.map(b => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Status Coaching Internal</label>
+                  <select
+                    value={newCoaching}
+                    onChange={(e) => setNewCoaching(e.target.value as any)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  >
+                    <option value="Belum Mulai">Belum Mulai</option>
+                    <option value="Proses Coaching">Proses Coaching</option>
+                    <option value="Selesai Coaching">Selesai Coaching</option>
+                    <option value="Tidak Perlu">Tidak Perlu</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* DOCUMENT CHECKLIST CHIPS */}
+              <div className="space-y-2 text-left">
+                <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">
+                  Ceklis Kelengkapan Berkas Konsumen ({getCompletedChecklistCount(newChecklist)}/7)
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 dark:bg-slate-950/20 p-3 rounded-xl border border-slate-150 dark:border-slate-850">
+                  {Object.keys(newChecklist).map((key) => {
+                    const label = key === "ktp" ? "KTP Suami/Istri" 
+                                : key === "kk" ? "Kartu Keluarga" 
+                                : key === "npwp" ? "NPWP Pribadi" 
+                                : key === "slipGaji" ? "Slip Gaji 3 Bln" 
+                                : key === "rekeningKoran" ? "Rek. Koran 3 Bln" 
+                                : key === "spt" ? "SPT Tahunan" 
+                                : "Surat Ket. Kerja";
+                    return (
+                      <label 
+                        key={key} 
+                        className={`flex items-center gap-1.5 p-1.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-all ${
+                          newChecklist[key as keyof KPRDocumentChecklist]
+                            ? "bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-400"
+                            : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={newChecklist[key as keyof KPRDocumentChecklist]}
+                          onChange={(e) => setNewChecklist(prev => ({ ...prev, [key]: e.target.checked }))}
+                          className="w-3.5 h-3.5 text-emerald-600 rounded cursor-pointer"
+                        />
+                        {label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* WAWANCARA & PLAFON */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Wawancara Bank</label>
+                  <select
+                    value={newInterview}
+                    onChange={(e) => setNewInterview(e.target.value as any)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  >
+                    <option value="Belum Dijadwalkan">Belum Dijadwalkan</option>
+                    <option value="Dijadwalkan">Dijadwalkan</option>
+                    <option value="Selesai">Selesai</option>
+                    <option value="Ditolak / Reschedule">Ditolak / Reschedule</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Tanggal Wawancara</label>
+                  <input
+                    type="date"
+                    value={newInterviewDate}
+                    onChange={(e) => setNewInterviewDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {/* STATUS PERSETUJUAN KREDIT & PLAFON & RENCANA AKAD */}
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Persetujuan Kredit</label>
+                  <select
+                    value={newApproval}
+                    onChange={(e) => setNewApproval(e.target.value as any)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  >
+                    <option value="Menunggu">Menunggu</option>
+                    <option value="Disetujui">Disetujui</option>
+                    <option value="Ditolak">Ditolak</option>
+                    <option value="Banding">Banding</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block font-mono text-emerald-600">Plafon Kredit SP3K</label>
+                  <input
+                    type="number"
+                    placeholder="Plafon cair"
+                    value={newApprovedPlafon || ""}
+                    onChange={(e) => setNewApprovedPlafon(Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block font-mono text-indigo-500">Rencana Tanggal Akad</label>
+                  <input
+                    type="date"
+                    value={newTargetAkad}
+                    onChange={(e) => setNewTargetAkad(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {/* NOTES */}
+              <div className="space-y-1 text-left">
+                <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Catatan Tambahan</label>
+                <textarea
+                  rows={2}
+                  placeholder="Catatan kendala berkas, alasan penolakan, atau follow up bank..."
+                  value={newNotes}
+                  onChange={(e) => setNewNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+              </div>
+
+              {/* BUTTONS */}
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-150 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-550 dark:text-slate-300 font-bold rounded-xl text-xs cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl text-xs shadow-md shadow-emerald-150 dark:shadow-none cursor-pointer"
+                >
+                  Mulai Monitoring
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDIT MONITORING KPR */}
+      {showEditModal && selectedKpr && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl animate-scale-up text-left">
+            <div className="p-5 border-b border-slate-150 dark:border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-850 dark:text-slate-100 uppercase tracking-wider flex items-center gap-2">
+                <Edit className="w-4 h-4 text-emerald-500" /> Perbarui Progress KPR Konsumen
+              </h3>
+              <button 
+                onClick={() => setShowEditModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateKpr} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto scrollbar-thin">
+              
+              <div className="bg-emerald-50 dark:bg-emerald-950/20 p-3 rounded-xl border border-emerald-150 dark:border-emerald-900 space-y-1">
+                <span className="text-[8px] text-emerald-600 dark:text-emerald-400 font-black uppercase">Monitoring Nasabah:</span>
+                <h4 className="text-xs font-black text-slate-800 dark:text-slate-150 uppercase tracking-wide">
+                  {selectedKpr.leadName} - {selectedKpr.projectName}
+                </h4>
+              </div>
+
+              {/* UNIT DETAILS */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Tipe Unit</label>
+                  <input
+                    type="text"
+                    required
+                    value={editUnitType}
+                    onChange={(e) => setEditUnitType(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Harga Unit (Rp)</label>
+                  <input
+                    type="number"
+                    required
+                    value={editUnitPrice || ""}
+                    onChange={(e) => setEditUnitPrice(Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {/* TARGET BANK & COACHING */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Pilihan Bank KPR</label>
+                  <select
+                    value={editBankName}
+                    onChange={(e) => setEditBankName(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  >
+                    {availableBanks.map(b => (
+                      <option key={b} value={b}>{b}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Status Coaching Internal</label>
+                  <select
+                    value={editCoaching}
+                    onChange={(e) => setEditCoaching(e.target.value as any)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  >
+                    <option value="Belum Mulai">Belum Mulai</option>
+                    <option value="Proses Coaching">Proses Coaching</option>
+                    <option value="Selesai Coaching">Selesai Coaching</option>
+                    <option value="Tidak Perlu">Tidak Perlu</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* DOCUMENT CHECKLIST CHIPS */}
+              <div className="space-y-2 text-left">
+                <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">
+                  Ceklis Kelengkapan Berkas Konsumen ({getCompletedChecklistCount(editChecklist)}/7)
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-50 dark:bg-slate-950/20 p-3 rounded-xl border border-slate-150 dark:border-slate-850">
+                  {Object.keys(editChecklist).map((key) => {
+                    const label = key === "ktp" ? "KTP Suami/Istri" 
+                                : key === "kk" ? "Kartu Keluarga" 
+                                : key === "npwp" ? "NPWP Pribadi" 
+                                : key === "slipGaji" ? "Slip Gaji 3 Bln" 
+                                : key === "rekeningKoran" ? "Rek. Koran 3 Bln" 
+                                : key === "spt" ? "SPT Tahunan" 
+                                : "Surat Ket. Kerja";
+                    return (
+                      <label 
+                        key={key} 
+                        className={`flex items-center gap-1.5 p-1.5 rounded-lg border text-[10px] font-bold cursor-pointer transition-all ${
+                          editChecklist[key as keyof KPRDocumentChecklist]
+                            ? "bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-400"
+                            : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={editChecklist[key as keyof KPRDocumentChecklist]}
+                          onChange={(e) => setEditChecklist(prev => ({ ...prev, [key]: e.target.checked }))}
+                          className="w-3.5 h-3.5 text-emerald-600 rounded cursor-pointer"
+                        />
+                        {label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* WAWANCARA & DATE */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Wawancara Bank</label>
+                  <select
+                    value={editInterview}
+                    onChange={(e) => setEditInterview(e.target.value as any)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  >
+                    <option value="Belum Dijadwalkan">Belum Dijadwalkan</option>
+                    <option value="Dijadwalkan">Dijadwalkan</option>
+                    <option value="Selesai">Selesai</option>
+                    <option value="Ditolak / Reschedule">Ditolak / Reschedule</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Tanggal Wawancara</label>
+                  <input
+                    type="date"
+                    value={editInterviewDate}
+                    onChange={(e) => setEditInterviewDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {/* STATUS PERSETUJUAN KREDIT & PLAFON & RENCANA AKAD */}
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Persetujuan Kredit</label>
+                  <select
+                    value={editApproval}
+                    onChange={(e) => setEditApproval(e.target.value as any)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  >
+                    <option value="Menunggu">Menunggu</option>
+                    <option value="Disetujui">Disetujui</option>
+                    <option value="Ditolak">Ditolak</option>
+                    <option value="Banding">Banding</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block font-mono text-emerald-600">Plafon Kredit SP3K</label>
+                  <input
+                    type="number"
+                    placeholder="Plafon cair"
+                    value={editApprovedPlafon || ""}
+                    onChange={(e) => setEditApprovedPlafon(Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block font-mono text-indigo-500">Rencana Tanggal Akad</label>
+                  <input
+                    type="date"
+                    value={editTargetAkad}
+                    onChange={(e) => setEditTargetAkad(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {/* NOTES */}
+              <div className="space-y-1 text-left">
+                <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Catatan Tambahan</label>
+                <textarea
+                  rows={2}
+                  placeholder="Catatan kendala berkas, alasan penolakan, atau follow up bank..."
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+              </div>
+
+              {/* BUTTONS */}
+              <div className="flex items-center justify-between pt-2 border-t border-slate-150 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => handleDeleteKpr(selectedKpr.id)}
+                  className="px-3 py-2 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400 font-extrabold rounded-xl text-xs flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Hapus Monitor
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowEditModal(false)}
+                    className="px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-550 dark:text-slate-300 font-bold rounded-xl text-xs cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl text-xs shadow-md shadow-emerald-150 dark:shadow-none cursor-pointer"
+                  >
+                    Simpan Perubahan
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+};

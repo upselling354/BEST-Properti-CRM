@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance, AdMetric, AdKpiTargets, ContentProduction, ContentKpiTargets } from "../types";
+import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance, AdMetric, AdKpiTargets, ContentProduction, ContentKpiTargets, KPRMonitoring } from "../types";
 import { initialLeads, initialActivities, initialProjects, initialTeamMembers } from "../dummyData";
 import { collection, doc, getDocs, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 import { db, auth } from "../firebase";
@@ -103,6 +103,10 @@ interface CRMContextType {
   updateContentProduction: (content: ContentProduction) => void;
   deleteContentProduction: (id: string) => void;
   updateContentKpiTargets: (targets: ContentKpiTargets) => void;
+  kprs: KPRMonitoring[];
+  addKPR: (kpr: Omit<KPRMonitoring, "id">) => void;
+  updateKPR: (kpr: KPRMonitoring) => void;
+  deleteKPR: (id: string) => void;
 }
 
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
@@ -228,6 +232,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let unsubAdKpi: (() => void) | undefined;
     let unsubContentProductions: (() => void) | undefined;
     let unsubContentKpis: (() => void) | undefined;
+    let unsubKPRs: (() => void) | undefined;
 
     const initializeAndSubscribe = async () => {
       try {
@@ -543,6 +548,14 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, (error) => {
         console.error("Gagal sinkronisasi settings content_kpi_targets dari Firebase:", error);
       });
+
+      unsubKPRs = onSnapshot(collection(db, "kpr_monitorings"), (snapshot) => {
+        const loaded = snapshot.docs.map(d => d.data() as KPRMonitoring);
+        loaded.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
+        setKprs(loaded);
+      }, (error) => {
+        console.error("Gagal sinkronisasi data kpr_monitorings dari Firebase:", error);
+      });
     };
 
     initializeAndSubscribe();
@@ -562,6 +575,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (unsubAdKpi) unsubAdKpi();
       if (unsubContentProductions) unsubContentProductions();
       if (unsubContentKpis) unsubContentKpis();
+      if (unsubKPRs) unsubKPRs();
     };
   }, []);
 
@@ -1433,6 +1447,63 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  const [kprs, setKprs] = useState<KPRMonitoring[]>(() => {
+    const saved = localStorage.getItem("best_crm_kprs");
+    if (saved) return JSON.parse(saved);
+    return [];
+  });
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_kprs", JSON.stringify(kprs));
+  }, [kprs]);
+
+  const addKPR = (newKPR: Omit<KPRMonitoring, "id">) => {
+    const id = "kpr-" + Date.now();
+    const kpr: KPRMonitoring = {
+      ...newKPR,
+      id,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    setKprs(prev => [kpr, ...prev]);
+    setDoc(doc(db, "kpr_monitorings", id), cleanUndefined(kpr)).catch(e => console.error(e));
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Input Monitoring KPR",
+      `Membuat pemantauan KPR baru untuk konsumen "${kpr.leadName}" di proyek ${kpr.projectName}`
+    );
+  };
+
+  const updateKPR = (updated: KPRMonitoring) => {
+    const finalKpr = {
+      ...updated,
+      updatedAt: new Date().toISOString()
+    };
+    setKprs(prev => prev.map(item => item.id === updated.id ? finalKpr : item));
+    setDoc(doc(db, "kpr_monitorings", updated.id), cleanUndefined(finalKpr)).catch(e => console.error(e));
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Update Monitoring KPR",
+      `Memperbarui progress KPR konsumen "${updated.leadName}" (Bank: ${updated.bankName}, Status Approval: ${updated.creditApprovalStatus})`
+    );
+  };
+
+  const deleteKPR = (id: string) => {
+    const target = kprs.find(item => item.id === id);
+    setKprs(prev => prev.filter(item => item.id !== id));
+    deleteDoc(doc(db, "kpr_monitorings", id)).catch(e => console.error(e));
+    if (target) {
+      addActivityLog(
+        currentUser?.id || "system",
+        currentUser?.name || "System",
+        "Hapus Monitoring KPR",
+        `Menghapus data pemantauan KPR untuk konsumen "${target.leadName}"`
+      );
+    }
+  };
+
   const [attendances, setAttendances] = useState<Attendance[]>(() => {
     const saved = localStorage.getItem("best_crm_attendances");
     if (saved) return JSON.parse(saved);
@@ -1654,6 +1725,10 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateContentProduction,
         deleteContentProduction,
         updateContentKpiTargets,
+        kprs,
+        addKPR,
+        updateKPR,
+        deleteKPR,
       }}
     >
       {children}
