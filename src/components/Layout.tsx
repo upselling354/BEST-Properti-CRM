@@ -11,6 +11,7 @@ import { AiAssistantView } from "./AiAssistantView";
 import { SettingsView } from "./SettingsView";
 import { UserManagementView } from "./UserManagementView";
 import { AttendanceView } from "./AttendanceView";
+import { ContentProductionView } from "./ContentProductionView";
 import { LoginPage } from "./LoginPage";
 import { useCRM } from "../context/CRMContext";
 
@@ -53,6 +54,8 @@ export const Layout: React.FC = () => {
         return <KanbanPipelineView />;
       case "absensi":
         return <AttendanceView />;
+      case "content":
+        return <ContentProductionView />;
       case "activity":
         return <ActivityMonitoringView />;
       case "projects":

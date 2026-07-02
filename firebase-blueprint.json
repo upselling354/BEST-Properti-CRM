@@ -164,6 +164,36 @@
         "cpm": { "type": "number" },
         "cpa": { "type": "number" }
       }
+    },
+    "ContentProduction": {
+      "title": "ContentProduction",
+      "description": "Content creation tasks and post scheduling logs",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "type": { "type": "string", "enum": ["Reels", "Ads"] },
+        "status": { "type": "string", "enum": ["Ideation", "Scripting", "Filming", "Editing", "Ready", "Posted"] },
+        "targetDate": { "type": "string" },
+        "publishDate": { "type": "string" },
+        "videoUrl": { "type": "string" },
+        "editorId": { "type": "string" },
+        "editorName": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "title", "type", "status", "targetDate", "editorId"]
+    },
+    "ContentKpiTargets": {
+      "title": "ContentKpiTargets",
+      "description": "Weekly KPI standard targets for content creation",
+      "type": "object",
+      "properties": {
+        "weeklyReelsTarget": { "type": "number" },
+        "weeklyAdsTarget": { "type": "number" }
+      },
+      "required": ["weeklyReelsTarget", "weeklyAdsTarget"]
     }
   },
   "firestore": {
@@ -198,6 +228,14 @@
     "settings/ad_kpi_targets": {
       "schema": "AdKpiTargets",
       "description": "Ad KPI standard references"
+    },
+    "content_productions/{contentId}": {
+      "schema": "ContentProduction",
+      "description": "Creative design and social posting records"
+    },
+    "settings/content_kpi_targets": {
+      "schema": "ContentKpiTargets",
+      "description": "Weekly content creation targets"
     }
   }
 }

@@ -155,4 +155,24 @@ export interface AdKpiTargets {
   cpa: number; // Target CPA, e.g., 500000
 }
 
+export interface ContentProduction {
+  id: string;
+  title: string;
+  type: "Reels" | "Ads";
+  status: "Ideation" | "Scripting" | "Filming" | "Editing" | "Ready" | "Posted";
+  targetDate: string; // YYYY-MM-DD
+  publishDate?: string; // YYYY-MM-DD
+  videoUrl?: string; // Link to social media / ad manager
+  editorId: string; // ID of the content team member
+  editorName: string; // Name of the content team member
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ContentKpiTargets {
+  weeklyReelsTarget: number; // Target reels per week (e.g. 3-5, default 4)
+  weeklyAdsTarget: number;   // Target video ads per week (default 3)
+}
+
 

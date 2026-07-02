@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance, AdMetric, AdKpiTargets } from "../types";
+import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance, AdMetric, AdKpiTargets, ContentProduction, ContentKpiTargets } from "../types";
 import { initialLeads, initialActivities, initialProjects, initialTeamMembers } from "../dummyData";
 import { collection, doc, getDocs, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 import { db, auth } from "../firebase";
@@ -97,9 +97,25 @@ interface CRMContextType {
   updateAdMetric: (metric: AdMetric) => void;
   deleteAdMetric: (id: string) => void;
   updateAdKpiTargets: (targets: AdKpiTargets) => void;
+  contentProductions: ContentProduction[];
+  contentKpiTargets: ContentKpiTargets;
+  addContentProduction: (content: Omit<ContentProduction, "id">) => void;
+  updateContentProduction: (content: ContentProduction) => void;
+  deleteContentProduction: (id: string) => void;
+  updateContentKpiTargets: (targets: ContentKpiTargets) => void;
 }
 
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
+
+const cleanUndefined = (obj: any): any => {
+  const newObj = { ...obj };
+  Object.keys(newObj).forEach(key => {
+    if (newObj[key] === undefined) {
+      delete newObj[key];
+    }
+  });
+  return newObj;
+};
 
 export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [leads, setLeads] = useState<Lead[]>(() => {
@@ -210,6 +226,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let unsubAttendanceConfig: (() => void) | undefined;
     let unsubAdMetrics: (() => void) | undefined;
     let unsubAdKpi: (() => void) | undefined;
+    let unsubContentProductions: (() => void) | undefined;
+    let unsubContentKpis: (() => void) | undefined;
 
     const initializeAndSubscribe = async () => {
       try {
@@ -502,6 +520,29 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }, (error) => {
         console.error("Gagal sinkronisasi settings ad_kpi_targets dari Firebase:", error);
       });
+
+      unsubContentProductions = onSnapshot(collection(db, "content_productions"), (snapshot) => {
+        const loaded = snapshot.docs.map(d => d.data() as ContentProduction);
+        loaded.sort((a, b) => new Date(b.targetDate).getTime() - new Date(a.targetDate).getTime());
+        setContentProductions(loaded);
+      }, (error) => {
+        console.error("Gagal sinkronisasi data content_productions dari Firebase:", error);
+      });
+
+      unsubContentKpis = onSnapshot(doc(db, "settings", "content_kpi_targets"), async (snapshot) => {
+        if (snapshot.exists()) {
+          setContentKpiTargets(snapshot.data() as ContentKpiTargets);
+        } else {
+          const defaultKpis: ContentKpiTargets = {
+            weeklyReelsTarget: 4,
+            weeklyAdsTarget: 3
+          };
+          await setDoc(doc(db, "settings", "content_kpi_targets"), defaultKpis);
+          setContentKpiTargets(defaultKpis);
+        }
+      }, (error) => {
+        console.error("Gagal sinkronisasi settings content_kpi_targets dari Firebase:", error);
+      });
     };
 
     initializeAndSubscribe();
@@ -519,6 +560,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (unsubAttendanceConfig) unsubAttendanceConfig();
       if (unsubAdMetrics) unsubAdMetrics();
       if (unsubAdKpi) unsubAdKpi();
+      if (unsubContentProductions) unsubContentProductions();
+      if (unsubContentKpis) unsubContentKpis();
     };
   }, []);
 
@@ -1310,6 +1353,86 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  const [contentProductions, setContentProductions] = useState<ContentProduction[]>(() => {
+    const saved = localStorage.getItem("best_crm_content_productions");
+    if (saved) return JSON.parse(saved);
+    return [];
+  });
+
+  const [contentKpiTargets, setContentKpiTargets] = useState<ContentKpiTargets>(() => {
+    const saved = localStorage.getItem("best_crm_content_kpi_targets");
+    return saved ? JSON.parse(saved) : {
+      weeklyReelsTarget: 4,
+      weeklyAdsTarget: 3
+    };
+  });
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_content_productions", JSON.stringify(contentProductions));
+  }, [contentProductions]);
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_content_kpi_targets", JSON.stringify(contentKpiTargets));
+  }, [contentKpiTargets]);
+
+  const addContentProduction = (newContent: Omit<ContentProduction, "id">) => {
+    const id = "content-" + Date.now();
+    const content: ContentProduction = {
+      ...newContent,
+      id,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    setContentProductions(prev => [content, ...prev]);
+    setDoc(doc(db, "content_productions", id), cleanUndefined(content)).catch(e => console.error(e));
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Input Produksi Konten",
+      `Membuat tugas konten baru: "${content.title}" (${content.type}, Target: ${content.targetDate})`
+    );
+  };
+
+  const updateContentProduction = (updated: ContentProduction) => {
+    const finalContent = {
+      ...updated,
+      updatedAt: new Date().toISOString()
+    };
+    setContentProductions(prev => prev.map(item => item.id === updated.id ? finalContent : item));
+    setDoc(doc(db, "content_productions", updated.id), cleanUndefined(finalContent)).catch(e => console.error(e));
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Update Produksi Konten",
+      `Memperbarui status/informasi konten "${updated.title}" menjadi ${updated.status}`
+    );
+  };
+
+  const deleteContentProduction = (id: string) => {
+    const target = contentProductions.find(item => item.id === id);
+    setContentProductions(prev => prev.filter(item => item.id !== id));
+    deleteDoc(doc(db, "content_productions", id)).catch(e => console.error(e));
+    if (target) {
+      addActivityLog(
+        currentUser?.id || "system",
+        currentUser?.name || "System",
+        "Hapus Produksi Konten",
+        `Menghapus data tugas konten "${target.title}"`
+      );
+    }
+  };
+
+  const updateContentKpiTargets = (newTargets: ContentKpiTargets) => {
+    setContentKpiTargets(newTargets);
+    setDoc(doc(db, "settings", "content_kpi_targets"), newTargets).catch(e => console.error(e));
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Update Target KPI Konten",
+      `Mengubah target KPI Konten Mingguan (Reels: ${newTargets.weeklyReelsTarget}, Ads: ${newTargets.weeklyAdsTarget})`
+    );
+  };
+
   const [attendances, setAttendances] = useState<Attendance[]>(() => {
     const saved = localStorage.getItem("best_crm_attendances");
     if (saved) return JSON.parse(saved);
@@ -1525,6 +1648,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateAdMetric,
         deleteAdMetric,
         updateAdKpiTargets,
+        contentProductions,
+        contentKpiTargets,
+        addContentProduction,
+        updateContentProduction,
+        deleteContentProduction,
+        updateContentKpiTargets,
       }}
     >
       {children}
