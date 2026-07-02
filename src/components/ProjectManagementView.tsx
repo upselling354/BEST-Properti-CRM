@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { 
   Building2, 
   MapPin, 
@@ -25,7 +25,9 @@ import {
   Search,
   Eye,
   SlidersHorizontal,
-  ChevronDown
+  ChevronDown,
+  Calculator,
+  History
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { PropertyProject } from "../types";
@@ -49,10 +51,132 @@ interface MarketingKitItem {
 }
 
 export const ProjectManagementView: React.FC = () => {
-  const { projects, addProject, deleteProject, updateProject } = useCRM();
+  const { projects, addProject, deleteProject, updateProject, currentUser } = useCRM();
 
   const [managedProjects, setManagedProjects] = useState<PropertyProject[]>(projects);
   const [showAddProjectModal, setShowAddProjectModal] = useState(false);
+
+  // Search & Filter & Sort state
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterLocation, setFilterLocation] = useState("All");
+  const [filterStatus, setFilterStatus] = useState("All");
+  const [sortBy, setSortBy] = useState("none");
+
+  // Mortgage (KPR) Simulator state
+  const [selectedKprProject, setSelectedKprProject] = useState<PropertyProject | null>(null);
+  const [kprDpPercent, setKprDpPercent] = useState(10);
+  const [kprInterestRate, setKprInterestRate] = useState(6.5);
+  const [kprTenorYears, setKprTenorYears] = useState(15);
+
+  const kprMonthlyInstallment = useMemo(() => {
+    if (!selectedKprProject) return 0;
+    const principal = selectedKprProject.priceStart - (selectedKprProject.priceStart * kprDpPercent) / 100;
+    const monthlyRate = (kprInterestRate / 100) / 12;
+    const totalMonths = kprTenorYears * 12;
+    if (monthlyRate === 0) {
+      return principal / totalMonths;
+    }
+    return (principal * monthlyRate * Math.pow(1 + monthlyRate, totalMonths)) / (Math.pow(1 + monthlyRate, totalMonths) - 1);
+  }, [selectedKprProject, kprDpPercent, kprInterestRate, kprTenorYears]);
+
+  // Stock logs state & helper
+  const [stockLogs, setStockLogs] = useState<any[]>(() => {
+    const saved = localStorage.getItem("crm_stock_update_logs");
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const addStockLog = (projectName: string, changeType: string, prevVal: number, newVal: number) => {
+    const newLog = {
+      id: "log-" + Date.now(),
+      projectName,
+      changeType,
+      prevVal,
+      newVal,
+      timestamp: new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" }),
+      updatedBy: currentUser?.name || "Anda"
+    };
+    setStockLogs(prev => {
+      const updated = [newLog, ...prev].slice(0, 100);
+      localStorage.setItem("crm_stock_update_logs", JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  // Unique list of locations dynamically extracted
+  const locations = useMemo(() => {
+    const locs = managedProjects.map(p => p.location);
+    return ["All", ...Array.from(new Set(locs))];
+  }, [managedProjects]);
+
+  // High performance filtered and sorted projects
+  const filteredProjects = useMemo(() => {
+    let result = [...managedProjects];
+
+    // Search query matching name, location, and description
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      result = result.filter(p => 
+        p.name.toLowerCase().includes(query) || 
+        p.location.toLowerCase().includes(query) || 
+        p.description.toLowerCase().includes(query)
+      );
+    }
+
+    // Location filter match
+    if (filterLocation !== "All") {
+      result = result.filter(p => p.location === filterLocation);
+    }
+
+    // Stock Status filter match
+    if (filterStatus !== "All") {
+      if (filterStatus === "Available") {
+        result = result.filter(p => p.unitAvailable > 0);
+      } else if (filterStatus === "Best Seller") {
+        result = result.filter(p => (p.unitSold / p.totalUnits) >= 0.5);
+      } else if (filterStatus === "Sold Out") {
+        result = result.filter(p => p.unitAvailable === 0);
+      }
+    }
+
+    // Sort matching order selected
+    if (sortBy === "price-asc") {
+      result.sort((a, b) => a.priceStart - b.priceStart);
+    } else if (sortBy === "price-desc") {
+      result.sort((a, b) => b.priceStart - a.priceStart);
+    } else if (sortBy === "sales-rate") {
+      result.sort((a, b) => {
+        const rateA = a.unitSold / a.totalUnits;
+        const rateB = b.unitSold / b.totalUnits;
+        return rateB - rateA;
+      });
+    } else if (sortBy === "name-asc") {
+      result.sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    return result;
+  }, [managedProjects, searchQuery, filterLocation, filterStatus, sortBy]);
+
+  // Mortgage installment annuity formula helper
+  const calculateKpr = (price: number) => {
+    const dpAmount = price * (kprDpPercent / 100);
+    const loanAmount = price - dpAmount;
+    const monthlyRate = (kprInterestRate / 100) / 12;
+    const totalMonths = kprTenorYears * 12;
+    
+    let monthlyInstallment = 0;
+    if (monthlyRate > 0) {
+      monthlyInstallment = (loanAmount * monthlyRate) / (1 - Math.pow(1 + monthlyRate, -totalMonths));
+    } else {
+      monthlyInstallment = loanAmount / totalMonths;
+    }
+    
+    return {
+      dpAmount,
+      loanAmount,
+      monthlyInstallment,
+      totalMonths
+    };
+  };
 
   // Sync state with local context updates
   useEffect(() => {
@@ -259,6 +383,10 @@ export const ProjectManagementView: React.FC = () => {
     // Dispatch onto global state & immediately adjust modal viewer scope
     updateProject(updatedProj);
     setSelectedSiteplanProject(updatedProj);
+
+    // Record stock changes log
+    const labelMap = { available: "Tersedia", booking: "Hold/Booking", sold: "Sold/Terjual" };
+    addStockLog(selectedSiteplanProject.name, `Lot ${lotId} (${labelMap[currentStatus]} -> ${labelMap[targetStatus]})`, 1, 1);
   };
 
   // Delete project confirmation state
@@ -325,6 +453,8 @@ export const ProjectManagementView: React.FC = () => {
     let available = updatedProj.unitAvailable;
     let booking = updatedProj.unitBooking;
     let sold = updatedProj.unitSold;
+    
+    const prevValue = type === 'available' ? available : type === 'booking' ? booking : sold;
 
     if (type === 'available') {
       available = dir === 'up' ? available + 1 : Math.max(0, available - 1);
@@ -336,6 +466,7 @@ export const ProjectManagementView: React.FC = () => {
 
     // Keep total units consistent
     const totalUnits = available + booking + sold;
+    const newValue = type === 'available' ? available : type === 'booking' ? booking : sold;
 
     const finalProj: PropertyProject = {
       ...updatedProj,
@@ -346,6 +477,10 @@ export const ProjectManagementView: React.FC = () => {
     };
 
     updateProject(finalProj);
+
+    // Record stock changes log
+    const labelMap = { available: "Tersedia", booking: "Hold/Booking", sold: "Sold/Terjual" };
+    addStockLog(updatedProj.name, `Stok ${labelMap[type]} (${dir === 'up' ? 'Bertambah' : 'Berkurang'})`, prevValue, newValue);
   };
 
   // Calculated overall stocks stats
@@ -402,177 +537,381 @@ export const ProjectManagementView: React.FC = () => {
           <h3 className="text-2xl font-bold font-mono mt-0.5 text-green-500">{aggregateSold}</h3>
           <p className="text-[9px] text-slate-400 mt-1">Akad kredit & lunas cash keras</p>
         </div>
+      </div>      {/* FILTER & SORT PANEL */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs space-y-4 text-left">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <span className="p-2 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-xl">
+              <SlidersHorizontal className="w-4 h-4" />
+            </span>
+            <div className="text-left">
+              <h3 className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider">
+                Filter & Urutkan Proyek
+              </h3>
+              <p className="text-[10px] text-slate-450 mt-0.5 font-semibold">
+                Saring berdasarkan lokasi, status persediaan kaveling, dan urutkan harga.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full lg:w-auto">
+            {/* Search Input */}
+            <div className="relative">
+              <span className="absolute inset-y-0 left-0 flex items-center pl-2.5 pointer-events-none text-slate-400">
+                <Search className="w-3.5 h-3.5" />
+              </span>
+              <input
+                type="text"
+                placeholder="Cari nama/lokasi proyek..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-8 pr-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-250 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </div>
+
+            {/* Location Filter */}
+            <select
+              value={filterLocation}
+              onChange={(e) => setFilterLocation(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-250 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+            >
+              <option value="All">Semua Lokasi</option>
+              {locations.map(loc => (
+                <option key={loc} value={loc}>{loc}</option>
+              ))}
+            </select>
+
+            {/* Status Filter */}
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-250 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+            >
+              <option value="All">Semua Status</option>
+              <option value="Available">Tersedia (Ready Stock)</option>
+              <option value="Best Seller">Best Seller (Terjual ≥ 50%)</option>
+              <option value="Sold Out">Sudah Habis Terjual</option>
+            </select>
+
+            {/* Sort Order */}
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-250 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+            >
+              <option value="none">Urutan Standard</option>
+              <option value="price-asc">Harga: Terendah ke Tinggi</option>
+              <option value="price-desc">Harga: Tertinggi ke Rendah</option>
+              <option value="sales-rate">Penjualan: Terbanyak / Terjual %</option>
+              <option value="name-asc">Nama Proyek: A - Z</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       {/* Bento Project Listing cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {managedProjects.map((proj, idx) => {
-          const pic = projectPhotos[idx % projectPhotos.length];
-          const percentSold = Math.round((proj.unitSold / proj.totalUnits) * 100);
+      {filteredProjects.length === 0 ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-12 rounded-2xl text-center space-y-3">
+          <AlertCircle className="w-12 h-12 text-slate-400 mx-auto animate-bounce" />
+          <h4 className="text-sm font-bold text-slate-700 dark:text-slate-300">Proyek Tidak Ditemukan</h4>
+          <p className="text-xs text-slate-450 max-w-md mx-auto leading-relaxed">Kami tidak dapat menemukan proyek properti yang cocok dengan filter atau kata kunci pencarian Anda. Silakan coba sesuaikan filter Anda.</p>
+          <button 
+            onClick={() => { setSearchQuery(""); setFilterLocation("All"); setFilterStatus("All"); setSortBy("none"); }}
+            className="px-4 py-1.5 bg-blue-800 hover:bg-blue-900 text-white rounded-lg text-xs font-bold transition-all shadow-xs"
+          >
+            Reset Semua Filter
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {filteredProjects.map((proj) => {
+            const pic = projectPhotos[managedProjects.findIndex(p => p.id === proj.id) % projectPhotos.length] || projectPhotos[0];
+            const percentSold = Math.round((proj.unitSold / proj.totalUnits) * 100);
 
-          return (
-            <div 
-              key={proj.id} 
-              className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col justify-between"
-            >
-              {/* Image Frame background */}
-              <div className="h-44 relative overflow-hidden bg-slate-900">
-                <img 
-                  src={pic} 
-                  alt={proj.name} 
-                  className="w-full h-full object-cover opacity-90 transition-transform duration-500 hover:scale-105"
-                  referrerPolicy="no-referrer"
-                />
-                
-                {/* Float Starting Price */}
-                <span className="absolute bottom-3 left-3 px-3 py-1 bg-slate-950/80 backdrop-blur-md rounded-lg text-emerald-400 font-mono text-xs font-bold border border-emerald-500/20 shadow-lg">
-                  Mulai Rp {(proj.priceStart / 1000000).toFixed(0)} Jt
-                </span>
+            return (
+              <div 
+                key={proj.id} 
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col justify-between"
+              >
+                {/* Image Frame background */}
+                <div className="h-44 relative overflow-hidden bg-slate-900">
+                  <img 
+                    src={pic} 
+                    alt={proj.name} 
+                    className="w-full h-full object-cover opacity-90 transition-transform duration-500 hover:scale-105"
+                    referrerPolicy="no-referrer"
+                  />
+                  
+                  {/* Float Starting Price */}
+                  <span className="absolute bottom-3 left-3 px-3 py-1 bg-slate-950/80 backdrop-blur-md rounded-lg text-emerald-400 font-mono text-xs font-bold border border-emerald-500/20 shadow-lg">
+                    Mulai Rp {(proj.priceStart / 1000000).toFixed(0)} Jt
+                  </span>
 
-                {/* Status percentage */}
-                <span className="absolute top-3 right-3 px-2 py-0.5 bg-blue-800 text-white font-mono text-[9px] font-bold rounded">
-                  {percentSold}% Terjual
-                </span>
-              </div>
+                  {/* Status percentage */}
+                  <span className="absolute top-3 right-3 px-2 py-0.5 bg-blue-800 text-white font-mono text-[9px] font-bold rounded">
+                    {percentSold}% Terjual
+                  </span>
+                </div>
 
-              {/* Info Detail block */}
-              <div className="p-4 flex-1 flex flex-col justify-between space-y-4">
-                
-                {/* Title and descriptions */}
-                <div className="space-y-1">
-                  <div className="flex items-start justify-between">
-                    <h4 className="font-bold text-slate-900 dark:text-slate-100 text-sm tracking-tight">{proj.name}</h4>
+                {/* Info Detail block */}
+                <div className="p-4 flex-1 flex flex-col justify-between space-y-4">
+                  
+                  {/* Title and descriptions */}
+                  <div className="space-y-1">
+                    <div className="flex items-start justify-between">
+                      <h4 className="font-bold text-slate-900 dark:text-slate-100 text-sm tracking-tight">{proj.name}</h4>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteConfirmation({
+                          isOpen: true,
+                          projectId: proj.id,
+                          projectName: proj.name
+                        })}
+                        className="p-1 text-slate-400 hover:text-red-500 hover:bg-slate-150 dark:hover:bg-slate-800 rounded transition-colors shrink-0"
+                        title="Hapus Project"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-slate-400 flex items-center gap-1 font-semibold">
+                      <MapPin className="w-3 h-3 text-red-500 shrink-0" />
+                      {proj.location}
+                    </p>
+                    <p className="text-[10.5px] text-slate-500 dark:text-slate-405 leading-relaxed italic line-clamp-2 pt-1">
+                      "{proj.description}"
+                    </p>
+                  </div>
+
+                  {/* Segmented Stock Distribution bar */}
+                  <div className="space-y-1.5 pt-1 text-left">
+                    <div className="flex justify-between text-[8px] font-extrabold text-slate-400 uppercase tracking-widest">
+                      <span>Peta Proporsi Stok</span>
+                      <span className="font-mono text-[9.5px] text-slate-500 font-extrabold">{percentSold}% Terjual</span>
+                    </div>
+                    <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex shadow-inner">
+                      {proj.unitSold > 0 && (
+                        <div 
+                          style={{ width: `${(proj.unitSold / proj.totalUnits) * 100}%` }}
+                          className="bg-rose-500 h-full transition-all duration-300 border-r border-white/10"
+                          title={`Terjual: ${proj.unitSold} unit`}
+                        />
+                      )}
+                      {proj.unitBooking > 0 && (
+                        <div 
+                          style={{ width: `${(proj.unitBooking / proj.totalUnits) * 100}%` }}
+                          className="bg-amber-500 h-full transition-all duration-300 border-r border-white/10 animate-pulse"
+                          title={`Booking Hold: ${proj.unitBooking} unit`}
+                        />
+                      )}
+                      {proj.unitAvailable > 0 && (
+                        <div 
+                          style={{ width: `${(proj.unitAvailable / proj.totalUnits) * 100}%` }}
+                          className="bg-emerald-500 h-full transition-all duration-300"
+                          title={`Tersedia: ${proj.unitAvailable} unit`}
+                        />
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between text-[8px] font-bold text-slate-400 uppercase tracking-tight">
+                      <span className="flex items-center gap-0.5"><span className="w-1.5 h-1.5 rounded-full bg-rose-500" /> Akad ({proj.unitSold})</span>
+                      <span className="flex items-center gap-0.5"><span className="w-1.5 h-1.5 rounded-full bg-amber-500" /> Hold ({proj.unitBooking})</span>
+                      <span className="flex items-center gap-0.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Ready ({proj.unitAvailable})</span>
+                    </div>
+                  </div>
+
+                  {/* Micro Stock Progress meters with Clickable Triggers */}
+                  <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <h5 className="text-[10px] text-slate-400 uppercase font-extrabold tracking-wider mb-2 block text-left">Manajemen Stock Kaveling</h5>
+                    
+                    {/* Stock counter 1: Available */}
+                    <div className="flex items-center justify-between text-xs font-medium">
+                      <span className="text-slate-600 dark:text-slate-400">Available Stock</span>
+                      <div className="flex items-center gap-2 font-bold font-mono text-slate-850 dark:text-slate-200">
+                        <button 
+                          onClick={() => adjustStock(proj.id, 'available', 'down')}
+                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 hover:text-blue-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          title="Kurangi Stock"
+                        >-</button>
+                        <span className="w-7 text-center">{proj.unitAvailable}</span>
+                        <button 
+                          onClick={() => adjustStock(proj.id, 'available', 'up')}
+                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 hover:text-blue-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          title="Tambah Stock"
+                        >+</button>
+                      </div>
+                    </div>
+
+                    {/* Stock counter 2: Booking */}
+                    <div className="flex items-center justify-between text-xs font-medium">
+                      <span className="text-slate-600 dark:text-slate-400">Booking Hold (UTJ)</span>
+                      <div className="flex items-center gap-2 font-bold font-mono text-slate-850 dark:text-slate-200">
+                        <button 
+                          onClick={() => adjustStock(proj.id, 'booking', 'down')}
+                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-orange-100 hover:text-orange-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          title="Kurangi Booking"
+                        >-</button>
+                        <span className="w-7 text-center">{proj.unitBooking}</span>
+                        <button 
+                          onClick={() => adjustStock(proj.id, 'booking', 'up')}
+                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-orange-100 hover:text-orange-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          title="Tambah Booking"
+                        >+</button>
+                      </div>
+                    </div>
+
+                    {/* Stock counter 3: Sold */}
+                    <div className="flex items-center justify-between text-xs font-medium">
+                      <span className="text-slate-600 dark:text-slate-400">Sold Out (Akad/Lunas)</span>
+                      <div className="flex items-center gap-2 font-bold font-mono text-slate-850 dark:text-slate-200">
+                        <button 
+                          onClick={() => adjustStock(proj.id, 'sold', 'down')}
+                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-green-150 hover:text-green-650 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          title="Kurangi Terjual"
+                        >-</button>
+                        <span className="w-7 text-center">{proj.unitSold}</span>
+                        <button 
+                          onClick={() => adjustStock(proj.id, 'sold', 'up')}
+                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-green-150 hover:text-green-650 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          title="Tambah Terjual"
+                        >+</button>
+                      </div>
+                    </div>
+
+                  </div>
+
+                  {/* Sub-units types list details */}
+                  <div className="p-2.5 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-150 dark:border-slate-800 text-[10.5px]">
+                    <span className="block font-bold text-slate-400 uppercase tracking-widest text-[9px] mb-1 text-left">Pilihan Tipe Unit:</span>
+                    <div className="flex flex-wrap gap-1">
+                      {proj.typeUnits.map((type, i) => (
+                        <span key={i} className="px-2 py-0.5 bg-white dark:bg-slate-900 rounded font-semibold text-slate-600 dark:text-slate-350 shadow-[0_1px_2px_rgba(0,0,0,0.05)] border border-slate-200/40 dark:border-slate-800/40">{type}</span>
+                      ))}
+                    </div>
+
+                    {/* Dynamic interactive Siteplan trigger */}
                     <button
                       type="button"
-                      onClick={() => setDeleteConfirmation({
-                        isOpen: true,
-                        projectId: proj.id,
-                        projectName: proj.name
-                      })}
-                      className="p-1 text-slate-400 hover:text-red-500 hover:bg-slate-150 dark:hover:bg-slate-800 rounded transition-colors shrink-0"
-                      title="Hapus Project"
+                      onClick={() => {
+                        setSelectedSiteplanProject(proj);
+                        setSelectedSiteplanLot(null);
+                      }}
+                      className="w-full mt-2.5 py-2 px-3 bg-red-500/10 hover:bg-red-550/20 border border-red-500/25 text-rose-600 dark:text-rose-400 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all cursor-pointer shadow-xs"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Map className="w-3.5 h-3.5 text-rose-500 animate-pulse shrink-0" />
+                      <span>🗺️ Lihat Siteplan & Peta Kaveling</span>
+                    </button>
+
+                    {/* Dynamic KPR Simulator trigger */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedKprProject(proj);
+                        setKprDpPercent(10);
+                        setKprInterestRate(6.5);
+                        setKprTenorYears(15);
+                      }}
+                      className="w-full mt-2 py-2 px-3 bg-emerald-500/10 hover:bg-emerald-555/20 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all cursor-pointer shadow-xs"
+                    >
+                      <DollarSign className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      <span>🧮 Simulasi KPR & Estimasi Angsuran</span>
                     </button>
                   </div>
-                  <p className="text-[10px] text-slate-400 flex items-center gap-1 font-semibold">
-                    <MapPin className="w-3 h-3 text-red-500 shrink-0" />
-                    {proj.location}
-                  </p>
-                  <p className="text-[10.5px] text-slate-500 dark:text-slate-405 leading-relaxed italic line-clamp-2 pt-1">
-                    "{proj.description}"
-                  </p>
-                </div>
-
-                {/* Micro Stock Progress meters with Clickable Triggers */}
-                <div className="space-y-2.5 pt-3.5 border-t border-slate-100 dark:border-slate-800">
-                  <h5 className="text-[10px] text-slate-400 uppercase font-extrabold tracking-wider mb-2.5 block">Manajemen Stock Kaveling</h5>
-                  
-                  {/* Stock counter 1: Available */}
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span className="text-slate-600 dark:text-slate-400">Available Stock</span>
-                    <div className="flex items-center gap-2 font-bold font-mono text-slate-850 dark:text-slate-200">
-                      <button 
-                        onClick={() => adjustStock(proj.id, 'available', 'down')}
-                        className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 hover:text-blue-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer"
-                        title="Kurangi Stock"
-                      >-</button>
-                      <span className="w-7 text-center">{proj.unitAvailable}</span>
-                      <button 
-                        onClick={() => adjustStock(proj.id, 'available', 'up')}
-                        className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 hover:text-blue-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer"
-                        title="Tambah Stock"
-                      >+</button>
-                    </div>
-                  </div>
-
-                  {/* Stock counter 2: Booking */}
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span className="text-slate-600 dark:text-slate-400">Booking Hold (UTJ)</span>
-                    <div className="flex items-center gap-2 font-bold font-mono text-slate-850 dark:text-slate-200">
-                      <button 
-                        onClick={() => adjustStock(proj.id, 'booking', 'down')}
-                        className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-orange-100 hover:text-orange-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer"
-                        title="Kurangi Booking"
-                      >-</button>
-                      <span className="w-7 text-center">{proj.unitBooking}</span>
-                      <button 
-                        onClick={() => adjustStock(proj.id, 'booking', 'up')}
-                        className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-orange-100 hover:text-orange-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer"
-                        title="Tambah Booking"
-                      >+</button>
-                    </div>
-                  </div>
-
-                  {/* Stock counter 3: Sold */}
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span className="text-slate-600 dark:text-slate-400">Sold Out (Akad/Lunas)</span>
-                    <div className="flex items-center gap-2 font-bold font-mono text-slate-850 dark:text-slate-200">
-                      <button 
-                        onClick={() => adjustStock(proj.id, 'sold', 'down')}
-                        className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-green-150 hover:text-green-650 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer"
-                        title="Kurangi Terjual"
-                      >-</button>
-                      <span className="w-7 text-center">{proj.unitSold}</span>
-                      <button 
-                        onClick={() => adjustStock(proj.id, 'sold', 'up')}
-                        className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-green-150 hover:text-green-650 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer"
-                        title="Tambah Terjual"
-                      >+</button>
-                    </div>
-                  </div>
 
                 </div>
 
-                {/* Sub-units types list details */}
-                <div className="p-2.5 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-150 dark:border-slate-800 text-[10.5px]">
-                  <span className="block font-bold text-slate-400 uppercase tracking-widest text-[9px] mb-1">Pilihan Tipe Unit:</span>
-                  <div className="flex flex-wrap gap-1">
-                    {proj.typeUnits.map((type, i) => (
-                      <span key={i} className="px-2 py-0.5 bg-white dark:bg-slate-900 rounded font-semibold text-slate-600 dark:text-slate-350 shadow-[0_1px_2px_rgba(0,0,0,0.05)] border border-slate-200/40 dark:border-slate-800/40">{type}</span>
-                    ))}
-                  </div>
-
-                  {/* Dynamic interactive Siteplan trigger */}
+                {/* Marketing Kit File Downloads panel */}
+                <div className="p-3 bg-slate-50 dark:bg-slate-950/40 border-t border-slate-100 dark:border-slate-800 flex gap-2 shrink-0">
                   <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedSiteplanProject(proj);
-                      setSelectedSiteplanLot(null);
-                    }}
-                    className="w-full mt-2.5 py-2 px-3 bg-red-500/10 hover:bg-red-550/20 border border-red-500/25 text-rose-600 dark:text-rose-400 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all cursor-pointer shadow-xs"
+                    onClick={() => setSelectedPriceListProject(proj)}
+                    className="flex-1 py-2 px-2.5 bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-800 text-[10px] font-bold rounded-lg hover:bg-slate-100 dark:hover:bg-slate-850 text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
                   >
-                    <Map className="w-3.5 h-3.5 text-rose-500 animate-pulse shrink-0" />
-                    <span>🗺️ Lihat Siteplan & Peta Kaveling</span>
+                    <FileText className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                    <span>Price List PDF</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setSelectedMarketingKitProject(proj);
+                      setActiveMarketingKitTab("Flyer");
+                    }}
+                    className="flex-1 py-2 px-2.5 bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-800 text-[10px] font-bold rounded-lg hover:bg-slate-100 dark:hover:bg-slate-850 text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                    <span>Marketing Kit</span>
                   </button>
                 </div>
 
               </div>
+            );
+          })}
+        </div>
+      )}
 
-              {/* Marketing Kit File Downloads panel */}
-              <div className="p-3 bg-slate-50 dark:bg-slate-950/40 border-t border-slate-100 dark:border-slate-800 flex gap-2 shrink-0">
-                <button
-                  onClick={() => setSelectedPriceListProject(proj)}
-                  className="flex-1 py-2 px-2.5 bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-800 text-[10px] font-bold rounded-lg hover:bg-slate-100 dark:hover:bg-slate-850 text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <FileText className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                  <span>Price List PDF</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setSelectedMarketingKitProject(proj);
-                    setActiveMarketingKitTab("Flyer");
-                  }}
-                  className="flex-1 py-2 px-2.5 bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-800 text-[10px] font-bold rounded-lg hover:bg-slate-100 dark:hover:bg-slate-850 text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <ImageIcon className="w-3.5 h-3.5 text-orange-500 shrink-0" />
-                  <span>Marketing Kit</span>
-                </button>
-              </div>
-
+      {/* STOCK UPDATE ACTIVITY LOGS */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm p-5 text-left">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4 mb-4">
+          <div className="flex items-center gap-2">
+            <span className="p-2.5 bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 rounded-xl">
+              <History className="w-5 h-5" />
+            </span>
+            <div>
+              <h3 className="text-sm font-bold text-slate-950 dark:text-slate-100 tracking-tight">
+                Log Aktivitas Pemutakhiran Stok Kaveling
+              </h3>
+              <p className="text-[10px] text-slate-500 font-semibold mt-0.5">
+                Mutasi real-time persediaan unit kaveling di seluruh cabang proyek perumahan.
+              </p>
             </div>
-          );
-        })}
+          </div>
+          
+          <button
+            onClick={() => setStockLogs([])}
+            className="px-3 py-1.5 bg-slate-50 hover:bg-red-50 hover:text-red-600 dark:bg-slate-950 border border-slate-250 dark:border-slate-850 rounded-lg text-[10px] font-bold text-slate-500 transition-all cursor-pointer"
+          >
+            Bersihkan Riwayat Log
+          </button>
+        </div>
+
+        {stockLogs.length === 0 ? (
+          <div className="py-8 text-center text-slate-450 text-xs font-medium space-y-1">
+            <p>Belum ada aktivitas mutasi stok kaveling.</p>
+            <p className="text-[10px] text-slate-400 font-normal">Aktivitas penambahan atau pengurangan stok kaveling akan tercatat secara instan di sini.</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-100 dark:border-slate-800 text-[10px] text-slate-400 uppercase tracking-widest font-black">
+                  <th className="py-2.5 px-3">Tanggal & Waktu</th>
+                  <th className="py-2.5 px-3">Proyek Properti</th>
+                  <th className="py-2.5 px-3">Jenis Mutasi</th>
+                  <th className="py-2.5 px-3 text-center">Sebelum</th>
+                  <th className="py-2.5 px-3 text-center">Sesudah</th>
+                  <th className="py-2.5 px-3">Pengguna / Sales</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-medium">
+                {stockLogs.map((log) => (
+                  <tr key={log.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-950/20 transition-colors">
+                    <td className="py-2.5 px-3 font-mono text-[10px] text-slate-450 font-bold">{log.timestamp}</td>
+                    <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200 font-bold">{log.projectName}</td>
+                    <td className="py-2.5 px-3">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400">
+                        {log.action}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-center font-mono text-slate-450 font-bold">{log.prevValue}</td>
+                    <td className="py-2.5 px-3 text-center font-mono text-blue-600 dark:text-blue-400 font-black">{log.newValue}</td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                      <span className="w-4 h-4 rounded-full bg-slate-250 dark:bg-slate-750 flex items-center justify-center text-[8px] text-slate-700 dark:text-slate-200">
+                        {log.user.charAt(0).toUpperCase()}
+                      </span>
+                      <span>{log.user}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* MODAL: DAFTAR PROYEK BARU */}
@@ -1233,6 +1572,158 @@ export const ProjectManagementView: React.FC = () => {
                 className="px-5 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-lg text-xs"
               >
                 Tutup Siteplan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* INTERACTIVE MORTGAGE (KPR) SIMULATOR MODAL */}
+      {selectedKprProject && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 text-left font-sans">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <DollarSign className="w-5 h-5 text-emerald-400" /> 
+                Simulasi KPR & Angsuran Bulanan
+              </h3>
+              <button 
+                onClick={() => setSelectedKprProject(null)} 
+                className="hover:bg-slate-800 p-1.5 rounded-lg text-slate-400 hover:text-white transition-colors"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-150 dark:border-slate-800 space-y-1">
+                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Proyek Acuan & Harga Mulai</span>
+                <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">{selectedKprProject.name}</h4>
+                <p className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                  Harga Unit: Rp {(selectedKprProject.priceStart).toLocaleString("id-ID")}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* DP Percent Input */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-extrabold uppercase text-slate-500 block">
+                    Uang Muka / DP (%): <span className="font-mono text-xs text-blue-600">{kprDpPercent}%</span>
+                  </label>
+                  <input
+                    type="range"
+                    min="5"
+                    max="50"
+                    step="5"
+                    value={kprDpPercent}
+                    onChange={(e) => setKprDpPercent(parseInt(e.target.value))}
+                    className="w-full accent-blue-600 cursor-pointer h-1.5 bg-slate-150 rounded-lg"
+                  />
+                  <div className="text-[10px] text-slate-450 font-bold">
+                    Nominal DP: <span className="font-mono text-slate-700 dark:text-slate-300 font-bold">Rp {((selectedKprProject.priceStart * kprDpPercent) / 100).toLocaleString("id-ID")}</span>
+                  </div>
+                </div>
+
+                {/* Suku Bunga Input */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-extrabold uppercase text-slate-500 block">
+                    Suku Bunga Efektif (%): <span className="font-mono text-xs text-blue-600">{kprInterestRate}%</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="20"
+                    step="0.1"
+                    value={kprInterestRate}
+                    onChange={(e) => setKprInterestRate(parseFloat(e.target.value) || 0)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-bold font-mono focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                  <span className="text-[9px] text-slate-400 font-semibold block">Suku bunga tahunan fixed per tahun</span>
+                </div>
+
+                {/* Tenor Years Input */}
+                <div className="space-y-1 sm:col-span-2">
+                  <label className="text-[10px] font-extrabold uppercase text-slate-500 block">
+                    Jangka Waktu / Tenor KPR: <span className="font-mono text-xs text-blue-600">{kprTenorYears} Tahun</span>
+                  </label>
+                  <input
+                    type="range"
+                    min="5"
+                    max="30"
+                    step="5"
+                    value={kprTenorYears}
+                    onChange={(e) => setKprTenorYears(parseInt(e.target.value))}
+                    className="w-full accent-blue-600 cursor-pointer h-1.5 bg-slate-150 rounded-lg"
+                  />
+                  <div className="flex justify-between text-[9px] text-slate-400 font-bold">
+                    <span>5 Thn</span>
+                    <span>10 Thn</span>
+                    <span>15 Thn</span>
+                    <span>20 Thn</span>
+                    <span>25 Thn</span>
+                    <span>30 Thn</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* SIMULATION RESULTS */}
+              <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl space-y-3.5">
+                <div className="flex items-center gap-1.5 border-b border-emerald-500/10 pb-2">
+                  <Calculator className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">Hasil Perhitungan Estimasi</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <span className="text-[9px] text-slate-400 uppercase font-black block tracking-wider">Pokok Pinjaman KPR</span>
+                    <span className="text-sm font-bold text-slate-800 dark:text-slate-100 font-mono">
+                      Rp {(selectedKprProject.priceStart - (selectedKprProject.priceStart * kprDpPercent) / 100).toLocaleString("id-ID")}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[9px] text-slate-400 uppercase font-black block tracking-wider">Uang Muka (DP)</span>
+                    <span className="text-sm font-bold text-slate-850 dark:text-slate-200 font-mono">
+                      Rp {((selectedKprProject.priceStart * kprDpPercent) / 100).toLocaleString("id-ID")}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-emerald-500/10 flex justify-between items-center">
+                  <div className="text-left">
+                    <span className="text-[9.5px] text-emerald-700 dark:text-emerald-400 uppercase font-black block tracking-wider">Estimasi Angsuran / Bulan</span>
+                    <span className="text-[10px] text-slate-450 font-medium">Sistem bunga anuitas efektif</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-lg font-black text-emerald-600 dark:text-emerald-400 font-mono">
+                      Rp {Math.round(kprMonthlyInstallment).toLocaleString("id-ID")}
+                    </span>
+                    <span className="text-[8px] text-slate-400 font-black uppercase tracking-widest block">/ Bulan flat</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="text-[9.5px] text-slate-450 leading-relaxed italic bg-slate-50 dark:bg-slate-950/40 p-2.5 rounded-lg border border-slate-150 dark:border-slate-800">
+                *Catatan: Hasil perhitungan di atas hanyalah estimasi simulasi awal kpr. Suku bunga riil di lapangan dapat berubah sewaktu-waktu mengikuti kebijakan masing-masing Bank penyedia KPR.
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-950/40 border-t border-slate-150 dark:border-slate-800 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedKprProject(null)}
+                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-750 dark:text-slate-350 text-xs font-bold rounded-lg cursor-pointer"
+              >
+                Tutup Simulasi
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  alert(`Hasil Simulasi KPR: Estimasi angsuran Rp ${Math.round(kprMonthlyInstallment).toLocaleString("id-ID")}/bulan selama ${kprTenorYears} tahun berhasil disimpan.`);
+                  setSelectedKprProject(null);
+                }}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg cursor-pointer flex items-center gap-1.5 shadow-sm shadow-emerald-500/10"
+              >
+                Simpan Hasil Simulasi
               </button>
             </div>
           </div>
