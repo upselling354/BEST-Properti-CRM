@@ -1281,14 +1281,14 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
       {/* MODAL: DAFTAR LEAD BARU (ADD MODAL) */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl w-full max-w-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl w-full max-w-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[calc(100vh-2rem)] my-auto overflow-hidden">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
               <h3 className="text-sm font-bold flex items-center gap-1.5"><PlusCircle className="w-5 h-5 text-orange-500" /> Daftarkan Prospek Lead Properti Baru</h3>
               <button onClick={() => setShowAddModal(false)} className="hover:bg-slate-850 p-1 rounded"><X className="w-4 h-4 text-white" /></button>
             </div>
             
-            <form onSubmit={handleCreateLeadSubmit} className="p-5 space-y-4">
+            <form onSubmit={handleCreateLeadSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
               {/* Quick instructions indicator */}
               <div className="p-3 bg-blue-500/5 border border-blue-500/10 rounded-xl text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
                 <span>⚡ <strong>Mode Input Cepat:</strong> Cukup isi 3 kolom wajib di bawah ini untuk mendaftar instant dalam 5 detik!</span>
@@ -1521,14 +1521,14 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
       {/* MODAL: EDIT LEAD (MODIFICATION MODAL) */}
       {showEditModal && leadToEdit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl w-full max-w-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl w-full max-w-2xl border border-slate-200 dark:border-slate-800 flex flex-col max-h-[calc(100vh-2rem)] my-auto overflow-hidden">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
               <h3 className="text-sm font-bold flex items-center gap-1.5"><SlidersHorizontal className="w-4 h-4 text-orange-400" /> Kustomisasi Detail Prospek</h3>
               <button onClick={() => setShowEditModal(false)} className="hover:bg-slate-850 p-1 rounded"><X className="w-4 h-4 text-white" /></button>
             </div>
             
-            <form onSubmit={handleEditLeadSubmit} className="p-5 space-y-4">
+            <form onSubmit={handleEditLeadSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 
                 {/* Nama Prospek */}
