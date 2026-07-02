@@ -43,12 +43,14 @@ export const AttendanceView: React.FC = () => {
     a => !["att-1", "att-2", "att-3", "att-4", "att-5"].includes(a.id)
   );
 
-  const attendances = currentUser?.role === "Sales"
-    ? realMasterAttendances.filter(a => a.salesId === currentUser.id)
+  const isManagement = !!(currentUser && ["Admin", "Manager", "Owner"].includes(currentUser.role));
+
+  const attendances = !isManagement
+    ? realMasterAttendances.filter(a => a.salesId === currentUser?.id)
     : realMasterAttendances;
 
-  const teamMembers = currentUser?.role === "Sales"
-    ? masterTeamMembers.filter(t => t.id === currentUser.id)
+  const teamMembers = !isManagement
+    ? masterTeamMembers.filter(t => t.id === currentUser?.id)
     : masterTeamMembers;
 
   // --- Real-time Local Date and Clock state ---
@@ -222,7 +224,7 @@ export const AttendanceView: React.FC = () => {
   const hasCheckedOutToday = !!(todayRecord?.checkOutTime);
 
   // --- Calculations for Dashboard ---
-  const salesStaff = teamMembers.filter(m => m.role === "Sales" && !m.isDeleted);
+  const salesStaff = teamMembers.filter(m => ["Sales", "CS", "Marketing"].includes(m.role) && !m.isDeleted);
   const totalSalesCount = salesStaff.length || 2; 
   
   const attendancesToday = attendances.filter(att => att.tanggal === todayStr);
@@ -314,7 +316,6 @@ export const AttendanceView: React.FC = () => {
   });
 
   // Allowed to register/log leaves
-  const isManagement = currentUser?.role === "Owner" || currentUser?.role === "Manager" || currentUser?.role === "Admin";
 
   return (
     <div className="space-y-4 sm:space-y-6" id="view-absensi-sales">
