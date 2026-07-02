@@ -51,6 +51,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
 
   const [showChartSettings, setShowChartSettings] = useState(false);
 
+  const isAuthorizedToEditChart = !!(currentUser && ["Admin", "Owner", "Manager"].includes(currentUser.role));
+
   // Sync to local storage
   useEffect(() => {
     localStorage.setItem("best_crm_running_month", runningMonth.toString());
@@ -532,19 +534,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
               <p className="text-[10px] text-slate-400">Peta perbandingan target vs realisasi unit yang sukses hand-over</p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setShowChartSettings(!showChartSettings)}
-                className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
-                  showChartSettings
-                    ? "bg-orange-500 text-white border-orange-500 shadow-xs"
-                    : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900"
-                }`}
-                title="Atur Bulan Berjalan & Target"
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span>Atur Target & Bulan</span>
-              </button>
+              {isAuthorizedToEditChart && (
+                <button
+                  type="button"
+                  onClick={() => setShowChartSettings(!showChartSettings)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                    showChartSettings
+                      ? "bg-orange-500 text-white border-orange-500 shadow-xs"
+                      : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900"
+                  }`}
+                  title="Atur Bulan Berjalan & Target"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  <span>Atur Target & Bulan</span>
+                </button>
+              )}
               <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold px-2 py-1.5 rounded">
                 Sumbu X: Bulan
               </span>
@@ -555,7 +559,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
           </div>
 
           {/* Chart Settings Form */}
-          {showChartSettings && (
+          {isAuthorizedToEditChart && showChartSettings && (
             <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 mb-4 space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Select Running Month */}
