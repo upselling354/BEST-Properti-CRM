@@ -13,7 +13,9 @@ import {
   AlertCircle,
   Zap,
   Settings,
-  Sliders
+  Sliders,
+  Database,
+  Sparkles
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { 
@@ -37,7 +39,7 @@ interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelectedLead, onSelectLead }) => {
-  const { leads, currentFilterProject, setFilterProject, projects, teamMembers, currentUser } = useCRM();
+  const { leads, currentFilterProject, setFilterProject, projects, teamMembers, currentUser, cleanUpLeadSources } = useCRM();
 
   const [runningMonth, setRunningMonth] = useState<number>(() => {
     const saved = localStorage.getItem("best_crm_running_month");
@@ -90,18 +92,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
   const totalOmzet = (bookingLeads * 15000000) + (closingLeads * 700000000);
 
   // 3. Prepare Chart Data for Lead Sources
-  const sourceList = ["Meta Ads Facebook", "Hunter Instagram", "Hunter TikTok", "Affiliate Agen", "Referral Client", "Stand Event Mall"];
-  const sourceColors = {
+  const sourceColors: { [key: string]: string } = {
     "Meta Ads Facebook": "#1E3A8A", // Navy Blue
     "Hunter Instagram": "#F97316", // Orange
     "Hunter TikTok": "#000000",    // Black
     "Affiliate Agen": "#8B5CF6",   // Purple
     "Referral Client": "#10B981",  // Green
     "Stand Event Mall": "#FACC15", // Yellow
+    "Lain-lain": "#94A3B8",        // Gray
   };
-  
-  const leadSourceData = sourceList.map(src => {
-    const count = filteredLeads.filter(l => l.sumberLeads === src).length;
+
+  const getSourceColor = (name: string, index: number) => {
+    if (sourceColors[name]) return sourceColors[name];
+    const customPalette = [
+      "#06B6D4", // Cyan
+      "#EC4899", // Pink
+      "#14B8A6", // Teal
+      "#3B82F6", // Blue
+      "#EF4444", // Red
+      "#84CC16", // Lime
+      "#EAB308", // Yellow
+      "#6366F1"  // Indigo
+    ];
+    return customPalette[index % customPalette.length];
+  };
+
+  const uniqueSources = Array.from(
+    new Set(filteredLeads.map(l => (l.sumberLeads && l.sumberLeads.trim()) ? l.sumberLeads.trim() : "Lain-lain"))
+  );
+
+  const leadSourceData = uniqueSources.map(src => {
+    const count = filteredLeads.filter(l => {
+      const s = (l.sumberLeads && l.sumberLeads.trim()) ? l.sumberLeads.trim() : "Lain-lain";
+      return s === src;
+    }).length;
     return { name: src, value: count };
   }).filter(item => item.value > 0);
 
@@ -678,7 +702,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
               </div>
 
               {/* Reset button */}
-              <div className="flex justify-end pt-1">
+              <div className="flex justify-between items-center pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => {
@@ -692,6 +716,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
                   className="px-2.5 py-1.5 text-[10px] text-rose-500 hover:text-white hover:bg-rose-500 rounded-lg font-bold transition-all cursor-pointer border border-rose-500/20"
                 >
                   Reset ke Setelan Default
+                </button>
+              </div>
+
+              {/* Maintenance & Lead Source Standardization Utility */}
+              <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-blue-50/20 dark:bg-slate-900/40 p-4 rounded-xl border border-blue-100/50 dark:border-slate-800">
+                <div className="space-y-1">
+                  <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase font-mono tracking-wider flex items-center gap-1.5">
+                    <Database className="w-3.5 h-3.5" />
+                    <span>Pemeliharaan Database & Standardisasi Leads</span>
+                  </span>
+                  <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-relaxed max-w-2xl">
+                    Terdapat perbedaan format nama sumber leads dari data impor? Klik tombol di samping untuk menstandardisasi & merapikan data lama secara real-time di database (misal: 'DM IG' ➜ 'Hunter Instagram').
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (window.confirm("Sistem akan memindai seluruh data Leads dan merapikan penamaan sumber leads (contoh: 'DM IG' -> 'Hunter Instagram', 'Facebook Ads' -> 'Meta Ads Facebook'). Lanjutkan?")) {
+                      try {
+                        const cleanedCount = await cleanUpLeadSources();
+                        alert(`Sukses! Sebanyak ${cleanedCount} data lead berhasil distandardisasi. Grafik sumber leads Anda sekarang sudah rapi dan akurat!`);
+                      } catch (err) {
+                        console.error("Gagal melakukan standardisasi:", err);
+                        alert("Terjadi kesalahan sistem saat membersihkan database.");
+                      }
+                    }
+                  }}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-750 text-white rounded-xl text-xs font-bold shadow-md shadow-blue-900/10 hover:scale-102 cursor-pointer transition-all flex items-center justify-center gap-1.5 self-start sm:self-center shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Bersihkan & Rapikan Data</span>
                 </button>
               </div>
             </div>
@@ -766,7 +821,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
                   {finalLeadSourceData.map((entry, index) => (
                     <Cell 
                       key={`cell-${index}`} 
-                      fill={sourceColors[entry.name as keyof typeof sourceColors] || "#3B82F6"} 
+                      fill={getSourceColor(entry.name as string, index)} 
                     />
                   ))}
                 </Pie>
@@ -789,8 +844,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
 
           {/* Source legends list with instant percentages */}
           <div className="grid grid-cols-2 gap-2 mt-4 pt-4 border-t border-slate-100 dark:border-slate-800">
-            {finalLeadSourceData.map((entry) => {
-              const bgC = sourceColors[entry.name as keyof typeof sourceColors] || "#3498db";
+            {finalLeadSourceData.map((entry, index) => {
+              const bgC = getSourceColor(entry.name as string, index);
               const percentage = totalLeads > 0 ? ((entry.value / totalLeads) * 100).toFixed(1) : "0";
               return (
                 <div key={entry.name} className="p-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-800/50 flex flex-col justify-between">

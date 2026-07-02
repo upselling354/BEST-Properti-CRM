@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Lead, LeadStatus } from "../types";
+import { standardizeSumberLeads } from "../utils/leadStandardizer";
 
 interface ImportLeadsModalProps {
   isOpen: boolean;
@@ -303,7 +304,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
       const typeMinat = typeInput || defaultTypesList[0];
 
       const sumberInput = getFileCellValue("sumberLeads");
-      const sumberLeads = sumberInput || "Canvasing";
+      const sumberLeads = standardizeSumberLeads(sumberInput || "Canvasing");
 
       const kategoriInput = getFileCellValue("kategoriLeads");
       const kategoriLeads = (kategoriInput === "Database Baru" || kategoriInput === "Database Lama" || kategoriInput === "Walk-In" || kategoriInput === "Event") 

@@ -9,6 +9,7 @@ import {
   signOut, 
   onAuthStateChanged 
 } from "firebase/auth";
+import { standardizeSumberLeads } from "../utils/leadStandardizer";
 
 interface CRMContextType {
   leads: Lead[];
@@ -107,6 +108,7 @@ interface CRMContextType {
   addKPR: (kpr: Omit<KPRMonitoring, "id">) => void;
   updateKPR: (kpr: KPRMonitoring) => void;
   deleteKPR: (id: string) => void;
+  cleanUpLeadSources: () => Promise<number>;
 }
 
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
@@ -1505,6 +1507,41 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const cleanUpLeadSources = async (): Promise<number> => {
+    let updatedCount = 0;
+    const batchUpdates: Promise<void>[] = [];
+    
+    const updatedLeads = leads.map((lead) => {
+      const standard = standardizeSumberLeads(lead.sumberLeads);
+      if (standard !== lead.sumberLeads) {
+        updatedCount++;
+        const finalLead = { ...lead, sumberLeads: standard, updatedAt: new Date().toISOString() };
+        batchUpdates.push(
+          setDoc(doc(db, "leads", lead.id), finalLead).catch((e) =>
+            console.error("Gagal membersihkan data lead ID " + lead.id, e)
+          )
+        );
+        return finalLead;
+      }
+      return lead;
+    });
+
+    if (updatedCount > 0) {
+      setLeads(updatedLeads);
+      localStorage.setItem("best_crm_leads", JSON.stringify(updatedLeads));
+      await Promise.all(batchUpdates);
+      
+      addActivityLog(
+        currentUser?.id || "system",
+        currentUser?.name || "System",
+        "Data Cleaning",
+        `Membersihkan & merapikan database sumber leads. Total data disesuaikan: ${updatedCount} leads.`
+      );
+    }
+    
+    return updatedCount;
+  };
+
   const [attendances, setAttendances] = useState<Attendance[]>(() => {
     const saved = localStorage.getItem("best_crm_attendances");
     if (saved) return JSON.parse(saved);
@@ -1730,6 +1767,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addKPR,
         updateKPR,
         deleteKPR,
+        cleanUpLeadSources,
       }}
     >
       {children}
