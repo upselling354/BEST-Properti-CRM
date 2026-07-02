@@ -131,6 +131,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [filterCampaignName, setFilterCampaignName] = useState<string>("All");
   const [filterPlatform, setFilterPlatform] = useState<string>("All");
 
+  // Time-based filtering states for Ad Metrics/KPI
+  const [adTimeFilterType, setAdTimeFilterType] = useState<"all" | "weekly" | "monthly" | "custom">("all");
+  const [adFilterStartDate, setAdFilterStartDate] = useState<string>("");
+  const [adFilterEndDate, setAdFilterEndDate] = useState<string>("");
+
   // KPI Targets Local States
   const [kpiCtr, setKpiCtr] = useState<number>(adKpiTargets?.ctr || 1.5);
   const [kpiCpc, setKpiCpc] = useState<number>(adKpiTargets?.cpc || 3000);
@@ -744,7 +749,46 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
             const matchPlatform = filterPlatform === "All" || item.platform === filterPlatform;
             const matchAdAccount = filterAdAccount === "All" || item.adAccount === filterAdAccount;
             const matchCampaign = filterCampaignName === "All" || item.campaignName === filterCampaignName;
-            return matchPlatform && matchAdAccount && matchCampaign;
+            
+            const matchTime = (() => {
+              if (adTimeFilterType === "all") return true;
+              
+              const today = new Date();
+              today.setHours(0, 0, 0, 0);
+              
+              const metricDate = new Date(item.date);
+              metricDate.setHours(0, 0, 0, 0);
+              
+              if (adTimeFilterType === "weekly") {
+                const sevenDaysAgo = new Date(today);
+                sevenDaysAgo.setDate(today.getDate() - 7);
+                return metricDate >= sevenDaysAgo && metricDate <= today;
+              }
+              
+              if (adTimeFilterType === "monthly") {
+                const thirtyDaysAgo = new Date(today);
+                thirtyDaysAgo.setDate(today.getDate() - 30);
+                return metricDate >= thirtyDaysAgo && metricDate <= today;
+              }
+              
+              if (adTimeFilterType === "custom") {
+                let match = true;
+                if (adFilterStartDate) {
+                  const start = new Date(adFilterStartDate);
+                  start.setHours(0, 0, 0, 0);
+                  match = match && metricDate >= start;
+                }
+                if (adFilterEndDate) {
+                  const end = new Date(adFilterEndDate);
+                  end.setHours(23, 59, 59, 999);
+                  match = match && metricDate <= end;
+                }
+                return match;
+              }
+              return true;
+            })();
+
+            return matchPlatform && matchAdAccount && matchCampaign && matchTime;
           });
 
           // Calculate summary metrics for the filtered data
@@ -824,8 +868,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               {adSubTab === "riil-ads" && (
                 <div className="space-y-6 animate-fade-in">
                   {/* Dynamic Filter Controls Panel */}
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs">
-                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs space-y-4">
+                    {/* Header Row */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
                       <div className="flex items-center gap-2">
                         <span className="p-1.5 bg-blue-50 dark:bg-blue-950/40 text-blue-600 rounded-lg">
                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -834,58 +879,117 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         </span>
                         <div>
                           <h5 className="text-xs font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wide">
-                            Filter Akun & Campaign Aktif
+                            Filter & Analisis Dimensi Iklan
                           </h5>
-                          <p className="text-[10px] text-slate-450">Pilih akun iklan atau nama campaign untuk menganalisis performa secara spesifik.</p>
+                          <p className="text-[10px] text-slate-450">Saring performa berdasarkan platform, akun, campaign, serta periode analisa waktu.</p>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 w-full lg:w-auto">
-                        {/* Platform Filter */}
-                        <div className="space-y-1">
-                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Platform</label>
-                          <select
-                            value={filterPlatform}
-                            onChange={(e) => setFilterPlatform(e.target.value)}
-                            className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
-                          >
-                            <option value="All">Semua Platform</option>
-                            {uniquePlatforms.map(plat => (
-                              <option key={plat} value={plat}>{plat}</option>
-                            ))}
-                          </select>
-                        </div>
+                      {/* Reset Filters Trigger */}
+                      {(filterPlatform !== "All" || filterAdAccount !== "All" || filterCampaignName !== "All" || adTimeFilterType !== "all" || adFilterStartDate || adFilterEndDate) && (
+                        <button
+                          onClick={() => {
+                            setFilterPlatform("All");
+                            setFilterAdAccount("All");
+                            setFilterCampaignName("All");
+                            setAdTimeFilterType("all");
+                            setAdFilterStartDate("");
+                            setAdFilterEndDate("");
+                          }}
+                          className="px-2.5 py-1 text-[9px] font-black uppercase text-rose-500 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/30 dark:hover:bg-rose-900/30 rounded-lg transition-colors cursor-pointer self-start sm:self-auto"
+                        >
+                          Reset Filter
+                        </button>
+                      )}
+                    </div>
 
-                        {/* Ad Account Filter */}
-                        <div className="space-y-1">
-                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Akun Iklan (Ad Account)</label>
-                          <select
-                            value={filterAdAccount}
-                            onChange={(e) => setFilterAdAccount(e.target.value)}
-                            className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
-                          >
-                            <option value="All">Semua Akun Iklan</option>
-                            {uniqueAccounts.map(acc => (
-                              <option key={acc} value={acc}>{acc}</option>
-                            ))}
-                          </select>
-                        </div>
-
-                        {/* Campaign Name Filter */}
-                        <div className="space-y-1">
-                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Nama Campaign</label>
-                          <select
-                            value={filterCampaignName}
-                            onChange={(e) => setFilterCampaignName(e.target.value)}
-                            className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
-                          >
-                            <option value="All">Semua Campaign</option>
-                            {uniqueCampaigns.map(camp => (
-                              <option key={camp} value={camp}>{camp}</option>
-                            ))}
-                          </select>
-                        </div>
+                    {/* Filters Grid Row */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3.5 w-full">
+                      {/* Platform Filter */}
+                      <div className="space-y-1">
+                        <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Platform</label>
+                        <select
+                          value={filterPlatform}
+                          onChange={(e) => setFilterPlatform(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
+                        >
+                          <option value="All">Semua Platform</option>
+                          {uniquePlatforms.map(plat => (
+                            <option key={plat} value={plat}>{plat}</option>
+                          ))}
+                        </select>
                       </div>
+
+                      {/* Ad Account Filter */}
+                      <div className="space-y-1">
+                        <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Akun Iklan (Ad Account)</label>
+                        <select
+                          value={filterAdAccount}
+                          onChange={(e) => setFilterAdAccount(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
+                        >
+                          <option value="All">Semua Akun Iklan</option>
+                          {uniqueAccounts.map(acc => (
+                            <option key={acc} value={acc}>{acc}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Campaign Name Filter */}
+                      <div className="space-y-1">
+                        <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Nama Campaign</label>
+                        <select
+                          value={filterCampaignName}
+                          onChange={(e) => setFilterCampaignName(e.target.value)}
+                          className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
+                        >
+                          <option value="All">Semua Campaign</option>
+                          {uniqueCampaigns.map(camp => (
+                            <option key={camp} value={camp}>{camp}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Analisa Waktu Filter */}
+                      <div className="space-y-1">
+                        <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Analisa Periode</label>
+                        <select
+                          value={adTimeFilterType}
+                          onChange={(e) => setAdTimeFilterType(e.target.value as any)}
+                          className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
+                        >
+                          <option value="all">Semua Waktu</option>
+                          <option value="weekly">Mingguan (7 Hari Terakhir)</option>
+                          <option value="monthly">Bulanan (30 Hari Terakhir)</option>
+                          <option value="custom">Rentang Tanggal Kustom</option>
+                        </select>
+                      </div>
+
+                      {/* Custom Start Date */}
+                      {adTimeFilterType === "custom" && (
+                        <div className="space-y-1 animate-fade-in">
+                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Mulai Tanggal</label>
+                          <input
+                            type="date"
+                            value={adFilterStartDate}
+                            onChange={(e) => setAdFilterStartDate(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
+                          />
+                        </div>
+                      )}
+
+                      {/* Custom End Date */}
+                      {adTimeFilterType === "custom" && (
+                        <div className="space-y-1 animate-fade-in">
+                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Sampai Tanggal</label>
+                          <input
+                            type="date"
+                            value={adFilterEndDate}
+                            onChange={(e) => setAdFilterEndDate(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
 
