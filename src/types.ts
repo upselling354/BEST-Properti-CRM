@@ -136,11 +136,14 @@ export interface AdMetric {
   impressions: number; // Impressions / Jangkauan
   clicks: number; // Klik / Clicks
   leads: number; // Prospek / Leads
+  surveys?: number; // Kunjungan / Survei
+  closings?: number; // Closing Konsumen
   ctr: number; // Click-Through Rate, %
   cpc: number; // Cost Per Click, Rp
   cpl: number; // Cost Per Lead, Rp
   cpm: number; // Cost Per Mille (1000 Impressions), Rp
-  cpa: number; // Cost Per Acquisition (CPA), Rp
+  cps?: number; // Cost Per Survey / Kunjungan, Rp
+  cpa: number; // Cost Per Acquisition (CPA) / Closing, Rp
   inputtedById?: string;
   inputtedByName?: string;
   createdAt?: string;
@@ -152,6 +155,7 @@ export interface AdKpiTargets {
   cpc: number; // Target CPC, e.g., 3000
   cpl: number; // Target CPL, e.g., 45000
   cpm: number; // Target CPM, e.g., 50000
+  cps?: number; // Target CPS, e.g., 300000
   cpa: number; // Target CPA, e.g., 500000
 }
 

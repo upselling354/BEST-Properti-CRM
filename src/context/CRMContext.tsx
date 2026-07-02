@@ -517,6 +517,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             cpc: 3000,
             cpl: 45000,
             cpm: 50000,
+            cps: 300000,
             cpa: 500000
           };
           await setDoc(doc(db, "settings", "ad_kpi_targets"), defaultKpis);

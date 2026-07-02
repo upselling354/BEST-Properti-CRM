@@ -117,10 +117,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [formImpressions, setFormImpressions] = useState<number>(0);
   const [formClicks, setFormClicks] = useState<number>(0);
   const [formLeads, setFormLeads] = useState<number>(0);
+  const [formSurveys, setFormSurveys] = useState<number>(0);
+  const [formClosings, setFormClosings] = useState<number>(0);
   const [formCtr, setFormCtr] = useState<string>("");
   const [formCpc, setFormCpc] = useState<string>("");
   const [formCpl, setFormCpl] = useState<string>("");
   const [formCpm, setFormCpm] = useState<string>("");
+  const [formCps, setFormCps] = useState<string>("");
   const [formCpa, setFormCpa] = useState<string>("");
   const [editingMetricId, setEditingMetricId] = useState<string | null>(null);
 
@@ -141,6 +144,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [kpiCpc, setKpiCpc] = useState<number>(adKpiTargets?.cpc || 3000);
   const [kpiCpl, setKpiCpl] = useState<number>(adKpiTargets?.cpl || 45000);
   const [kpiCpm, setKpiCpm] = useState<number>(adKpiTargets?.cpm || 50000);
+  const [kpiCps, setKpiCps] = useState<number>(adKpiTargets?.cps || 300000);
   const [kpiCpa, setKpiCpa] = useState<number>(adKpiTargets?.cpa || 500000);
 
   // Auto-sync KPI targets when changed in context
@@ -150,6 +154,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       setKpiCpc(adKpiTargets.cpc);
       setKpiCpl(adKpiTargets.cpl);
       setKpiCpm(adKpiTargets.cpm);
+      setKpiCps(adKpiTargets.cps || 300000);
       setKpiCpa(adKpiTargets.cpa);
     }
   }, [adKpiTargets]);
@@ -269,15 +274,27 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       setFormCpm("0");
     }
 
-    // CPA = Spend / Closing. Let's estimate acquisitions as roughly closed conversions (10% of leads, min 1)
-    const assumedAcquisitions = Math.max(1, Math.round(formLeads * 0.1));
-    setFormCpa(Math.round(formSpend / assumedAcquisitions).toString());
+    // CPS = Spend / Surveys
+    if (formSurveys > 0) {
+      setFormCps(Math.round(formSpend / formSurveys).toString());
+    } else {
+      const assumedSurveys = Math.max(1, Math.round(formLeads * 0.15));
+      setFormCps(Math.round(formSpend / assumedSurveys).toString());
+    }
+
+    // CPA = Spend / Closing
+    if (formClosings > 0) {
+      setFormCpa(Math.round(formSpend / formClosings).toString());
+    } else {
+      const assumedAcquisitions = Math.max(1, Math.round(formLeads * 0.05));
+      setFormCpa(Math.round(formSpend / assumedAcquisitions).toString());
+    }
     
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
       "Kalkulasi Otomatis Metrik",
-      `Melakukan kalkulasi metrik iklan berdasarkan Spend: ${formSpend}, Impresi: ${formImpressions}, Klik: ${formClicks}, Prospek: ${formLeads}`
+      `Melakukan kalkulasi metrik iklan berdasarkan Spend: ${formSpend}, Impresi: ${formImpressions}, Klik: ${formClicks}, Prospek: ${formLeads}, Survei: ${formSurveys}, Closing: ${formClosings}`
     );
   };
 
@@ -301,10 +318,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       impressions: formImpressions,
       clicks: formClicks,
       leads: formLeads,
+      surveys: formSurveys,
+      closings: formClosings,
       ctr: parseFloat(formCtr) || 0,
       cpc: parseInt(formCpc) || 0,
       cpl: parseInt(formCpl) || 0,
       cpm: parseInt(formCpm) || 0,
+      cps: parseInt(formCps) || 0,
       cpa: parseInt(formCpa) || 0,
       inputtedById: currentUser?.id || "unknown",
       inputtedByName: currentUser?.name || "Staff Pemasaran"
@@ -325,10 +345,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     setFormImpressions(0);
     setFormClicks(0);
     setFormLeads(0);
+    setFormSurveys(0);
+    setFormClosings(0);
     setFormCtr("");
     setFormCpc("");
     setFormCpl("");
     setFormCpm("");
+    setFormCps("");
     setFormCpa("");
     setFormAdAccount("");
     setFormCampaignName("");
@@ -345,10 +368,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     setFormImpressions(item.impressions);
     setFormClicks(item.clicks);
     setFormLeads(item.leads);
+    setFormSurveys(item.surveys || 0);
+    setFormClosings(item.closings || 0);
     setFormCtr(item.ctr.toString());
     setFormCpc(item.cpc.toString());
     setFormCpl(item.cpl.toString());
     setFormCpm(item.cpm.toString());
+    setFormCps((item.cps || 0).toString());
     setFormCpa(item.cpa.toString());
     setFormAdAccount(item.adAccount || "");
     setFormCampaignName(item.campaignName || "");
@@ -362,6 +388,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       cpc: kpiCpc,
       cpl: kpiCpl,
       cpm: kpiCpm,
+      cps: kpiCps,
       cpa: kpiCpa
     });
     alert("Acuan Target KPI iklan berhasil diperbarui!");
@@ -809,6 +836,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           const avgCpmVal = filteredMetrics.length > 0 
             ? Math.round(filteredMetrics.reduce((sum, item) => sum + item.cpm, 0) / filteredMetrics.length) 
             : 0;
+          const avgCpsVal = filteredMetrics.length > 0 
+            ? Math.round(filteredMetrics.reduce((sum, item) => sum + (item.cps || 0), 0) / filteredMetrics.length) 
+            : 0;
           const avgCpaVal = filteredMetrics.length > 0 
             ? Math.round(filteredMetrics.reduce((sum, item) => sum + item.cpa, 0) / filteredMetrics.length) 
             : 0;
@@ -994,7 +1024,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   </div>
 
                   {/* KPI Standard Summary Cards compared against Targets */}
-                  <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
                     {/* CARD 1: CTR */}
                     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs relative overflow-hidden">
                       <span className="text-[9px] text-slate-450 uppercase font-black tracking-widest block">Rata-rata CTR</span>
@@ -1064,7 +1094,24 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       </div>
                     </div>
 
-                    {/* CARD 5: CPA */}
+                    {/* CARD 5: CPS */}
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs relative overflow-hidden">
+                      <span className="text-[9px] text-slate-450 uppercase font-black tracking-widest block">Rata-rata CPS (Survei)</span>
+                      <div className="flex flex-col gap-0.5 mt-2">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-sm lg:text-base font-extrabold text-slate-900 dark:text-slate-100">Rp {avgCpsVal.toLocaleString("id-ID")}</span>
+                        </div>
+                        <span className={`text-[9px] font-black px-1.5 py-0.5 rounded self-start mt-1 ${
+                          avgCpsVal <= (adKpiTargets?.cps || 300000)
+                            ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-450"
+                            : "bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-450"
+                        }`}>
+                          KPI: &le; Rp {(adKpiTargets?.cps || 300000).toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* CARD 6: CPA */}
                     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs relative overflow-hidden">
                       <span className="text-[9px] text-slate-450 uppercase font-black tracking-widest block">Rata-rata CPA (Closing)</span>
                       <div className="flex flex-col gap-0.5 mt-2">
@@ -1092,6 +1139,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     <div>
                       <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Total Impresi Penayangan</span>
                       <span className="text-sm font-black text-slate-800 dark:text-slate-100">{totalImpressionsInputted.toLocaleString("id-ID")}</span>
+                    </div>
+                    <div className="h-6 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block"></div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-bold uppercase tracking-wider">Estimasi Jangkauan (Reach)</span>
+                      <span className="text-sm font-black text-blue-600 dark:text-blue-400">~{Math.round(totalImpressionsInputted * 0.8).toLocaleString("id-ID")} <span className="text-[9px] font-medium text-slate-400">(Freq: 1.25x)</span></span>
                     </div>
                     <div className="h-6 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block"></div>
                     <div>
@@ -1276,7 +1328,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             <th className="py-3 px-4 text-center">CTR</th>
                             <th className="py-3 px-4 text-center">CPC</th>
                             <th className="py-3 px-4 text-center">Leads & CPL</th>
-                            <th className="py-3 px-4 text-center">CPA (Akuisisi)</th>
+                            <th className="py-3 px-4 text-center">Survei & CPS</th>
+                            <th className="py-3 px-4 text-center">Closing & CPA</th>
                             <th className="py-3 px-4 text-center">Dibuat Oleh</th>
                             <th className="py-3 px-4 text-center">Aksi</th>
                           </tr>
@@ -1287,6 +1340,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               const isCtrOk = item.ctr >= (adKpiTargets?.ctr || 1.5);
                               const isCpcOk = item.cpc <= (adKpiTargets?.cpc || 3000);
                               const isCplOk = item.cpl <= (adKpiTargets?.cpl || 45000);
+                              const isCpsOk = (item.cps || 0) <= (adKpiTargets?.cps || 300000);
                               const isCpaOk = item.cpa <= (adKpiTargets?.cpa || 500000);
 
                               return (
@@ -1333,13 +1387,24 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                       CPL: Rp {item.cpl.toLocaleString("id-ID")}
                                     </span>
                                   </td>
-                                  <td className="py-3 px-4 text-center">
-                                    <span className={`px-2 py-1 rounded font-mono text-[10px] font-extrabold ${
-                                      isCpaOk
+                                  <td className="py-3 px-4 text-center font-mono">
+                                    <div className="text-slate-800 dark:text-slate-200 text-[11px] font-bold">{item.surveys || 0} survei</div>
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold mt-1 inline-block ${
+                                      isCpsOk
                                         ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400"
                                         : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400"
                                     }`}>
-                                      Rp {item.cpa.toLocaleString("id-ID")}
+                                      CPS: Rp {(item.cps || 0).toLocaleString("id-ID")}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-center font-mono">
+                                    <div className="text-slate-800 dark:text-slate-200 text-[11px] font-bold">{item.closings || 0} closing</div>
+                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold mt-1 inline-block ${
+                                      isCpaOk
+                                        ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-450"
+                                        : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-455"
+                                    }`}>
+                                      CPA: Rp {item.cpa.toLocaleString("id-ID")}
                                     </span>
                                   </td>
                                   <td className="py-3 px-4 text-center text-[10px] text-slate-500 font-medium">
@@ -1404,10 +1469,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             setFormImpressions(0);
                             setFormClicks(0);
                             setFormLeads(0);
+                            setFormSurveys(0);
+                            setFormClosings(0);
                             setFormCtr("");
                             setFormCpc("");
                             setFormCpl("");
                             setFormCpm("");
+                            setFormCps("");
                             setFormCpa("");
                             setFormAdAccount("");
                             setFormCampaignName("");
@@ -1478,10 +1546,10 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       {/* RAW INPUTS GROUP */}
                       <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-100 dark:border-slate-850 space-y-3.5">
                         <span className="text-[9.5px] text-slate-450 font-black uppercase tracking-widest block">
-                          Data Kasar Dari Dashboard Meta/Google Ads
+                          Data Kasar Dari Dashboard Meta/Google Ads & CRM
                         </span>
                         
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
                           <div className="space-y-1">
                             <label className="text-[9.5px] text-slate-400 font-bold block">Total Spend (Anggaran Rupiah)</label>
                             <div className="relative">
@@ -1529,6 +1597,28 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-1 focus:ring-blue-500 font-mono"
                             />
                           </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[9.5px] text-slate-400 font-bold block">Kunjungan / Survei (Surveys)</label>
+                            <input
+                              type="number"
+                              placeholder="4"
+                              value={formSurveys || ""}
+                              onChange={(e) => setFormSurveys(Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-1 focus:ring-blue-500 font-mono"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[9.5px] text-slate-400 font-bold block">Closing Penjualan (Closings)</label>
+                            <input
+                              type="number"
+                              placeholder="1"
+                              value={formClosings || ""}
+                              onChange={(e) => setFormClosings(Math.max(0, parseInt(e.target.value) || 0))}
+                              className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 focus:ring-1 focus:ring-blue-500 font-mono"
+                            />
+                          </div>
                         </div>
 
                         {/* AUTO-CALCULATE HELPER BUTTON */}
@@ -1552,7 +1642,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
                           <div className="space-y-1">
                             <label className="text-[9px] text-slate-400 font-bold block">CTR (%)</label>
                             <input
@@ -1593,6 +1683,17 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               placeholder="30000"
                               value={formCpm}
                               onChange={(e) => setFormCpm(e.target.value)}
+                              className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-extrabold text-blue-600 dark:text-blue-400 font-mono focus:ring-1 focus:ring-blue-500 text-center"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[9px] text-slate-400 font-bold block">CPS (Rp)</label>
+                            <input
+                              type="text"
+                              placeholder="112500"
+                              value={formCps}
+                              onChange={(e) => setFormCps(e.target.value)}
                               className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-extrabold text-blue-600 dark:text-blue-400 font-mono focus:ring-1 focus:ring-blue-500 text-center"
                             />
                           </div>
@@ -1697,6 +1798,22 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             />
                           </div>
                           <span className="text-[8.5px] text-slate-400 block">Batas atas biaya per seribu tayangan (Contoh: Rp 50.000)</span>
+                        </div>
+
+                        {/* KPI CPS TARGET */}
+                        <div className="space-y-1">
+                          <label className="text-[9.5px] text-slate-450 uppercase font-black tracking-wider block">Maksimal CPS Target (Rupiah)</label>
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                            <input
+                              type="number"
+                              value={kpiCps}
+                              onChange={(e) => setKpiCps(parseInt(e.target.value) || 0)}
+                              required
+                              className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-emerald-500 font-mono"
+                            />
+                          </div>
+                          <span className="text-[8.5px] text-slate-400 block">Batas atas biaya per survei/kunjungan ideal (Contoh: Rp 300.000)</span>
                         </div>
 
                         {/* KPI CPA TARGET */}

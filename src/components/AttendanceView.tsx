@@ -20,7 +20,8 @@ import {
   Sliders,
   Sparkles,
   BookOpen,
-  ArrowRight
+  ArrowRight,
+  Download
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Attendance } from "../types";
@@ -79,6 +80,8 @@ export const AttendanceView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<"presensi" | "riwayat" | "rekap">("presensi");
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("Semua");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [showHelperPermit, setShowHelperPermit] = useState(false);
   
   // --- Geolocation hooks and state ---
@@ -312,8 +315,63 @@ export const AttendanceView: React.FC = () => {
     const matchesSearch = att.salesName.toLowerCase().includes(searchTerm.toLowerCase()) || 
                           att.tanggal.includes(searchTerm);
     const matchesStatus = statusFilter === "Semua" || att.status === statusFilter;
-    return matchesSearch && matchesStatus;
+    
+    let matchesDate = true;
+    if (startDate) {
+      matchesDate = matchesDate && att.tanggal >= startDate;
+    }
+    if (endDate) {
+      matchesDate = matchesDate && att.tanggal <= endDate;
+    }
+    
+    return matchesSearch && matchesStatus && matchesDate;
   });
+
+  const handleExportExcel = () => {
+    const headers = [
+      "Nama Personil",
+      "Tanggal",
+      "Status",
+      "Check-In Waktu",
+      "Check-In GPS",
+      "Check-Out Waktu",
+      "Check-Out GPS",
+      "Metrik Leads Follow Up",
+      "Metrik Survey",
+      "Metrik UTJ Booking",
+      "Catatan Aktivitas"
+    ];
+
+    const csvRows = [
+      headers.join(","),
+      ...filteredAttendances.map(att => {
+        const row = [
+          `"${att.salesName.replace(/"/g, '""')}"`,
+          `"${att.tanggal}"`,
+          `"${att.status}"`,
+          `"${att.checkInTime || "-"}"`,
+          `"${(att.checkInGPS || "-").replace(/"/g, '""')}"`,
+          `"${att.checkOutTime || "-"}"`,
+          `"${(att.checkOutGPS || "-").replace(/"/g, '""')}"`,
+          att.leadsFollowUp || 0,
+          att.surveyCount || 0,
+          att.bookingCount || 0,
+          `"${(att.catatanAktivitas || "-").replace(/\n/g, " ").replace(/"/g, '""')}"`
+        ];
+        return row.join(",");
+      })
+    ];
+
+    const csvContent = "\uFEFF" + csvRows.join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", `Log_Kehadiran_BestPro_${new Date().toISOString().split("T")[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   // Allowed to register/log leaves
 
@@ -1036,7 +1094,7 @@ export const AttendanceView: React.FC = () => {
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 rounded-2xl shadow-xs space-y-4" id="riwayat-absensi">
           
           {/* Section Header */}
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 pb-3 border-b border-slate-100 dark:border-slate-800/80">
             <div>
               <h3 className="text-sm sm:text-base font-black text-slate-800 dark:text-slate-200">
                 Log Kehadiran & Koordinat GPS Tim
@@ -1047,22 +1105,22 @@ export const AttendanceView: React.FC = () => {
             </div>
 
             {/* Filter controls */}
-            <div className="flex flex-row items-center gap-2 w-full md:w-auto">
-              <div className="relative flex-1 md:flex-none">
-                <Search className="absolute left-2 top-2.5 w-3.5 h-3.5 text-slate-400" />
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+              <div className="relative flex-1 sm:flex-none">
+                <Search className="absolute left-2.5 top-2.5 w-3.5 h-3.5 text-slate-400" />
                 <input
                   type="text"
                   placeholder="Cari sales..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="pl-7 pr-2 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs w-full sm:w-44 focus:outline-none"
+                  className="pl-7 pr-2 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs w-full sm:w-36 focus:outline-none font-medium"
                 />
               </div>
 
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-2 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs focus:outline-none text-slate-600 dark:text-slate-400"
+                className="px-2 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs focus:outline-none text-slate-600 dark:text-slate-400 font-medium"
               >
                 <option value="Semua">Semua Status</option>
                 <option value="Hadir">Hadir</option>
@@ -1070,6 +1128,53 @@ export const AttendanceView: React.FC = () => {
                 <option value="Sakit">Sakit</option>
                 <option value="Izin">Izin Resmi</option>
               </select>
+
+              {/* Start Date */}
+              <div className="flex items-center gap-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1">
+                <span className="text-[9px] text-slate-400 font-bold uppercase font-mono">Dari:</span>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="bg-transparent border-none text-xs focus:outline-none text-slate-700 dark:text-slate-300 font-mono w-24 sm:w-28"
+                />
+              </div>
+
+              {/* End Date */}
+              <div className="flex items-center gap-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1">
+                <span className="text-[9px] text-slate-400 font-bold uppercase font-mono">Ke:</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="bg-transparent border-none text-xs focus:outline-none text-slate-700 dark:text-slate-300 font-mono w-24 sm:w-28"
+                />
+              </div>
+
+              {/* Reset Dates Button */}
+              {(startDate || endDate || searchTerm || statusFilter !== "Semua") && (
+                <button
+                  onClick={() => {
+                    setStartDate("");
+                    setEndDate("");
+                    setSearchTerm("");
+                    setStatusFilter("Semua");
+                  }}
+                  className="p-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-lg text-slate-500 dark:text-slate-400 text-xs font-bold flex items-center justify-center cursor-pointer transition-colors"
+                  title="Reset Filter"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {/* Export Excel Button */}
+              <button
+                onClick={handleExportExcel}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs shrink-0 cursor-pointer active:scale-95 ml-auto sm:ml-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Excel</span>
+              </button>
             </div>
           </div>
 
