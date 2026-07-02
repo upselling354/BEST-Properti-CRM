@@ -172,6 +172,15 @@ export interface ContentProduction {
   notes?: string;
   createdAt?: string;
   updatedAt?: string;
+  platforms?: string[]; // e.g. ["Instagram", "TikTok", "YouTube Shorts", "Facebook", "Meta Ads"]
+  caption?: string; // Copywriting caption
+  checklist?: { // Subtask checklist status
+    script: boolean;
+    filming: boolean;
+    editing: boolean;
+    thumbnail: boolean;
+    caption: boolean;
+  };
 }
 
 export interface ContentKpiTargets {

@@ -21,7 +21,17 @@ import {
   Search,
   SlidersHorizontal,
   ChevronRight,
-  Filter
+  Filter,
+  Copy,
+  CheckSquare,
+  Square,
+  Flame,
+  CheckCircle2,
+  AlertCircle,
+  Share2,
+  Instagram,
+  Youtube,
+  Facebook
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -38,7 +48,7 @@ export const ContentProductionView: React.FC = () => {
   } = useCRM();
 
   // Component states
-  const [activeTab, setActiveTab] = useState<"board" | "list" | "kpi">("board");
+  const [activeTab, setActiveTab] = useState<"board" | "list" | "calendar">("board");
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showKpiModal, setShowKpiModal] = useState(false);
@@ -51,6 +61,7 @@ export const ContentProductionView: React.FC = () => {
   const [filterEditor, setFilterEditor] = useState<string>("All");
   const [filterStatus, setFilterStatus] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState("");
+  const [onlyMyContent, setOnlyMyContent] = useState(false);
 
   // Form states for adding new content
   const [newTitle, setNewTitle] = useState("");
@@ -60,6 +71,15 @@ export const ContentProductionView: React.FC = () => {
   });
   const [newEditorId, setNewEditorId] = useState("");
   const [newNotes, setNewNotes] = useState("");
+  const [newPlatforms, setNewPlatforms] = useState<string[]>(["Instagram Reels"]);
+  const [newCaption, setNewCaption] = useState("");
+  const [newChecklist, setNewChecklist] = useState({
+    script: false,
+    filming: false,
+    editing: false,
+    thumbnail: false,
+    caption: false
+  });
 
   // Form states for editing content
   const [editTitle, setEditTitle] = useState("");
@@ -70,6 +90,21 @@ export const ContentProductionView: React.FC = () => {
   const [editNotes, setEditNotes] = useState("");
   const [editVideoUrl, setEditVideoUrl] = useState("");
   const [editPublishDate, setEditPublishDate] = useState("");
+  const [editPlatforms, setEditPlatforms] = useState<string[]>([]);
+  const [editCaption, setEditCaption] = useState("");
+  const [editChecklist, setEditChecklist] = useState({
+    script: false,
+    filming: false,
+    editing: false,
+    thumbnail: false,
+    caption: false
+  });
+
+  // Copy copywriting caption confirmation state
+  const [copyFeedback, setCopyFeedback] = useState(false);
+
+  // Calendar State
+  const [currentCalendarDate, setCurrentCalendarDate] = useState(() => new Date());
 
   // Form states for KPI targets
   const [kpiReels, setKpiReels] = useState(contentKpiTargets?.weeklyReelsTarget || 4);
@@ -103,10 +138,12 @@ export const ContentProductionView: React.FC = () => {
       const matchStatus = filterStatus === "All" || item.status === filterStatus;
       const matchSearch = item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           (item.editorName || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          (item.notes || "").toLowerCase().includes(searchQuery.toLowerCase());
-      return matchType && matchEditor && matchStatus && matchSearch;
+                          (item.notes || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+                          (item.caption || "").toLowerCase().includes(searchQuery.toLowerCase());
+      const matchOnlyMy = !onlyMyContent || item.editorId === currentUser?.id;
+      return matchType && matchEditor && matchStatus && matchSearch && matchOnlyMy;
     });
-  }, [contentProductions, filterType, filterEditor, filterStatus, searchQuery]);
+  }, [contentProductions, filterType, filterEditor, filterStatus, searchQuery, onlyMyContent, currentUser]);
 
   // Statistics for the Current Week
   const weeklyStats = useMemo(() => {
@@ -124,7 +161,6 @@ export const ContentProductionView: React.FC = () => {
 
     // Weekly target reels is 3-5 (usually 4), ads is 3
     const targetReelsMin = 3;
-    const targetReelsMax = 5;
     const reelsTarget = contentKpiTargets?.weeklyReelsTarget || 4;
     const adsTarget = contentKpiTargets?.weeklyAdsTarget || 3;
 
@@ -139,14 +175,88 @@ export const ContentProductionView: React.FC = () => {
   }, [contentProductions, currentWeekRange, contentKpiTargets]);
 
   // Kanban column definition
-  const columns: { id: ContentProduction["status"]; label: string; color: string; bg: string }[] = [
-    { id: "Ideation", label: "Ideasi Konten", color: "text-slate-600 dark:text-slate-300", bg: "bg-slate-100 dark:bg-slate-800" },
-    { id: "Scripting", label: "Scripting & Naskah", color: "text-amber-600 dark:text-amber-400", bg: "bg-amber-50 dark:bg-amber-950/20" },
-    { id: "Filming", label: "Syuting & Produksi", color: "text-indigo-600 dark:text-indigo-400", bg: "bg-indigo-50 dark:bg-indigo-950/20" },
-    { id: "Editing", label: "Penyuntingan (Editing)", color: "text-blue-600 dark:text-blue-400", bg: "bg-blue-50 dark:bg-blue-950/20" },
-    { id: "Ready", label: "Siap Posting (Ready)", color: "text-emerald-600 dark:text-emerald-400", bg: "bg-emerald-50 dark:bg-emerald-950/20" },
-    { id: "Posted", label: "Sudah Upload", color: "text-rose-600 dark:text-rose-400", bg: "bg-rose-50 dark:bg-rose-950/20" }
+  const columns: { id: ContentProduction["status"]; label: string; color: string; bg: string; dot: string }[] = [
+    { id: "Ideation", label: "Ideasi Konten", color: "text-slate-600 dark:text-slate-300", bg: "bg-slate-50 dark:bg-slate-900/40", dot: "bg-slate-400" },
+    { id: "Scripting", label: "Scripting & Naskah", color: "text-amber-600 dark:text-amber-400", bg: "bg-amber-50/20 dark:bg-amber-950/5", dot: "bg-amber-500" },
+    { id: "Filming", label: "Syuting & Produksi", color: "text-indigo-600 dark:text-indigo-400", bg: "bg-indigo-50/20 dark:bg-indigo-950/5", dot: "bg-indigo-500" },
+    { id: "Editing", label: "Penyuntingan (Editing)", color: "text-blue-600 dark:text-blue-400", bg: "bg-blue-50/20 dark:bg-blue-950/5", dot: "bg-blue-500" },
+    { id: "Ready", label: "Siap Posting (Ready)", color: "text-emerald-600 dark:text-emerald-400", bg: "bg-emerald-50/20 dark:bg-emerald-950/5", dot: "bg-emerald-500" },
+    { id: "Posted", label: "Sudah Upload", color: "text-rose-600 dark:text-rose-400", bg: "bg-rose-50/20 dark:bg-rose-950/5", dot: "bg-rose-500" }
   ];
+
+  // Platforms definition
+  const platformOptions = [
+    "Instagram Reels",
+    "TikTok Reels",
+    "YouTube Shorts",
+    "Facebook Reels",
+    "Meta Ads Facebook",
+    "Meta Ads Instagram"
+  ];
+
+  // Helper for Checklist calculation
+  const getChecklistStats = (item: ContentProduction) => {
+    const list = item.checklist || { script: false, filming: false, editing: false, thumbnail: false, caption: false };
+    const total = 5;
+    const completed = Object.values(list).filter(Boolean).length;
+    const percentage = Math.round((completed / total) * 100);
+    return { completed, total, percentage };
+  };
+
+  // Drag and drop state
+  const [activeDropCol, setActiveDropCol] = useState<ContentProduction["status"] | null>(null);
+
+  // Calendar days generation
+  const calendarDays = useMemo(() => {
+    const year = currentCalendarDate.getFullYear();
+    const month = currentCalendarDate.getMonth();
+    
+    // First day of current month
+    const firstDayOfMonth = new Date(year, month, 1);
+    // Day of the week of first day (0-6, where 0 is Sunday)
+    const startDayOfWeek = firstDayOfMonth.getDay(); 
+    
+    // Total days in current month
+    const totalDays = new Date(year, month + 1, 0).getDate();
+    
+    // Total days in previous month
+    const prevMonthTotalDays = new Date(year, month, 0).getDate();
+    
+    const days = [];
+    
+    // Fill in previous month's trailing days
+    for (let i = startDayOfWeek - 1; i >= 0; i--) {
+      const d = new Date(year, month - 1, prevMonthTotalDays - i);
+      days.push({
+        date: d,
+        isCurrentMonth: false,
+        dateString: d.toISOString().split("T")[0]
+      });
+    }
+    
+    // Fill in current month's days
+    for (let i = 1; i <= totalDays; i++) {
+      const d = new Date(year, month, i);
+      days.push({
+        date: d,
+        isCurrentMonth: true,
+        dateString: d.toISOString().split("T")[0]
+      });
+    }
+    
+    // Fill in next month's leading days to make complete 6-row grid (42 cells)
+    const remainingCells = 42 - days.length;
+    for (let i = 1; i <= remainingCells; i++) {
+      const d = new Date(year, month + 1, i);
+      days.push({
+        date: d,
+        isCurrentMonth: false,
+        dateString: d.toISOString().split("T")[0]
+      });
+    }
+    
+    return days;
+  }, [currentCalendarDate]);
 
   // Handle open add modal
   const handleOpenAddModal = () => {
@@ -155,6 +265,15 @@ export const ContentProductionView: React.FC = () => {
     setNewTargetDate(new Date().toISOString().split("T")[0]);
     setNewEditorId(currentUser?.id || "");
     setNewNotes("");
+    setNewPlatforms(["Instagram Reels"]);
+    setNewCaption("");
+    setNewChecklist({
+      script: false,
+      filming: false,
+      editing: false,
+      thumbnail: false,
+      caption: false
+    });
     setShowAddModal(true);
   };
 
@@ -171,7 +290,10 @@ export const ContentProductionView: React.FC = () => {
       targetDate: newTargetDate,
       editorId: editor?.id || "unassigned",
       editorName: editor?.name || "Unassigned",
-      notes: newNotes
+      notes: newNotes,
+      platforms: newPlatforms,
+      caption: newCaption,
+      checklist: newChecklist
     });
 
     setShowAddModal(false);
@@ -188,6 +310,15 @@ export const ContentProductionView: React.FC = () => {
     setEditNotes(content.notes || "");
     setEditVideoUrl(content.videoUrl || "");
     setEditPublishDate(content.publishDate || "");
+    setEditPlatforms(content.platforms || ["Instagram Reels"]);
+    setEditCaption(content.caption || "");
+    setEditChecklist(content.checklist || {
+      script: false,
+      filming: false,
+      editing: false,
+      thumbnail: false,
+      caption: false
+    });
     setShowEditModal(true);
   };
 
@@ -207,7 +338,10 @@ export const ContentProductionView: React.FC = () => {
       editorName: editor?.name || selectedContent.editorName,
       notes: editNotes,
       videoUrl: editStatus === "Posted" ? editVideoUrl : undefined,
-      publishDate: editStatus === "Posted" ? (editPublishDate || new Date().toISOString().split("T")[0]) : undefined
+      publishDate: editStatus === "Posted" ? (editPublishDate || new Date().toISOString().split("T")[0]) : undefined,
+      platforms: editPlatforms,
+      caption: editCaption,
+      checklist: editChecklist
     });
 
     setShowEditModal(false);
@@ -230,12 +364,16 @@ export const ContentProductionView: React.FC = () => {
     }
   };
 
-  const handleDragOver = (e: React.DragEvent) => {
+  const handleDragOver = (e: React.DragEvent, status: ContentProduction["status"]) => {
     e.preventDefault();
+    if (activeDropCol !== status) {
+      setActiveDropCol(status);
+    }
   };
 
   const handleDrop = (e: React.DragEvent, targetStatus: ContentProduction["status"]) => {
     e.preventDefault();
+    setActiveDropCol(null);
     const contentId = e.dataTransfer.getData("contentId");
     const item = contentProductions.find(c => c.id === contentId);
     if (item && item.status !== targetStatus) {
@@ -249,6 +387,213 @@ export const ContentProductionView: React.FC = () => {
 
   const handleDragStart = (e: React.DragEvent, contentId: string) => {
     e.dataTransfer.setData("contentId", contentId);
+  };
+
+  // Toggle checklist subtask inside Form Edit
+  const toggleEditChecklistItem = (key: keyof typeof editChecklist) => {
+    const updatedChecklist = {
+      ...editChecklist,
+      [key]: !editChecklist[key]
+    };
+    setEditChecklist(updatedChecklist);
+
+    // If all checklist items are checked and status is not yet "Ready" or "Posted", offer visual hint
+    const allChecked = Object.values(updatedChecklist).every(Boolean);
+    if (allChecked && editStatus !== "Ready" && editStatus !== "Posted") {
+      setEditStatus("Ready");
+    }
+  };
+
+  // Copy caption helper
+  const copyToClipboard = () => {
+    if (!editCaption) return;
+    navigator.clipboard.writeText(editCaption);
+    setCopyFeedback(true);
+    setTimeout(() => setCopyFeedback(false), 2000);
+  };
+
+  // Get Brand Color of targeted platform
+  const getPlatformIconStyle = (platform: string) => {
+    if (platform.toLowerCase().includes("instagram")) {
+      return { bg: "bg-pink-50 dark:bg-pink-950/20 text-pink-600 dark:text-pink-400 border-pink-100 dark:border-pink-900/30", label: "IG" };
+    }
+    if (platform.toLowerCase().includes("tiktok")) {
+      return { bg: "bg-slate-900 text-white border-slate-850", label: "TT" };
+    }
+    if (platform.toLowerCase().includes("youtube")) {
+      return { bg: "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400 border-rose-100 dark:border-rose-900/30", label: "YT" };
+    }
+    if (platform.toLowerCase().includes("facebook") || platform.toLowerCase().includes("meta")) {
+      return { bg: "bg-blue-50 dark:bg-blue-950/20 text-blue-600 dark:text-blue-400 border-blue-100 dark:border-blue-900/30", label: "FB" };
+    }
+    return { bg: "bg-slate-100 text-slate-700 border-slate-200", label: "SOC" };
+  };
+
+  // Render Calendar Planner
+  const renderCalendarView = () => {
+    const year = currentCalendarDate.getFullYear();
+    const month = currentCalendarDate.getMonth();
+    const monthNames = [
+      "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+      "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+    ];
+
+    const prevMonth = () => {
+      setCurrentCalendarDate(new Date(year, month - 1, 1));
+    };
+
+    const nextMonth = () => {
+      setCurrentCalendarDate(new Date(year, month + 1, 1));
+    };
+
+    const todayMonth = () => {
+      setCurrentCalendarDate(new Date());
+    };
+
+    const dayLabels = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+
+    return (
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-xs space-y-4 p-4">
+        {/* Calendar Navigation Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800/80 pb-4">
+          <div className="flex items-center gap-2.5">
+            <span className="p-2 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-xl">
+              <Calendar className="w-4 h-4" />
+            </span>
+            <div className="text-left">
+              <h3 className="text-xs font-black text-slate-850 dark:text-slate-200 uppercase tracking-wider">
+                Kalender Jadwal Posting Konten
+              </h3>
+              <p className="text-[10px] text-slate-400 mt-0.5 font-medium">
+                Peta rencana publikasi harian dan visualisasi jadwal bulanan tim kreatif.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-end sm:self-auto">
+            <button
+              onClick={prevMonth}
+              className="p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4 rotate-180" />
+            </button>
+            <button
+              onClick={todayMonth}
+              className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 rounded-xl text-xs font-extrabold transition-all cursor-pointer"
+            >
+              Hari Ini
+            </button>
+            <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200 min-w-[130px] text-center font-mono uppercase bg-slate-100 dark:bg-slate-950 py-1.5 px-3 rounded-xl border border-slate-200 dark:border-slate-800">
+              {monthNames[month]} {year}
+            </span>
+            <button
+              onClick={nextMonth}
+              className="p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Days of the Week Grid Header */}
+        <div className="grid grid-cols-7 gap-1 text-center border-b border-slate-100 dark:border-slate-850 pb-2">
+          {dayLabels.map((label, idx) => (
+            <div key={label} className={`text-[9.5px] font-black uppercase tracking-widest ${idx === 0 || idx === 6 ? "text-rose-500" : "text-slate-400"}`}>
+              {label}
+            </div>
+          ))}
+        </div>
+
+        {/* Calendar Grid Cells */}
+        <div className="grid grid-cols-7 gap-1 bg-slate-50 dark:bg-slate-950/30 p-1 rounded-xl border border-slate-150 dark:border-slate-850">
+          {calendarDays.map((cell, idx) => {
+            const dayItems = filteredContents.filter(item => item.targetDate === cell.dateString);
+            const isToday = cell.dateString === new Date().toISOString().split("T")[0];
+
+            return (
+              <div
+                key={idx}
+                className={`min-h-[110px] bg-white dark:bg-slate-900 border ${
+                  isToday 
+                    ? "border-indigo-500 ring-2 ring-indigo-500/15" 
+                    : "border-slate-150 dark:border-slate-800/60"
+                } p-2 rounded-lg flex flex-col justify-between group hover:shadow-md transition-all ${
+                  cell.isCurrentMonth ? "" : "opacity-40"
+                }`}
+              >
+                {/* Date number and add button */}
+                <div className="flex items-center justify-between">
+                  <span className={`text-[10px] font-black font-mono px-1.5 py-0.5 rounded-md ${
+                    isToday 
+                      ? "bg-indigo-600 text-white font-extrabold" 
+                      : cell.isCurrentMonth
+                      ? "text-slate-700 dark:text-slate-300"
+                      : "text-slate-400"
+                  }`}>
+                    {cell.date.getDate()}
+                  </span>
+                  
+                  <button
+                    onClick={() => {
+                      setNewTargetDate(cell.dateString);
+                      setNewTitle("");
+                      setNewType("Reels");
+                      setNewEditorId(currentUser?.id || "");
+                      setNewNotes("");
+                      setNewPlatforms(["Instagram Reels"]);
+                      setNewCaption("");
+                      setNewChecklist({
+                        script: false,
+                        filming: false,
+                        editing: false,
+                        thumbnail: false,
+                        caption: false
+                      });
+                      setShowAddModal(true);
+                    }}
+                    className="p-0.5 text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors opacity-0 group-hover:opacity-100 cursor-pointer"
+                    title="Buat Konten di tanggal ini"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Day content items list */}
+                <div className="flex-1 mt-1.5 space-y-1 overflow-y-auto max-h-[85px] scrollbar-none pr-0.5 text-left">
+                  {dayItems.map(item => {
+                    const statusColors: Record<ContentProduction["status"], string> = {
+                      Ideation: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-200/60",
+                      Scripting: "bg-amber-50 text-amber-700 dark:bg-amber-950/20 dark:text-amber-400 border-amber-200/50",
+                      Filming: "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/20 dark:text-indigo-400 border-indigo-200/50",
+                      Editing: "bg-blue-50 text-blue-700 dark:bg-blue-950/20 dark:text-blue-400 border-blue-200/50",
+                      Ready: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/20 dark:text-emerald-400 border-emerald-200/50",
+                      Posted: "bg-rose-50 text-rose-700 dark:bg-rose-950/20 dark:text-rose-400 border-rose-200/50"
+                    };
+
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenEditModal(item);
+                        }}
+                        className={`text-[9px] px-1.5 py-0.5 rounded border leading-snug cursor-pointer hover:scale-[1.02] transition-transform truncate font-extrabold uppercase tracking-wide ${
+                          statusColors[item.status] || "bg-slate-100 text-slate-800"
+                        }`}
+                        title={`${item.title} (${item.status})`}
+                      >
+                        {item.type === "Reels" ? "🎬 " : "📢 "}
+                        {item.title}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -271,7 +616,7 @@ export const ContentProductionView: React.FC = () => {
           {currentUser && ["Admin", "Manager", "Owner"].includes(currentUser.role) && (
             <button
               onClick={() => setShowKpiModal(true)}
-              className="p-2 sm:px-3 sm:py-2 bg-white dark:bg-slate-900 hover:bg-slate-50 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5 transition-all shadow-xs"
+              className="p-2 sm:px-3 sm:py-2 bg-white dark:bg-slate-900 hover:bg-slate-50 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
             >
               <Settings2 className="w-4 h-4 text-slate-500" />
               <span className="hidden sm:inline">Set Target KPI</span>
@@ -280,7 +625,7 @@ export const ContentProductionView: React.FC = () => {
 
           <button
             onClick={handleOpenAddModal}
-            className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md shadow-indigo-200 dark:shadow-none transition-all"
+            className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md shadow-indigo-200 dark:shadow-none transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Tambah Tugas Konten
@@ -294,7 +639,7 @@ export const ContentProductionView: React.FC = () => {
         <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-2xl p-4 shadow-xs relative overflow-hidden">
           <div className="absolute top-0 right-0 -mt-2 -mr-2 w-24 h-24 bg-gradient-to-tr from-pink-500/10 to-indigo-500/10 rounded-full blur-xl" />
           <div className="flex items-start justify-between">
-            <div className="space-y-1">
+            <div className="space-y-1 text-left">
               <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">Target Reels Mingguan</span>
               <h4 className="text-xl font-black text-slate-800 dark:text-slate-100 flex items-baseline gap-1.5">
                 {weeklyStats.reelsPosted} <span className="text-xs text-slate-400 font-bold">/ {weeklyStats.reelsTarget} reels</span>
@@ -318,7 +663,7 @@ export const ContentProductionView: React.FC = () => {
                 style={{ width: `${Math.min(100, (weeklyStats.reelsPosted / weeklyStats.reelsTarget) * 100)}%` }}
               />
             </div>
-            <p className="text-[9px] text-slate-400 italic">Target output: 3-5 video Reels per minggu untuk organik branding.</p>
+            <p className="text-[9px] text-slate-450 font-medium italic text-left">Target output: 3-5 video Reels per minggu untuk organik branding.</p>
           </div>
         </div>
 
@@ -326,7 +671,7 @@ export const ContentProductionView: React.FC = () => {
         <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-2xl p-4 shadow-xs relative overflow-hidden">
           <div className="absolute top-0 right-0 -mt-2 -mr-2 w-24 h-24 bg-gradient-to-tr from-indigo-500/10 to-blue-500/10 rounded-full blur-xl" />
           <div className="flex items-start justify-between">
-            <div className="space-y-1">
+            <div className="space-y-1 text-left">
               <span className="text-[9px] font-black uppercase tracking-widest text-slate-400">Target Ads Mingguan</span>
               <h4 className="text-xl font-black text-slate-800 dark:text-slate-100 flex items-baseline gap-1.5">
                 {weeklyStats.adsPosted} <span className="text-xs text-slate-400 font-bold">/ {weeklyStats.adsTarget} video</span>
@@ -350,7 +695,7 @@ export const ContentProductionView: React.FC = () => {
                 style={{ width: `${Math.min(100, (weeklyStats.adsPosted / weeklyStats.adsTarget) * 100)}%` }}
               />
             </div>
-            <p className="text-[9px] text-slate-400 italic">Target output: minimal 3 video iklan berbayar diposting per minggu.</p>
+            <p className="text-[9px] text-slate-450 font-medium italic text-left">Target output: minimal 3 video iklan berbayar diposting per minggu.</p>
           </div>
         </div>
 
@@ -362,7 +707,7 @@ export const ContentProductionView: React.FC = () => {
               <span className="p-1.5 bg-slate-800 text-slate-200 rounded-lg">
                 <Calendar className="w-4 h-4 text-indigo-400" />
               </span>
-              <div>
+              <div className="text-left">
                 <span className="text-[8px] font-bold text-slate-400 uppercase tracking-widest block">Minggu Ini</span>
                 <span className="text-xs font-black font-mono text-indigo-300">
                   {currentWeekRange.mondayStr} s.d {currentWeekRange.sundayStr}
@@ -372,15 +717,15 @@ export const ContentProductionView: React.FC = () => {
           </div>
 
           <div className="mt-4 border-t border-slate-800 pt-3 flex items-center justify-between">
-            <div>
-              <span className="text-[8px] text-slate-450 uppercase font-bold block">Status Tim</span>
+            <div className="text-left">
+              <span className="text-[8px] text-slate-400 uppercase font-bold block">Status Tim</span>
               <span className="text-xs font-black text-emerald-400 flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3.5 h-3.5 animate-pulse" />
                 Aktif Memproduksi
               </span>
             </div>
             <div className="text-right">
-              <span className="text-[8px] text-slate-450 uppercase font-bold block">Total Tugas</span>
+              <span className="text-[8px] text-slate-400 uppercase font-bold block">Total Tugas</span>
               <span className="text-xs font-mono font-black text-slate-200">
                 {contentProductions.length} Item
               </span>
@@ -390,37 +735,61 @@ export const ContentProductionView: React.FC = () => {
       </div>
 
       {/* FILTER & MODE TAB PANEL */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs space-y-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-sm space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           
-          {/* Tabs switch: Board or List */}
+          {/* Tabs switch: Board, List, Calendar */}
           <div className="flex items-center gap-1.5 p-1 bg-slate-50 dark:bg-slate-950 rounded-xl w-fit">
             <button
               onClick={() => setActiveTab("board")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1 ${
                 activeTab === "board"
                   ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs"
                   : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
               }`}
             >
-              <Layers className="w-3.5 h-3.5 inline mr-1.5" />
-              Kanban Board
+              <Layers className="w-3.5 h-3.5" />
+              <span>Kanban Board</span>
             </button>
             <button
               onClick={() => setActiveTab("list")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1 ${
                 activeTab === "list"
                   ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs"
                   : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
               }`}
             >
-              <Clock className="w-3.5 h-3.5 inline mr-1.5" />
-              Daftar / Timeline
+              <Clock className="w-3.5 h-3.5" />
+              <span>Timeline / List</span>
+            </button>
+            <button
+              onClick={() => setActiveTab("calendar")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1 ${
+                activeTab === "calendar"
+                  ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>Kalender Posting</span>
             </button>
           </div>
 
           {/* Quick Filters */}
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 w-full lg:w-auto">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 w-full lg:w-auto">
+            {/* My Tasks toggle */}
+            <button
+              onClick={() => setOnlyMyContent(prev => !prev)}
+              className={`px-2.5 py-1.5 border rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                onlyMyContent 
+                  ? "bg-indigo-600 border-indigo-600 text-white" 
+                  : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100"
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>{onlyMyContent ? "Tugas Saya Saja" : "Semua Tugas"}</span>
+            </button>
+
             {/* Search Input */}
             <div className="relative">
               <span className="absolute inset-y-0 left-0 flex items-center pl-2.5 pointer-events-none text-slate-400">
@@ -439,7 +808,7 @@ export const ContentProductionView: React.FC = () => {
             <select
               value={filterType}
               onChange={(e) => setFilterType(e.target.value as any)}
-              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
             >
               <option value="All">Semua Tipe Konten</option>
               <option value="Reels">Instagram/TikTok Reels</option>
@@ -449,10 +818,11 @@ export const ContentProductionView: React.FC = () => {
             {/* Editor Filter */}
             <select
               value={filterEditor}
+              disabled={onlyMyContent}
               onChange={(e) => setFilterEditor(e.target.value)}
-              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer disabled:opacity-50"
             >
-              <option value="All">Semua Konten Kreator</option>
+              <option value="All">Semua Kreator</option>
               {teamMembers.map(m => (
                 <option key={m.id} value={m.id}>{m.name} ({m.role})</option>
               ))}
@@ -462,7 +832,7 @@ export const ContentProductionView: React.FC = () => {
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
-              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
             >
               <option value="All">Semua Status</option>
               {columns.map(col => (
@@ -475,45 +845,56 @@ export const ContentProductionView: React.FC = () => {
 
       {/* KANBAN BOARD VIEW */}
       {activeTab === "board" && (
-        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3.5 items-start overflow-x-auto pb-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3.5 items-start overflow-x-auto pb-4 outline-none">
           {columns.map((column) => {
             const columnItems = filteredContents.filter(item => item.status === column.id);
+            const isOver = activeDropCol === column.id;
+
             return (
               <div 
                 key={column.id} 
-                className="bg-slate-50 dark:bg-slate-950/45 border border-slate-200/60 dark:border-slate-850 rounded-2xl p-3 flex flex-col h-[550px] transition-all"
-                onDragOver={handleDragOver}
+                className={`border rounded-2xl p-3.5 flex flex-col h-[580px] transition-all duration-200 ${column.bg} ${
+                  isOver 
+                    ? "border-indigo-500 ring-2 ring-indigo-500/10 bg-indigo-50/5 scale-[1.01]" 
+                    : "border-slate-200/60 dark:border-slate-850"
+                }`}
+                onDragOver={(e) => handleDragOver(e, column.id)}
                 onDrop={(e) => handleDrop(e, column.id)}
               >
                 {/* Column Title */}
-                <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-200/50 dark:border-slate-800/50">
-                  <span className={`text-[11px] font-black uppercase tracking-wider ${column.color}`}>
-                    {column.label}
-                  </span>
-                  <span className="text-[10px] bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-black px-1.5 py-0.5 rounded-md">
+                <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-slate-200/50 dark:border-slate-800/50">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className={`w-2 h-2 rounded-full ${column.dot}`} />
+                    <span className={`text-[10.5px] font-black uppercase tracking-wider ${column.color} truncate`}>
+                      {column.label}
+                    </span>
+                  </div>
+                  <span className="text-[10px] bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-extrabold px-2 py-0.5 rounded-full font-mono">
                     {columnItems.length}
                   </span>
                 </div>
 
                 {/* Column Container */}
-                <div className="flex-1 overflow-y-auto space-y-2.5 scrollbar-thin">
+                <div className="flex-1 overflow-y-auto space-y-3.5 scrollbar-thin pr-0.5">
                   {columnItems.length === 0 ? (
-                    <div className="h-full flex items-center justify-center p-4 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
-                      <span className="text-[10px] text-slate-400 font-bold text-center">Tarik atau taruh tugas di sini</span>
+                    <div className="h-36 flex flex-col items-center justify-center p-4 border border-dashed border-slate-200 dark:border-slate-800/80 rounded-xl bg-white/40 dark:bg-transparent">
+                      <span className="text-[10px] text-slate-400 font-bold text-center">Tarik tugas ke sini</span>
                     </div>
                   ) : (
                     columnItems.map((item) => {
                       const isOverdue = new Date(item.targetDate).getTime() < new Date().setHours(0,0,0,0) && item.status !== "Posted";
+                      const checklistStats = getChecklistStats(item);
+
                       return (
                         <div
                           key={item.id}
                           draggable
                           onDragStart={(e) => handleDragStart(e, item.id)}
                           onClick={() => handleOpenEditModal(item)}
-                          className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 p-3 rounded-xl shadow-xs hover:shadow-md transition-all cursor-grab active:cursor-grabbing border-l-3 border-l-indigo-500 select-none text-left"
+                          className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 p-3.5 rounded-2xl shadow-xs hover:shadow-md hover:border-slate-300 dark:hover:border-slate-750 transition-all cursor-grab active:cursor-grabbing border-l-[3.5px] border-l-indigo-500 relative overflow-hidden select-none text-left space-y-2.5"
                         >
-                          <div className="flex items-center justify-between gap-1 mb-1.5">
-                            <span className={`text-[8px] px-1.5 py-0.5 rounded-full font-black uppercase tracking-wider ${
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className={`text-[8px] px-2 py-0.5 rounded-md font-black uppercase tracking-wider ${
                               item.type === "Reels" 
                                 ? "bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-400"
                                 : "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400"
@@ -521,34 +902,71 @@ export const ContentProductionView: React.FC = () => {
                               {item.type}
                             </span>
                             
-                            {item.status === "Posted" && (
-                              <span className="text-[8px] font-black text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-1 py-0.5 rounded uppercase">
+                            {item.status === "Posted" ? (
+                              <span className="text-[8px] font-black text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded uppercase">
                                 Posted
                               </span>
-                            )}
+                            ) : isOverdue ? (
+                              <span className="text-[8px] font-black text-rose-500 bg-rose-50 dark:bg-rose-950/30 px-1.5 py-0.5 rounded uppercase flex items-center gap-0.5 animate-pulse">
+                                <AlertCircle className="w-2.5 h-2.5" /> Overdue
+                              </span>
+                            ) : null}
                           </div>
 
-                          <h5 className="text-[11px] font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wide line-clamp-2">
+                          <h5 className="text-[11.5px] font-extrabold text-slate-800 dark:text-slate-150 uppercase tracking-wide line-clamp-2">
                             {item.title}
                           </h5>
 
+                          {/* Social Target Platform Badges */}
+                          {item.platforms && item.platforms.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {item.platforms.slice(0, 3).map((plat) => {
+                                const style = getPlatformIconStyle(plat);
+                                return (
+                                  <span key={plat} className={`text-[8px] font-bold px-1 py-0.5 rounded border uppercase font-mono tracking-tighter ${style.bg}`}>
+                                    {style.label}
+                                  </span>
+                                );
+                              })}
+                              {item.platforms.length > 3 && (
+                                <span className="text-[8px] font-bold px-1 bg-slate-100 text-slate-500 rounded border border-slate-200">
+                                  +{item.platforms.length - 3}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Interactive Subtask Checklist Mini Tracker */}
+                          <div className="space-y-1 bg-slate-50 dark:bg-slate-950/40 p-2 rounded-xl border border-slate-100 dark:border-slate-850">
+                            <div className="flex justify-between items-center text-[9px] font-bold text-slate-400">
+                              <span className="flex items-center gap-1">
+                                <CheckSquare className="w-3 h-3 text-indigo-500" />
+                                <span>Checklist</span>
+                              </span>
+                              <span>{checklistStats.completed}/{checklistStats.total} ({checklistStats.percentage}%)</span>
+                            </div>
+                            <div className="w-full bg-slate-200 dark:bg-slate-800 h-1 rounded-full overflow-hidden">
+                              <div className="bg-indigo-600 h-full rounded-full" style={{ width: `${checklistStats.percentage}%` }} />
+                            </div>
+                          </div>
+
                           {item.notes && (
-                            <p className="text-[9.5px] text-slate-400 mt-1 line-clamp-2">
-                              {item.notes}
+                            <p className="text-[9.5px] text-slate-400 mt-1 line-clamp-1 italic">
+                              "{item.notes}"
                             </p>
                           )}
 
-                          <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                            <div className="flex items-center gap-1">
-                              <span className="w-4 h-4 rounded-full bg-slate-150 dark:bg-slate-800 text-[8px] font-black uppercase flex items-center justify-center text-slate-600 dark:text-slate-300">
+                          <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="w-4.5 h-4.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-[8.5px] font-black uppercase flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0 shadow-xs border border-indigo-100/50">
                                 {item.editorName ? item.editorName.substring(0, 2) : "UN"}
                               </span>
-                              <span className="text-[9px] text-slate-500 font-bold truncate max-w-[60px]">
+                              <span className="text-[9.5px] text-slate-500 dark:text-slate-400 font-extrabold truncate max-w-[80px]">
                                 {item.editorName}
                               </span>
                             </div>
 
-                            <span className={`text-[9px] font-mono font-black ${isOverdue ? "text-rose-500" : "text-slate-400"}`}>
+                            <span className={`text-[9.5px] font-mono font-bold shrink-0 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-950 text-slate-400 ${isOverdue ? "text-rose-500 bg-rose-50/50 dark:bg-rose-950/20 font-black" : ""}`}>
                               {item.targetDate.split("-").slice(1).join("/")}
                             </span>
                           </div>
@@ -565,120 +983,155 @@ export const ContentProductionView: React.FC = () => {
 
       {/* LIST & TIMELINE VIEW */}
       {activeTab === "list" && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs text-left">
           <div className="p-4 border-b border-slate-150 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/20 flex items-center justify-between">
             <span className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wide">
               Timeline Jadwal Publikasi Konten
             </span>
           </div>
 
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-[9.5px] text-slate-400 font-black uppercase tracking-wider bg-slate-50/50 dark:bg-slate-950/10">
-                <th className="py-3 px-4">Detail Konten / Judul</th>
-                <th className="py-3 px-4">Tipe</th>
-                <th className="py-3 px-4">Penanggung Jawab</th>
-                <th className="py-3 px-4">Target Publikasi</th>
-                <th className="py-3 px-4">Tanggal Posting</th>
-                <th className="py-3 px-4">Status Produksi</th>
-                <th className="py-3 px-4 text-center">Video Link</th>
-                <th className="py-3 px-4 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-850">
-              {filteredContents.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-8 px-4 text-center text-slate-400 font-bold">
-                    Tidak ditemukan data tugas produksi konten.
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse min-w-[900px]">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-[9.5px] text-slate-400 font-black uppercase tracking-wider bg-slate-50/50 dark:bg-slate-950/10">
+                  <th className="py-3 px-4">Detail Konten / Judul</th>
+                  <th className="py-3 px-4">Tipe</th>
+                  <th className="py-3 px-4">Platform Target</th>
+                  <th className="py-3 px-4">Penanggung Jawab</th>
+                  <th className="py-3 px-4">Checklist</th>
+                  <th className="py-3 px-4">Target Publikasi</th>
+                  <th className="py-3 px-4">Tanggal Posting</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-center">Video Link</th>
+                  <th className="py-3 px-4 text-center">Aksi</th>
                 </tr>
-              ) : (
-                filteredContents.map((item) => {
-                  const column = columns.find(c => c.id === item.status);
-                  const isOverdue = new Date(item.targetDate).getTime() < new Date().setHours(0,0,0,0) && item.status !== "Posted";
-                  return (
-                    <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/40 transition-colors">
-                      <td className="py-3.5 px-4">
-                        <span className="font-extrabold text-slate-800 dark:text-slate-200 uppercase block tracking-wide">
-                          {item.title}
-                        </span>
-                        {item.notes && (
-                          <span className="text-[10px] text-slate-400 mt-0.5 block line-clamp-1 italic">
-                            "{item.notes}"
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-850">
+                {filteredContents.length === 0 ? (
+                  <tr>
+                    <td colSpan={10} className="py-10 px-4 text-center text-slate-400 font-bold">
+                      Tidak ditemukan data tugas produksi konten.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredContents.map((item) => {
+                    const column = columns.find(c => c.id === item.status);
+                    const isOverdue = new Date(item.targetDate).getTime() < new Date().setHours(0,0,0,0) && item.status !== "Posted";
+                    const checklistStats = getChecklistStats(item);
+
+                    return (
+                      <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/40 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <span className="font-extrabold text-slate-800 dark:text-slate-200 uppercase block tracking-wide">
+                            {item.title}
                           </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className={`text-[9px] px-2 py-0.5 rounded font-black uppercase ${
-                          item.type === "Reels" 
-                            ? "bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-400"
-                            : "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400"
-                        }`}>
-                          {item.type}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-1.5">
-                          <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 text-[8.5px] font-black uppercase flex items-center justify-center text-slate-600 dark:text-slate-300">
-                            {item.editorName ? item.editorName.substring(0,2) : "UN"}
+                          {item.notes && (
+                            <span className="text-[10px] text-slate-400 mt-0.5 block line-clamp-1 italic">
+                              "{item.notes}"
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className={`text-[9px] px-2.5 py-0.5 rounded font-black uppercase ${
+                            item.type === "Reels" 
+                              ? "bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-400"
+                              : "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400"
+                          }`}>
+                            {item.type}
                           </span>
-                          <span className="font-bold text-slate-700 dark:text-slate-300">
-                            {item.editorName}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex flex-wrap gap-1 max-w-[150px]">
+                            {item.platforms && item.platforms.length > 0 ? (
+                              item.platforms.map(p => {
+                                const st = getPlatformIconStyle(p);
+                                return (
+                                  <span key={p} className={`text-[8px] font-bold px-1 py-0.5 rounded border uppercase font-mono ${st.bg}`}>
+                                    {st.label}
+                                  </span>
+                                );
+                              })
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 text-[8.5px] font-black uppercase flex items-center justify-center text-slate-600 dark:text-slate-300">
+                              {item.editorName ? item.editorName.substring(0,2) : "UN"}
+                            </span>
+                            <span className="font-bold text-slate-700 dark:text-slate-300">
+                              {item.editorName}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-bold font-mono text-slate-600 dark:text-slate-400">
+                              {checklistStats.completed}/{checklistStats.total}
+                            </span>
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                              <div className="bg-indigo-600 h-full rounded-full" style={{ width: `${checklistStats.percentage}%` }} />
+                            </div>
+                          </div>
+                        </td>
+                        <td className={`py-3.5 px-4 font-mono font-bold ${isOverdue ? "text-rose-500 font-black" : "text-slate-600 dark:text-slate-350"}`}>
+                          {item.targetDate} {isOverdue && <span className="text-[9px] font-black block text-rose-500">(OVERDUE)</span>}
+                        </td>
+                        <td className="py-3.5 px-4 font-mono text-slate-500 font-semibold">
+                          {item.publishDate || "-"}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className={`text-[9px] px-2.5 py-0.5 rounded-full font-black uppercase ${
+                            item.status === "Posted" 
+                              ? "bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-450"
+                              : item.status === "Ready"
+                              ? "bg-blue-100 dark:bg-blue-950/40 text-blue-700 dark:text-blue-450"
+                              : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                          }`}>
+                            {column?.label || item.status}
                           </span>
-                        </div>
-                      </td>
-                      <td className={`py-3.5 px-4 font-mono font-bold ${isOverdue ? "text-rose-500 font-black" : "text-slate-600 dark:text-slate-350"}`}>
-                        {item.targetDate} {isOverdue && <span className="text-[9px] font-black block text-rose-500">(OVERDUE)</span>}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono text-slate-500 font-semibold">
-                        {item.publishDate || "-"}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className={`text-[9px] px-2.5 py-0.5 rounded-full font-black uppercase ${
-                          item.status === "Posted" 
-                            ? "bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-450"
-                            : item.status === "Ready"
-                            ? "bg-blue-100 dark:bg-blue-950/40 text-blue-700 dark:text-blue-450"
-                            : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-                        }`}>
-                          {column?.label || item.status}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-center">
-                        {item.videoUrl ? (
-                          <a 
-                            href={item.videoUrl} 
-                            target="_blank" 
-                            rel="noopener noreferrer" 
-                            className="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800 font-extrabold"
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          {item.videoUrl ? (
+                            <a 
+                              href={item.videoUrl} 
+                              target="_blank" 
+                              rel="noopener noreferrer" 
+                              className="inline-flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800 font-extrabold cursor-pointer"
+                            >
+                              Tonton <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : (
+                            <span className="text-slate-400 font-medium">-</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          <button
+                            onClick={() => handleOpenEditModal(item)}
+                            className="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg transition-colors inline-block cursor-pointer"
                           >
-                            Tonton <ExternalLink className="w-3 h-3" />
-                          </a>
-                        ) : (
-                          <span className="text-slate-405 font-medium">-</span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 text-center">
-                        <button
-                          onClick={() => handleOpenEditModal(item)}
-                          className="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg transition-colors inline-block cursor-pointer"
-                        >
-                          <Edit className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                            <Edit className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
+
+      {/* CALENDAR VIEW */}
+      {activeTab === "calendar" && renderCalendarView()}
 
       {/* MODAL: ADD CONTENT PRODUCTION */}
       {showAddModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl animate-scale-up">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl animate-scale-up">
             <div className="p-5 border-b border-slate-150 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-black text-slate-850 dark:text-slate-100 uppercase tracking-wider flex items-center gap-2">
                 <Plus className="w-4 h-4 text-indigo-500" /> Tambah Tugas Konten Baru
@@ -691,9 +1144,9 @@ export const ContentProductionView: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleCreateContent} className="p-5 space-y-4">
+            <form onSubmit={handleCreateContent} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-left">
               {/* TITLE */}
-              <div className="space-y-1 text-left">
+              <div className="space-y-1">
                 <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Judul / Ide Konten</label>
                 <input
                   type="text"
@@ -707,19 +1160,19 @@ export const ContentProductionView: React.FC = () => {
 
               {/* TIPE & TARGET DATE */}
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1 text-left">
+                <div className="space-y-1">
                   <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Tipe Output</label>
                   <select
                     value={newType}
                     onChange={(e) => setNewType(e.target.value as any)}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                   >
                     <option value="Reels">Reels Organik</option>
                     <option value="Ads">Video Ads Promosi</option>
                   </select>
                 </div>
 
-                <div className="space-y-1 text-left">
+                <div className="space-y-1">
                   <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Target Publikasi</label>
                   <input
                     type="date"
@@ -731,13 +1184,40 @@ export const ContentProductionView: React.FC = () => {
                 </div>
               </div>
 
+              {/* SOCIAL PLATFORMS */}
+              <div className="space-y-1">
+                <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block mb-1">Pilih Platform Target</label>
+                <div className="grid grid-cols-2 gap-2 bg-slate-50 dark:bg-slate-950/40 p-3 rounded-xl border border-slate-150 dark:border-slate-850">
+                  {platformOptions.map(plat => {
+                    const selected = newPlatforms.includes(plat);
+                    return (
+                      <label key={plat} className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => {
+                            if (selected) {
+                              setNewPlatforms(newPlatforms.filter(p => p !== plat));
+                            } else {
+                              setNewPlatforms([...newPlatforms, plat]);
+                            }
+                          }}
+                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>{plat}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* ASSIGNED EDITOR / TEAM */}
-              <div className="space-y-1 text-left">
+              <div className="space-y-1">
                 <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Penanggung Jawab Konten</label>
                 <select
                   value={newEditorId}
                   onChange={(e) => setNewEditorId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                 >
                   <option value="">-- Pilih Konten Kreator --</option>
                   {teamMembers.map(m => (
@@ -747,13 +1227,25 @@ export const ContentProductionView: React.FC = () => {
               </div>
 
               {/* NOTES */}
-              <div className="space-y-1 text-left">
+              <div className="space-y-1">
                 <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Brief / Catatan Kreatif</label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   placeholder="Isi brief konten, konsep editing, sound track atau call to action..."
                   value={newNotes}
                   onChange={(e) => setNewNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                />
+              </div>
+
+              {/* CAPTION TEXT AREA */}
+              <div className="space-y-1">
+                <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Draft Copywriting Caption</label>
+                <textarea
+                  rows={2}
+                  placeholder="Ketik draf takarir / caption media sosial di sini agar siap dipakai..."
+                  value={newCaption}
+                  onChange={(e) => setNewCaption(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
               </div>
@@ -782,7 +1274,7 @@ export const ContentProductionView: React.FC = () => {
       {/* MODAL: EDIT & UPDATE CONTENT PRODUCTION */}
       {showEditModal && selectedContent && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl animate-scale-up">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl animate-scale-up">
             <div className="p-5 border-b border-slate-150 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-black text-slate-850 dark:text-slate-100 uppercase tracking-wider flex items-center gap-2">
                 <Edit className="w-4 h-4 text-indigo-500" /> Detail & Edit Tugas Konten
@@ -795,9 +1287,9 @@ export const ContentProductionView: React.FC = () => {
               </button>
             </div>
 
-            <form onSubmit={handleUpdateContent} className="p-5 space-y-4">
+            <form onSubmit={handleUpdateContent} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto text-left">
               {/* TITLE */}
-              <div className="space-y-1 text-left">
+              <div className="space-y-1">
                 <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Judul / Ide Konten</label>
                 <input
                   type="text"
@@ -809,12 +1301,12 @@ export const ContentProductionView: React.FC = () => {
               </div>
 
               {/* STATUS PRODUKSI */}
-              <div className="space-y-1 text-left">
+              <div className="space-y-1">
                 <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Alur Status Kerja</label>
                 <select
                   value={editStatus}
                   onChange={(e) => setEditStatus(e.target.value as any)}
-                  className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-extrabold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-extrabold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                 >
                   {columns.map(col => (
                     <option key={col.id} value={col.id}>{col.label}</option>
@@ -822,10 +1314,89 @@ export const ContentProductionView: React.FC = () => {
                 </select>
               </div>
 
-              {/* DYNAMIC FOR "POSTED" STATUS INPUUTS */}
+              {/* DYNAMIC CHECKLIST PROGRESS */}
+              <div className="space-y-2 bg-slate-50 dark:bg-slate-950/40 p-3.5 rounded-2xl border border-slate-150 dark:border-slate-800">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-indigo-600 dark:text-indigo-400 uppercase font-black tracking-wider flex items-center gap-1.5">
+                    <CheckSquare className="w-4 h-4" /> Checklist Progres Produksi
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                    {Object.values(editChecklist).filter(Boolean).length} / 5 Langkah
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleEditChecklistItem("script")}
+                    className={`p-2 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all text-left ${
+                      editChecklist.script 
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/20 dark:border-emerald-900/40 dark:text-emerald-400" 
+                        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50"
+                    }`}
+                  >
+                    {editChecklist.script ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <Square className="w-4 h-4 text-slate-400 shrink-0" />}
+                    <span>1. Naskah Selesai (Script)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => toggleEditChecklistItem("filming")}
+                    className={`p-2 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all text-left ${
+                      editChecklist.filming 
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/20 dark:border-emerald-900/40 dark:text-emerald-400" 
+                        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50"
+                    }`}
+                  >
+                    {editChecklist.filming ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <Square className="w-4 h-4 text-slate-400 shrink-0" />}
+                    <span>2. Syuting Selesai (Filming)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => toggleEditChecklistItem("editing")}
+                    className={`p-2 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all text-left ${
+                      editChecklist.editing 
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/20 dark:border-emerald-900/40 dark:text-emerald-400" 
+                        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50"
+                    }`}
+                  >
+                    {editChecklist.editing ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <Square className="w-4 h-4 text-slate-400 shrink-0" />}
+                    <span>3. Editing & Rendering</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => toggleEditChecklistItem("thumbnail")}
+                    className={`p-2 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all text-left ${
+                      editChecklist.thumbnail 
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/20 dark:border-emerald-900/40 dark:text-emerald-400" 
+                        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50"
+                    }`}
+                  >
+                    {editChecklist.thumbnail ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <Square className="w-4 h-4 text-slate-400 shrink-0" />}
+                    <span>4. Thumbnail / Cover Siap</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => toggleEditChecklistItem("caption")}
+                    className={`p-2 rounded-xl border text-xs font-bold flex items-center gap-2 transition-all text-left sm:col-span-2 ${
+                      editChecklist.caption 
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/20 dark:border-emerald-900/40 dark:text-emerald-400" 
+                        : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50"
+                    }`}
+                  >
+                    {editChecklist.caption ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <Square className="w-4 h-4 text-slate-400 shrink-0" />}
+                    <span>5. Caption Copywriting / Takarir Siap</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* DYNAMIC FOR "POSTED" STATUS INPUTS */}
               {editStatus === "Posted" && (
-                <div className="bg-slate-50 dark:bg-slate-950/40 p-3 rounded-xl border border-slate-150 dark:border-slate-850 space-y-3">
-                  <div className="space-y-1 text-left">
+                <div className="bg-slate-50 dark:bg-slate-950/40 p-3.5 rounded-2xl border border-slate-150 dark:border-slate-850 space-y-3">
+                  <div className="space-y-1">
                     <label className="text-[9px] text-indigo-600 dark:text-indigo-400 uppercase font-black tracking-wider block">Link Video Posting (URL)</label>
                     <input
                       type="url"
@@ -836,7 +1407,7 @@ export const ContentProductionView: React.FC = () => {
                     />
                   </div>
 
-                  <div className="space-y-1 text-left">
+                  <div className="space-y-1">
                     <label className="text-[9px] text-indigo-600 dark:text-indigo-400 uppercase font-black tracking-wider block">Tanggal Posting / Upload</label>
                     <input
                       type="date"
@@ -850,19 +1421,19 @@ export const ContentProductionView: React.FC = () => {
 
               {/* TIPE & TARGET DATE */}
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1 text-left">
+                <div className="space-y-1">
                   <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Tipe Output</label>
                   <select
                     value={editType}
                     onChange={(e) => setEditType(e.target.value as any)}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                   >
                     <option value="Reels">Reels Organik</option>
                     <option value="Ads">Video Ads Promosi</option>
                   </select>
                 </div>
 
-                <div className="space-y-1 text-left">
+                <div className="space-y-1">
                   <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Target Publikasi</label>
                   <input
                     type="date"
@@ -874,13 +1445,40 @@ export const ContentProductionView: React.FC = () => {
                 </div>
               </div>
 
+              {/* SOCIAL PLATFORMS */}
+              <div className="space-y-1">
+                <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block mb-1">Pilih Platform Target</label>
+                <div className="grid grid-cols-2 gap-2 bg-slate-50 dark:bg-slate-950/40 p-3 rounded-xl border border-slate-150 dark:border-slate-850">
+                  {platformOptions.map(plat => {
+                    const selected = editPlatforms.includes(plat);
+                    return (
+                      <label key={plat} className="flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => {
+                            if (selected) {
+                              setEditPlatforms(editPlatforms.filter(p => p !== plat));
+                            } else {
+                              setEditPlatforms([...editPlatforms, plat]);
+                            }
+                          }}
+                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>{plat}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* ASSIGNED EDITOR / TEAM */}
-              <div className="space-y-1 text-left">
+              <div className="space-y-1">
                 <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Penanggung Jawab Konten</label>
                 <select
                   value={editEditorId}
                   onChange={(e) => setEditEditorId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                 >
                   <option value="">-- Pilih Konten Kreator --</option>
                   {teamMembers.map(m => (
@@ -890,13 +1488,47 @@ export const ContentProductionView: React.FC = () => {
               </div>
 
               {/* NOTES */}
-              <div className="space-y-1 text-left">
+              <div className="space-y-1">
                 <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Brief / Catatan Kreatif</label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                />
+              </div>
+
+              {/* CAPTION COPYWRITING EDITOR & COPY HELPER */}
+              <div className="space-y-2 bg-slate-50 dark:bg-slate-950/40 p-3 rounded-2xl border border-slate-150 dark:border-slate-850">
+                <div className="flex items-center justify-between">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Takarir / Caption Copywriting</label>
+                  {editCaption && (
+                    <button
+                      type="button"
+                      onClick={copyToClipboard}
+                      className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 text-[10px] font-black rounded-lg transition-all flex items-center gap-1 cursor-pointer"
+                    >
+                      {copyFeedback ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-500" />
+                          <span className="text-emerald-500">Berhasil Disalin!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Salin Caption</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                <textarea
+                  rows={3}
+                  placeholder="Isi caption copywriting media sosial yang menarik di sini..."
+                  value={editCaption}
+                  onChange={(e) => setEditCaption(e.target.value)}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
               </div>
 
@@ -948,7 +1580,7 @@ export const ContentProductionView: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveKpis} className="p-5 space-y-4">
-              <p className="text-[11px] text-slate-400">Tentukan target mingguan untuk dipantau di dashboard produksi konten.</p>
+              <p className="text-[11px] text-slate-400 text-left">Tentukan target mingguan untuk dipantau di dashboard produksi konten.</p>
 
               {/* TARGET REELS */}
               <div className="space-y-1 text-left">
