@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState, useEffect } from "react";
 import { 
   Users, 
   TrendingUp, 
@@ -11,7 +11,9 @@ import {
   PhoneCall,
   Crown,
   AlertCircle,
-  Zap
+  Zap,
+  Settings,
+  Sliders
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { 
@@ -36,6 +38,27 @@ interface DashboardViewProps {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelectedLead, onSelectLead }) => {
   const { leads, currentFilterProject, setFilterProject, projects, teamMembers, currentUser } = useCRM();
+
+  const [runningMonth, setRunningMonth] = useState<number>(() => {
+    const saved = localStorage.getItem("best_crm_running_month");
+    return saved ? parseInt(saved, 10) : 6; // Defaults to July (6)
+  });
+
+  const [customTargets, setCustomTargets] = useState<{ [key: string]: number }>(() => {
+    const saved = localStorage.getItem("best_crm_custom_monthly_targets");
+    return saved ? JSON.parse(saved) : {};
+  });
+
+  const [showChartSettings, setShowChartSettings] = useState(false);
+
+  // Sync to local storage
+  useEffect(() => {
+    localStorage.setItem("best_crm_running_month", runningMonth.toString());
+  }, [runningMonth]);
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_custom_monthly_targets", JSON.stringify(customTargets));
+  }, [customTargets]);
 
   // Filter leads based on role (Sales can only see their own data)
   const baseLeads = currentUser?.role === "Sales"
@@ -85,24 +108,59 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
     ? leadSourceData 
     : [{ name: "Meta Ads Facebook", value: 3 }, { name: "Hunter Instagram", value: 2 }];
 
-  // 4. Monthly Closings Volume (2025/2026 Simulation based on dummy dates)
-  // Dynamically calculate June (current period) target
+  // 4. Monthly Closings Volume (Dynamic month-to-month calculation)
+  // Dynamically calculate default target for the running month
   // If currentUser is a Sales agent, they should see their own individual closing target.
   // Otherwise (e.g. Admin/Manager), show the sum of targets of all active Sales agents.
-  const juneClosingTarget = currentUser?.role === "Sales"
+  const defaultRunningMonthTarget = currentUser?.role === "Sales"
     ? (currentUser.kpiTarget?.closings ?? 1)
     : (teamMembers
         .filter(member => member.role === "Sales" && member.status !== "inactive")
         .reduce((sum, member) => sum + (member.kpiTarget?.closings ?? 0), 0) || 5);
 
-  const monthlyClosingData = [
-    { name: "Jan", Target: 5, Realisasi: 2 },
-    { name: "Feb", Target: 6, Realisasi: 3 },
-    { name: "Mar", Target: 8, Realisasi: 5 },
-    { name: "Apr", Target: 8, Realisasi: 4 },
-    { name: "Mei", Target: 10, Realisasi: 6 },
-    { name: "Jun", Target: juneClosingTarget, Realisasi: closingLeads }, // perfectly synchronized
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const fullMonthNames = [
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember"
   ];
+  const defaultTargets = [5, 6, 8, 8, 10, 12, 15, 15, 15, 15, 15, 20];
+  const defaultRealisasis = [2, 3, 5, 4, 6, 8, 10, 0, 0, 0, 0, 0];
+
+  const monthlyClosingData = [];
+  for (let m = 0; m <= runningMonth; m++) {
+    let targetVal = defaultTargets[m];
+    let realisasiVal = defaultRealisasis[m];
+
+    if (m === runningMonth) {
+      // Running/current month uses live data & targets
+      targetVal = customTargets[m] !== undefined ? customTargets[m] : defaultRunningMonthTarget;
+      realisasiVal = closingLeads;
+    } else {
+      // Historical/previous months
+      if (customTargets[m] !== undefined) {
+        targetVal = customTargets[m];
+      }
+      if (customTargets[`realisasi_${m}`] !== undefined) {
+        realisasiVal = customTargets[`realisasi_${m}`];
+      }
+    }
+
+    monthlyClosingData.push({
+      name: monthNames[m],
+      Target: targetVal,
+      Realisasi: realisasiVal
+    });
+  }
 
   // 5. Sales Performance Leaderboard Comparison
   const leaderBoardStats = teamMembers.map(member => {
@@ -462,23 +520,178 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
         {/* Monthly Closings Graph */}
-        <div className="bg-white dark:bg-slate-900 duration-200 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 lg:col-span-2">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-4 border-b border-slate-100 dark:border-slate-800 pb-2.5">
+        <div className="bg-white dark:bg-slate-900 duration-200 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 lg:col-span-2" id="monthly-closings-graph">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 border-b border-slate-100 dark:border-slate-800 pb-2.5">
             <div>
-              <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                Pencapaian Volume Closing Bulanan
+              <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200 flex flex-wrap items-center gap-2">
+                <span>Pencapaian Volume Closing Bulanan</span>
+                <span className="text-[10px] bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-450 px-2 py-0.5 rounded font-bold uppercase tracking-wider font-mono">
+                  Bulan Berjalan: {fullMonthNames[runningMonth]}
+                </span>
               </h3>
               <p className="text-[10px] text-slate-400">Peta perbandingan target vs realisasi unit yang sukses hand-over</p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] bg-slate-150 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold px-2 py-0.5 rounded">
-                Sumbu X: Periode Bulan
+              <button
+                type="button"
+                onClick={() => setShowChartSettings(!showChartSettings)}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                  showChartSettings
+                    ? "bg-orange-500 text-white border-orange-500 shadow-xs"
+                    : "bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900"
+                }`}
+                title="Atur Bulan Berjalan & Target"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>Atur Target & Bulan</span>
+              </button>
+              <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold px-2 py-1.5 rounded">
+                Sumbu X: Bulan
               </span>
-              <span className="text-[10px] bg-slate-150 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold px-2 py-0.5 rounded">
-                Sumbu Y: Jumlah Unit
+              <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-semibold px-2 py-1.5 rounded">
+                Sumbu Y: Unit
               </span>
             </div>
           </div>
+
+          {/* Chart Settings Form */}
+          {showChartSettings && (
+            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 mb-4 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Select Running Month */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase font-mono tracking-wider">
+                    Pilih Bulan Berjalan (Aktif)
+                  </label>
+                  <select
+                    value={runningMonth}
+                    onChange={(e) => setRunningMonth(parseInt(e.target.value, 10))}
+                    className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-orange-500 font-medium text-slate-800 dark:text-slate-200"
+                  >
+                    {monthNames.map((name, index) => (
+                      <option key={index} value={index}>
+                        {fullMonthNames[index]} 2026 {index === new Date().getMonth() ? "(Sistem)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[9px] text-slate-400 block">
+                    Bulan aktif akan menarik data realisasi "Closing" secara live dari database.
+                  </span>
+                </div>
+
+                {/* Set Custom Target for the Selected Active Month */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase font-mono tracking-wider">
+                    Target Closing Bulan Berjalan (Unit)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={customTargets[runningMonth] !== undefined ? customTargets[runningMonth] : defaultRunningMonthTarget}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10) || 1;
+                      setCustomTargets({ ...customTargets, [runningMonth]: val });
+                    }}
+                    className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-orange-500 font-mono font-bold text-slate-800 dark:text-slate-200"
+                  />
+                  <span className="text-[9px] text-slate-400 block">
+                    Mengatur target volume closing khusus untuk bulan {fullMonthNames[runningMonth]} 2026.
+                  </span>
+                </div>
+              </div>
+
+              {/* Historical overrides display */}
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase font-mono tracking-wider block mb-2">
+                  Atur Target & Realisasi Riwayat Bulanan (Opsional)
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+                  {monthNames.map((name, index) => {
+                    if (index > runningMonth) return null; // Only show up to current month
+                    const isCurrent = index === runningMonth;
+                    return (
+                      <div 
+                        key={index} 
+                        className={`p-2 rounded-lg border ${
+                          isCurrent 
+                            ? "bg-orange-50/40 dark:bg-orange-950/20 border-orange-200 dark:border-orange-900/60" 
+                            : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-850"
+                        }`}
+                      >
+                        <span className="text-[10px] font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                          {name} {isCurrent ? "(Aktif)" : ""}
+                        </span>
+                        <div className="space-y-1 text-[9px]">
+                          <div>
+                            <span className="text-slate-400">Target:</span>
+                            <input
+                              type="number"
+                              min="0"
+                              value={
+                                customTargets[index] !== undefined 
+                                  ? customTargets[index] 
+                                  : (isCurrent ? defaultRunningMonthTarget : defaultTargets[index])
+                              }
+                              onChange={(e) => {
+                                const val = parseInt(e.target.value, 10) || 0;
+                                setCustomTargets(prev => ({ ...prev, [index]: val }));
+                              }}
+                              className="w-full px-1 py-0.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded text-center font-mono text-[9px]"
+                            />
+                          </div>
+                          {!isCurrent && (
+                            <div>
+                              <span className="text-slate-400">Realisasi:</span>
+                              <input
+                                type="number"
+                                min="0"
+                                value={
+                                  customTargets[`realisasi_${index}`] !== undefined 
+                                    ? customTargets[`realisasi_${index}`] 
+                                    : defaultRealisasis[index]
+                                }
+                                onChange={(e) => {
+                                  const val = parseInt(e.target.value, 10) || 0;
+                                  setCustomTargets(prev => ({ ...prev, [`realisasi_${index}`]: val }));
+                                }}
+                                className="w-full px-1 py-0.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded text-center font-mono text-[9px]"
+                              />
+                            </div>
+                          )}
+                          {isCurrent && (
+                            <div>
+                              <span className="text-slate-400">Realisasi (Live):</span>
+                              <div className="font-mono font-bold text-orange-600 dark:text-orange-400 bg-orange-100/40 dark:bg-orange-900/10 rounded px-1 text-center py-0.5">
+                                {closingLeads}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Reset button */}
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm("Apakah Anda yakin ingin mengembalikan setelan target dan riwayat grafik ke default bawaan?")) {
+                      setRunningMonth(6); // July
+                      setCustomTargets({});
+                      localStorage.removeItem("best_crm_running_month");
+                      localStorage.removeItem("best_crm_custom_monthly_targets");
+                    }
+                  }}
+                  className="px-2.5 py-1.5 text-[10px] text-rose-500 hover:text-white hover:bg-rose-500 rounded-lg font-bold transition-all cursor-pointer border border-rose-500/20"
+                >
+                  Reset ke Setelan Default
+                </button>
+              </div>
+            </div>
+          )}
           
           <div className="h-64 sm:h-72 w-full mt-2">
             <ResponsiveContainer width="100%" height="100%">
