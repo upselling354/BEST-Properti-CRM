@@ -35,6 +35,13 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
+const getLocalDateString = (d: Date = new Date()) => {
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+};
+
 export const ContentProductionView: React.FC = () => {
   const { 
     contentProductions, 
@@ -67,7 +74,7 @@ export const ContentProductionView: React.FC = () => {
   const [newTitle, setNewTitle] = useState("");
   const [newType, setNewType] = useState<"Reels" | "Ads">("Reels");
   const [newTargetDate, setNewTargetDate] = useState(() => {
-    return new Date().toISOString().split("T")[0];
+    return getLocalDateString();
   });
   const [newEditorId, setNewEditorId] = useState("");
   const [newNotes, setNewNotes] = useState("");
@@ -125,8 +132,8 @@ export const ContentProductionView: React.FC = () => {
     return {
       start: monday,
       end: sunday,
-      mondayStr: monday.toISOString().split("T")[0],
-      sundayStr: sunday.toISOString().split("T")[0],
+      mondayStr: getLocalDateString(monday),
+      sundayStr: getLocalDateString(sunday),
     };
   }, []);
 
@@ -230,7 +237,7 @@ export const ContentProductionView: React.FC = () => {
       days.push({
         date: d,
         isCurrentMonth: false,
-        dateString: d.toISOString().split("T")[0]
+        dateString: getLocalDateString(d)
       });
     }
     
@@ -240,7 +247,7 @@ export const ContentProductionView: React.FC = () => {
       days.push({
         date: d,
         isCurrentMonth: true,
-        dateString: d.toISOString().split("T")[0]
+        dateString: getLocalDateString(d)
       });
     }
     
@@ -251,7 +258,7 @@ export const ContentProductionView: React.FC = () => {
       days.push({
         date: d,
         isCurrentMonth: false,
-        dateString: d.toISOString().split("T")[0]
+        dateString: getLocalDateString(d)
       });
     }
     
@@ -262,7 +269,7 @@ export const ContentProductionView: React.FC = () => {
   const handleOpenAddModal = () => {
     setNewTitle("");
     setNewType("Reels");
-    setNewTargetDate(new Date().toISOString().split("T")[0]);
+    setNewTargetDate(getLocalDateString());
     setNewEditorId(currentUser?.id || "");
     setNewNotes("");
     setNewPlatforms(["Instagram Reels"]);
@@ -338,7 +345,7 @@ export const ContentProductionView: React.FC = () => {
       editorName: editor?.name || selectedContent.editorName,
       notes: editNotes,
       videoUrl: editStatus === "Posted" ? editVideoUrl : undefined,
-      publishDate: editStatus === "Posted" ? (editPublishDate || new Date().toISOString().split("T")[0]) : undefined,
+      publishDate: editStatus === "Posted" ? (editPublishDate || getLocalDateString()) : undefined,
       platforms: editPlatforms,
       caption: editCaption,
       checklist: editChecklist
@@ -380,7 +387,7 @@ export const ContentProductionView: React.FC = () => {
       updateContentProduction({
         ...item,
         status: targetStatus,
-        publishDate: targetStatus === "Posted" ? (item.publishDate || new Date().toISOString().split("T")[0]) : item.publishDate
+        publishDate: targetStatus === "Posted" ? (item.publishDate || getLocalDateString()) : item.publishDate
       });
     }
   };
@@ -508,7 +515,7 @@ export const ContentProductionView: React.FC = () => {
         <div className="grid grid-cols-7 gap-1 bg-slate-50 dark:bg-slate-950/30 p-1 rounded-xl border border-slate-150 dark:border-slate-850">
           {calendarDays.map((cell, idx) => {
             const dayItems = filteredContents.filter(item => item.targetDate === cell.dateString);
-            const isToday = cell.dateString === new Date().toISOString().split("T")[0];
+            const isToday = cell.dateString === getLocalDateString();
 
             return (
               <div
@@ -1411,7 +1418,7 @@ export const ContentProductionView: React.FC = () => {
                     <label className="text-[9px] text-indigo-600 dark:text-indigo-400 uppercase font-black tracking-wider block">Tanggal Posting / Upload</label>
                     <input
                       type="date"
-                      value={editPublishDate || new Date().toISOString().split("T")[0]}
+                      value={editPublishDate || getLocalDateString()}
                       onChange={(e) => setEditPublishDate(e.target.value)}
                       className="w-full px-3 py-1.5 bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-900 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-250 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                     />
