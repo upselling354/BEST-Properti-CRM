@@ -90,6 +90,8 @@ export interface DailyActivity {
   postingSosmed: number;
   waBlast: number;
   liveTiktok: number;
+  lokasiCanvas?: number;
+  leadsCanvas?: number;
 }
 
 export interface PropertyProject {

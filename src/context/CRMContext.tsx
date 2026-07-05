@@ -61,6 +61,8 @@ interface CRMContextType {
     affiliateAgen: number;
     referral: number;
     liveTiktok: number;
+    lokasiCanvas: number;
+    leadsCanvas: number;
   };
   updateDailyTargets: (targets: {
     waBlast: number;
@@ -73,6 +75,8 @@ interface CRMContextType {
     affiliateAgen: number;
     referral: number;
     liveTiktok: number;
+    lokasiCanvas: number;
+    leadsCanvas: number;
   }) => void;
   kpiWeights: {
     waBlast: number;
@@ -1149,7 +1153,15 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [dailyTargets, setDailyTargets] = useState(() => {
     const saved = localStorage.getItem("best_crm_daily_targets");
-    return saved ? JSON.parse(saved) : {
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      return {
+        lokasiCanvas: 2,
+        leadsCanvas: 5,
+        ...parsed,
+      };
+    }
+    return {
       waBlast: 100,
       hunterIg: 15,
       hunterTiktok: 10,
@@ -1160,6 +1172,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       affiliateAgen: 3,
       referral: 1,
       liveTiktok: 1,
+      lokasiCanvas: 2,
+      leadsCanvas: 5,
     };
   });
 
@@ -1185,6 +1199,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     affiliateAgen: number;
     referral: number;
     liveTiktok: number;
+    lokasiCanvas: number;
+    leadsCanvas: number;
   }) => {
     setDailyTargets(newTargets);
     localStorage.setItem("best_crm_daily_targets", JSON.stringify(newTargets));

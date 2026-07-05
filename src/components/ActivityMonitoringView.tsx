@@ -86,6 +86,8 @@ export const ActivityMonitoringView: React.FC = () => {
     postingSosmed: 0,
     waBlast: 0,
     liveTiktok: 0,
+    lokasiCanvas: 0,
+    leadsCanvas: 0,
   });
 
   // Success state for toast/alerts
@@ -108,6 +110,8 @@ export const ActivityMonitoringView: React.FC = () => {
         postingSosmed: existing.postingSosmed || 0,
         waBlast: existing.waBlast || 0,
         liveTiktok: existing.liveTiktok || 0,
+        lokasiCanvas: existing.lokasiCanvas || 0,
+        leadsCanvas: existing.leadsCanvas || 0,
       });
     } else {
       setFormData({
@@ -121,6 +125,8 @@ export const ActivityMonitoringView: React.FC = () => {
         postingSosmed: 0,
         waBlast: 0,
         liveTiktok: 0,
+        lokasiCanvas: 0,
+        leadsCanvas: 0,
       });
     }
   }, [selectedSales, selectedDate, activities]);
@@ -155,6 +161,8 @@ export const ActivityMonitoringView: React.FC = () => {
     affiliateAgen: dailyTargets.affiliateAgen,
     referral: dailyTargets.referral,
     liveTiktok: dailyTargets.liveTiktok,
+    lokasiCanvas: dailyTargets.lokasiCanvas || 2,
+    leadsCanvas: dailyTargets.leadsCanvas || 5,
   });
 
   const [localWeights, setLocalWeights] = useState({
@@ -179,6 +187,8 @@ export const ActivityMonitoringView: React.FC = () => {
       affiliateAgen: dailyTargets.affiliateAgen,
       referral: dailyTargets.referral,
       liveTiktok: dailyTargets.liveTiktok,
+      lokasiCanvas: dailyTargets.lokasiCanvas || 2,
+      leadsCanvas: dailyTargets.leadsCanvas || 5,
     });
     setLocalWeights({
       waBlast: kpiWeights?.waBlast ?? 0.1,
@@ -220,6 +230,8 @@ export const ActivityMonitoringView: React.FC = () => {
   const totalTiktokHunter = loggedForSelected.reduce((sum, current) => sum + current.hunterTiktok, 0);
   const totalFuLama = loggedForSelected.reduce((sum, current) => sum + current.fuDatabaseLama, 0);
   const totalAffiliate = loggedForSelected.reduce((sum, current) => sum + current.affiliateAgen, 0);
+  const totalLokasiCanvas = loggedForSelected.reduce((sum, current) => sum + (current.lokasiCanvas || 0), 0);
+  const totalLeadsCanvas = loggedForSelected.reduce((sum, current) => sum + (current.leadsCanvas || 0), 0);
 
   // CALCULATION 2: Daily KPI Target completion percentage (Progress Bar stats)
   const todayProgressMetrics = useMemo(() => {
@@ -930,6 +942,32 @@ export const ActivityMonitoringView: React.FC = () => {
                   </div>
                 </div>
 
+                {/* lokasiCanvas (Indikator Utama Canvasing) */}
+                <div className="p-3.5 rounded-xl border border-amber-100 dark:border-amber-900 bg-amber-50/10 dark:bg-amber-950/5">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-bold text-amber-800 dark:text-amber-400">Lokasi/Tempat Strategis Dicanvas</span>
+                    <span className="text-[10px] bg-amber-100 dark:bg-amber-950/40 text-amber-700 px-1.5 py-0.2 rounded font-mono font-bold">Tgt: {dailyTargets.lokasiCanvas || 2}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button type="button" onClick={() => handleValueChange("lokasiCanvas", (formData.lokasiCanvas || 0) - 1)} className="px-2.5 py-1 bg-amber-100 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 rounded font-bold hover:bg-amber-200 dark:hover:bg-amber-900/30">-</button>
+                    <span className="flex-1 text-center font-mono font-black text-xs text-amber-900 dark:text-amber-300">{(formData.lokasiCanvas || 0)} Lokasi</span>
+                    <button type="button" onClick={() => handleValueChange("lokasiCanvas", (formData.lokasiCanvas || 0) + 1)} className="px-2.5 py-1 bg-amber-100 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 rounded font-bold hover:bg-amber-200 dark:hover:bg-amber-900/30">+</button>
+                  </div>
+                </div>
+
+                {/* leadsCanvas (Indikator Keberhasilan Canvasing) */}
+                <div className="p-3.5 rounded-xl border border-emerald-100 dark:border-emerald-900 bg-emerald-50/10 dark:bg-emerald-950/5">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-bold text-emerald-800 dark:text-emerald-400">Kontak Prospek/Leads Didapatkan</span>
+                    <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 px-1.5 py-0.2 rounded font-mono font-bold">Tgt: {dailyTargets.leadsCanvas || 5}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button type="button" onClick={() => handleValueChange("leadsCanvas", (formData.leadsCanvas || 0) - 1)} className="px-2.5 py-1 bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 rounded font-bold hover:bg-emerald-200 dark:hover:bg-emerald-900/30">-</button>
+                    <span className="flex-1 text-center font-mono font-black text-xs text-emerald-900 dark:text-emerald-300">{(formData.leadsCanvas || 0)} Kontak</span>
+                    <button type="button" onClick={() => handleValueChange("leadsCanvas", (formData.leadsCanvas || 0) + 1)} className="px-2.5 py-1 bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 rounded font-bold hover:bg-emerald-200 dark:hover:bg-emerald-900/30">+</button>
+                  </div>
+                </div>
+
               </div>
             </details>
 
@@ -992,6 +1030,24 @@ export const ActivityMonitoringView: React.FC = () => {
                   <span className="text-sm font-black text-slate-800 dark:text-slate-150 font-mono mt-0.5 block">{totalFuLama} Kontak di-senggol</span>
                 </div>
                 <div className="w-8 h-8 rounded-full bg-orange-500/10 flex items-center justify-center text-orange-500 font-bold text-xs">FU</div>
+              </div>
+
+              {/* Stat 5: Lokasi Canvas cumulative */}
+              <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-150 dark:border-slate-800 flex items-center justify-between">
+                <div>
+                  <span className="text-[9px] text-amber-500 dark:text-amber-400 block font-bold uppercase tracking-wider font-mono">Total Lokasi Canvasing</span>
+                  <span className="text-sm font-black text-slate-800 dark:text-slate-150 font-mono mt-0.5 block">{totalLokasiCanvas} Lokasi Strategis</span>
+                </div>
+                <div className="w-8 h-8 rounded-full bg-amber-500/10 flex items-center justify-center text-amber-500 font-bold text-xs">LOK</div>
+              </div>
+
+              {/* Stat 6: Leads Canvas cumulative */}
+              <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-150 dark:border-slate-800 flex items-center justify-between">
+                <div>
+                  <span className="text-[9px] text-emerald-500 dark:text-emerald-400 block font-bold uppercase tracking-wider font-mono">Leads Hasil Canvasing</span>
+                  <span className="text-sm font-black text-slate-800 dark:text-slate-150 font-mono mt-0.5 block">{totalLeadsCanvas} Kontak Prospek</span>
+                </div>
+                <div className="w-8 h-8 rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-500 font-bold text-xs">LDS</div>
               </div>
 
             </div>
@@ -1239,6 +1295,32 @@ export const ActivityMonitoringView: React.FC = () => {
                       className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-850 focus:outline-none focus:ring-1 focus:ring-blue-500 text-xs font-bold font-mono text-slate-100"
                     />
                   </div>
+
+                  {/* Lokasi Canvas Target */}
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] text-slate-400 font-medium block">Target Lokasi Canvas (Lokasi/Hari)</label>
+                    <input 
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={localTargets.lokasiCanvas}
+                      onChange={(e) => setLocalTargets({ ...localTargets, lokasiCanvas: Math.max(1, parseInt(e.target.value) || 0) })}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-850 focus:outline-none focus:ring-1 focus:ring-blue-500 text-xs font-bold font-mono text-slate-100"
+                    />
+                  </div>
+
+                  {/* Leads Canvas Target */}
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] text-slate-400 font-medium block">Target Leads Didapatkan (Kontak/Hari)</label>
+                    <input 
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={localTargets.leadsCanvas}
+                      onChange={(e) => setLocalTargets({ ...localTargets, leadsCanvas: Math.max(1, parseInt(e.target.value) || 0) })}
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-850 focus:outline-none focus:ring-1 focus:ring-blue-500 text-xs font-bold font-mono text-slate-100"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1437,12 +1519,13 @@ export const ActivityMonitoringView: React.FC = () => {
                 <th className="py-2 text-center">Mitra Affiliate / Ref</th>
                 <th className="py-2 text-center">Live TikTok</th>
                 <th className="py-2 text-center">Posting Sosmed</th>
+                <th className="py-2 text-center">Canvasing (Lok/Lds)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {filteredActivitiesList.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-slate-400">Belum ada riwayat aktivitas harian yang tercatat.</td>
+                  <td colSpan={10} className="py-8 text-center text-slate-400">Belum ada riwayat aktivitas harian yang tercatat.</td>
                 </tr>
               ) : (
                 filteredActivitiesList.slice(0, 100).map((act) => {
@@ -1476,6 +1559,7 @@ export const ActivityMonitoringView: React.FC = () => {
                         }`}>{act.liveTiktok || 0} Sesi</span>
                       </td>
                       <td className="py-3 text-center font-mono">{(act.postingSosmed || 0)}</td>
+                      <td className="py-3 text-center font-mono">{(act.lokasiCanvas || 0)} / {(act.leadsCanvas || 0)}</td>
                     </tr>
                   );
                 })
