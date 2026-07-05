@@ -20,6 +20,7 @@ import {
   Sparkles,
   Search,
   SlidersHorizontal,
+  ChevronLeft,
   ChevronRight,
   Filter,
   Copy,
@@ -31,7 +32,9 @@ import {
   Share2,
   Instagram,
   Youtube,
-  Facebook
+  Facebook,
+  Eye,
+  Columns
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -110,6 +113,96 @@ export const ContentProductionView: React.FC = () => {
   // Copy copywriting caption confirmation state
   const [copyFeedback, setCopyFeedback] = useState(false);
 
+  // Quick Inspect Sidebar Drawer (OPSI A)
+  const [inspectedContent, setInspectedContent] = useState<ContentProduction | null>(null);
+  const [inspectNotes, setInspectNotes] = useState("");
+  const [inspectCaption, setInspectCaption] = useState("");
+
+  // Zoomed field pop-up state
+  const [zoomedField, setZoomedField] = useState<{ title: string; content: string; key: "notes" | "caption" } | null>(null);
+  const [zoomedFeedback, setZoomedFeedback] = useState(false);
+
+  // Sync Quick Inspect Local Text Area States
+  React.useEffect(() => {
+    if (inspectedContent) {
+      setInspectNotes(inspectedContent.notes || "");
+      setInspectCaption(inspectedContent.caption || "");
+    }
+  }, [inspectedContent?.id]);
+
+  // Filtered Content
+  const filteredContents = useMemo(() => {
+    return contentProductions.filter(item => {
+      const matchType = filterType === "All" || item.type === filterType;
+      const matchEditor = filterEditor === "All" || item.editorId === filterEditor;
+      const matchStatus = filterStatus === "All" || item.status === filterStatus;
+      const matchSearch = item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                          (item.editorName || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+                          (item.notes || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
+                          (item.caption || "").toLowerCase().includes(searchQuery.toLowerCase());
+      const matchOnlyMy = !onlyMyContent || item.editorId === currentUser?.id;
+      return matchType && matchEditor && matchStatus && matchSearch && matchOnlyMy;
+    });
+  }, [contentProductions, filterType, filterEditor, filterStatus, searchQuery, onlyMyContent, currentUser]);
+
+  const handleOpenInspect = (item: ContentProduction) => {
+    setInspectedContent(item);
+  };
+
+  const handleUpdateInspectField = (updatedFields: Partial<ContentProduction>) => {
+    if (!inspectedContent) return;
+    const updated = {
+      ...inspectedContent,
+      ...updatedFields
+    };
+    updateContentProduction(updated);
+    setInspectedContent(updated);
+  };
+
+  const handlePrevInspect = () => {
+    if (!inspectedContent || filteredContents.length <= 1) return;
+    if (inspectNotes !== inspectedContent.notes || inspectCaption !== inspectedContent.caption) {
+      handleUpdateInspectField({ notes: inspectNotes, caption: inspectCaption });
+    }
+    const currentIndex = filteredContents.findIndex(item => item.id === inspectedContent.id);
+    if (currentIndex === -1) return;
+    const prevIndex = (currentIndex - 1 + filteredContents.length) % filteredContents.length;
+    setInspectedContent(filteredContents[prevIndex]);
+  };
+
+  const handleNextInspect = () => {
+    if (!inspectedContent || filteredContents.length <= 1) return;
+    if (inspectNotes !== inspectedContent.notes || inspectCaption !== inspectedContent.caption) {
+      handleUpdateInspectField({ notes: inspectNotes, caption: inspectCaption });
+    }
+    const currentIndex = filteredContents.findIndex(item => item.id === inspectedContent.id);
+    if (currentIndex === -1) return;
+    const nextIndex = (currentIndex + 1) % filteredContents.length;
+    setInspectedContent(filteredContents[nextIndex]);
+  };
+
+  React.useEffect(() => {
+    if (!inspectedContent) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (document.activeElement?.tagName === "TEXTAREA" || document.activeElement?.tagName === "INPUT") {
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        handlePrevInspect();
+      } else if (e.key === "ArrowRight") {
+        handleNextInspect();
+      } else if (e.key === "Escape") {
+        setInspectedContent(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [inspectedContent?.id, inspectNotes, inspectCaption, filteredContents]);
+
   // Calendar State
   const [currentCalendarDate, setCurrentCalendarDate] = useState(() => new Date());
 
@@ -136,21 +229,6 @@ export const ContentProductionView: React.FC = () => {
       sundayStr: getLocalDateString(sunday),
     };
   }, []);
-
-  // Filtered Content
-  const filteredContents = useMemo(() => {
-    return contentProductions.filter(item => {
-      const matchType = filterType === "All" || item.type === filterType;
-      const matchEditor = filterEditor === "All" || item.editorId === filterEditor;
-      const matchStatus = filterStatus === "All" || item.status === filterStatus;
-      const matchSearch = item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          (item.editorName || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          (item.notes || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          (item.caption || "").toLowerCase().includes(searchQuery.toLowerCase());
-      const matchOnlyMy = !onlyMyContent || item.editorId === currentUser?.id;
-      return matchType && matchEditor && matchStatus && matchSearch && matchOnlyMy;
-    });
-  }, [contentProductions, filterType, filterEditor, filterStatus, searchQuery, onlyMyContent, currentUser]);
 
   // Statistics for the Current Week
   const weeklyStats = useMemo(() => {
@@ -582,7 +660,7 @@ export const ContentProductionView: React.FC = () => {
                         key={item.id}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleOpenEditModal(item);
+                          handleOpenInspect(item);
                         }}
                         className={`text-[9px] px-1.5 py-0.5 rounded border leading-snug cursor-pointer hover:scale-[1.02] transition-transform truncate font-extrabold uppercase tracking-wide ${
                           statusColors[item.status] || "bg-slate-100 text-slate-800"
@@ -786,6 +864,7 @@ export const ContentProductionView: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 w-full lg:w-auto">
             {/* My Tasks toggle */}
             <button
+              type="button"
               onClick={() => setOnlyMyContent(prev => !prev)}
               className={`px-2.5 py-1.5 border rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 onlyMyContent 
@@ -850,8 +929,11 @@ export const ContentProductionView: React.FC = () => {
         </div>
       </div>
 
-      {/* KANBAN BOARD VIEW */}
-      {activeTab === "board" && (
+      {/* MAIN VIEW CONTENTS CONTAINER */}
+      <div className="mt-6">
+        <div className="w-full min-w-0">
+            {/* KANBAN BOARD VIEW */}
+            {activeTab === "board" && (
         <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3.5 items-start overflow-x-auto pb-4 outline-none">
           {columns.map((column) => {
             const columnItems = filteredContents.filter(item => item.status === column.id);
@@ -897,7 +979,7 @@ export const ContentProductionView: React.FC = () => {
                           key={item.id}
                           draggable
                           onDragStart={(e) => handleDragStart(e, item.id)}
-                          onClick={() => handleOpenEditModal(item)}
+                          onClick={() => handleOpenInspect(item)}
                           className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 p-3.5 rounded-2xl shadow-xs hover:shadow-md hover:border-slate-300 dark:hover:border-slate-750 transition-all cursor-grab active:cursor-grabbing border-l-[3.5px] border-l-indigo-500 relative overflow-hidden select-none text-left space-y-2.5"
                         >
                           <div className="flex items-center justify-between gap-1.5">
@@ -963,12 +1045,12 @@ export const ContentProductionView: React.FC = () => {
                             </p>
                           )}
 
-                          <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                           <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="w-4.5 h-4.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-[8.5px] font-black uppercase flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0 shadow-xs border border-indigo-100/50">
                                 {item.editorName ? item.editorName.substring(0, 2) : "UN"}
                               </span>
-                              <span className="text-[9.5px] text-slate-500 dark:text-slate-400 font-extrabold truncate max-w-[80px]">
+                              <span className="text-[9.5px] text-slate-500 dark:text-slate-400 font-extrabold truncate max-w-[70px]">
                                 {item.editorName}
                               </span>
                             </div>
@@ -1115,12 +1197,22 @@ export const ContentProductionView: React.FC = () => {
                           )}
                         </td>
                         <td className="py-3.5 px-4 text-center">
-                          <button
-                            onClick={() => handleOpenEditModal(item)}
-                            className="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg transition-colors inline-block cursor-pointer"
-                          >
-                            <Edit className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              onClick={() => handleOpenInspect(item)}
+                              className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors inline-block cursor-pointer"
+                              title="Evaluasi Instan / Quick Inspect"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleOpenEditModal(item)}
+                              className="p-1.5 text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg transition-colors inline-block cursor-pointer"
+                              title="Edit Detail Lengkap"
+                            >
+                              <Edit className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1134,6 +1226,8 @@ export const ContentProductionView: React.FC = () => {
 
       {/* CALENDAR VIEW */}
       {activeTab === "calendar" && renderCalendarView()}
+        </div>
+      </div>
 
       {/* MODAL: ADD CONTENT PRODUCTION */}
       {showAddModal && (
@@ -1570,6 +1664,507 @@ export const ContentProductionView: React.FC = () => {
         </div>
       )}
 
+      {/* QUICK CAROUSEL MODAL (OPSI 3: EVALUASI BERANTAI) */}
+      <AnimatePresence>
+        {inspectedContent && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md z-50 flex items-center justify-center p-4">
+            {/* Backdrop Click */}
+            <div 
+              className="absolute inset-0 cursor-default" 
+              onClick={() => {
+                if (inspectNotes !== inspectedContent.notes || inspectCaption !== inspectedContent.caption) {
+                  handleUpdateInspectField({ notes: inspectNotes, caption: inspectCaption });
+                }
+                setInspectedContent(null);
+              }} 
+            />
+
+            {/* Modal Box */}
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              transition={{ type: "spring", duration: 0.3 }}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-4xl shadow-2xl flex flex-col h-[85vh] max-h-[750px] overflow-hidden text-left relative z-10"
+            >
+              {/* Header */}
+              <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
+                <div className="flex items-center gap-3 min-w-0 text-left">
+                  <span className="p-2 bg-gradient-to-tr from-pink-500 to-indigo-600 rounded-xl shrink-0">
+                    <Film className="w-5 h-5 text-white" />
+                  </span>
+                  <div className="truncate">
+                    <span className="text-[9px] font-black uppercase tracking-widest text-indigo-300 block">
+                      Quick Carousel Review • Draft {filteredContents.findIndex(item => item.id === inspectedContent.id) + 1} dari {filteredContents.length}
+                    </span>
+                    <h3 className="text-sm font-black text-white truncate uppercase tracking-wide">
+                      {inspectedContent.title}
+                    </h3>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className={`text-[9px] px-2.5 py-1 rounded-md font-black uppercase tracking-wider ${
+                    inspectedContent.type === "Reels" 
+                      ? "bg-pink-500/20 text-pink-300 border border-pink-500/30"
+                      : "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                  }`}>
+                    {inspectedContent.type}
+                  </span>
+                  
+                  <button 
+                    onClick={() => {
+                      if (inspectNotes !== inspectedContent.notes || inspectCaption !== inspectedContent.caption) {
+                        handleUpdateInspectField({ notes: inspectNotes, caption: inspectCaption });
+                      }
+                      setInspectedContent(null);
+                    }} 
+                    className="p-1.5 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer text-slate-400 hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Body Area (Two Columns with Navigation Buttons on left/right padding) */}
+              <div className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 scrollbar-thin relative px-14 sm:px-16">
+                
+                {/* Float Left Chevron */}
+                {filteredContents.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handlePrevInspect}
+                    className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 p-2 sm:p-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-full shadow-lg hover:bg-indigo-50 dark:hover:bg-slate-750 transition-all z-10 hover:scale-105 active:scale-95 cursor-pointer"
+                    title="Draf Sebelumnya (Panah Kiri)"
+                  >
+                    <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-600 dark:text-indigo-400" />
+                  </button>
+                )}
+
+                {/* Float Right Chevron */}
+                {filteredContents.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleNextInspect}
+                    className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 p-2 sm:p-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-full shadow-lg hover:bg-indigo-50 dark:hover:bg-slate-750 transition-all z-10 hover:scale-105 active:scale-95 cursor-pointer"
+                    title="Draf Berikutnya (Panah Kanan)"
+                  >
+                    <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-600 dark:text-indigo-400" />
+                  </button>
+                )}
+
+                {/* Two Column Grid */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                  
+                  {/* LEFT COLUMN: Meta & Checklist */}
+                  <div className="space-y-5">
+                    {/* Meta Info Row */}
+                    <div className="grid grid-cols-2 gap-3 bg-slate-50 dark:bg-slate-950/40 p-4 rounded-2xl border border-slate-150 dark:border-slate-850 text-left">
+                      <div className="space-y-0.5">
+                        <span className="text-[8px] text-slate-400 font-black uppercase tracking-wider block">Kreator Tim</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-5 h-5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-[9px] font-black uppercase flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+                            {inspectedContent.editorName ? inspectedContent.editorName.substring(0, 2) : "UN"}
+                          </span>
+                          <span className="text-xs font-bold text-slate-700 dark:text-slate-300 truncate">
+                            {inspectedContent.editorName}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-0.5">
+                        <span className="text-[8px] text-slate-400 font-black uppercase tracking-wider block">Target Publikasi</span>
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">
+                          <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                          <span className="font-mono text-slate-800 dark:text-slate-200">{inspectedContent.targetDate}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Platforms if specified */}
+                    {inspectedContent.platforms && inspectedContent.platforms.length > 0 && (
+                      <div className="bg-slate-50 dark:bg-slate-950/40 p-3 rounded-2xl border border-slate-150 dark:border-slate-850 space-y-1 text-left">
+                        <span className="text-[8px] text-slate-400 font-black uppercase tracking-wider block">Tujuan Posting</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {inspectedContent.platforms.map(p => {
+                            const st = getPlatformIconStyle(p);
+                            return (
+                              <span key={p} className={`text-[9px] font-bold px-2 py-0.5 rounded-lg border uppercase font-mono ${st.bg}`}>
+                                {st.label} - {p}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Checklist Progress Interaktif */}
+                    <div className="space-y-2.5 bg-slate-50 dark:bg-slate-950/40 p-4 rounded-2xl border border-slate-150 dark:border-slate-850">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] text-indigo-600 dark:text-indigo-400 uppercase font-black tracking-wider flex items-center gap-1.5">
+                          <CheckSquare className="w-4 h-4" /> Checklist Progres Produksi
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 font-mono">
+                          {Object.values(inspectedContent.checklist || {}).filter(Boolean).length} / 5 Selesai
+                        </span>
+                      </div>
+
+                      {/* Interactive checkboxes */}
+                      <div className="grid grid-cols-1 gap-1.5 pt-1">
+                        {[
+                          { key: "script", label: "1. Naskah Selesai (Scripting)" },
+                          { key: "filming", label: "2. Pengambilan Video (Filming)" },
+                          { key: "editing", label: "3. Penyuntingan Video (Editing)" },
+                          { key: "thumbnail", label: "4. Desain Cover / Thumbnail" },
+                          { key: "caption", label: "5. Penulisan Caption & Hastag" },
+                        ].map((ch) => {
+                          const isChecked = !!(inspectedContent.checklist?.[ch.key as keyof typeof inspectedContent.checklist]);
+                          return (
+                            <button
+                              key={ch.key}
+                              type="button"
+                              onClick={() => {
+                                const newChecklist = {
+                                  ...(inspectedContent.checklist || {
+                                    script: false,
+                                    filming: false,
+                                    editing: false,
+                                    thumbnail: false,
+                                    caption: false,
+                                  }),
+                                  [ch.key]: !isChecked,
+                                };
+                                handleUpdateInspectField({ checklist: newChecklist });
+                              }}
+                              className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2.5 transition-all text-left cursor-pointer ${
+                                isChecked
+                                  ? "bg-emerald-50/60 border-emerald-100/80 text-emerald-800 dark:bg-emerald-950/20 dark:border-emerald-900/30 dark:text-emerald-400"
+                                  : "bg-white dark:bg-slate-900 border-slate-150 dark:border-slate-850 text-slate-600 dark:text-slate-400 hover:bg-slate-50"
+                              }`}
+                            >
+                              {isChecked ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              ) : (
+                                <Square className="w-4 h-4 text-slate-450 shrink-0" />
+                              )}
+                              <span className="truncate">{ch.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* RIGHT COLUMN: Notes & Caption */}
+                  <div className="space-y-5">
+                    {/* Brief / Catatan Kreatif Sheet (Direct Edit) */}
+                    <div className="space-y-2 bg-amber-500/5 dark:bg-amber-500/2 border border-amber-500/10 p-4 rounded-2xl relative overflow-hidden text-left">
+                      <div className="absolute top-0 right-0 -mt-2 -mr-2 w-16 h-16 bg-amber-500/5 rounded-full blur-lg pointer-events-none" />
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] text-amber-600 dark:text-amber-400 uppercase font-black tracking-wider flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5" /> 1. Brief & Catatan Kreatif
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setZoomedField({
+                                title: "Brief & Catatan Kreatif",
+                                content: inspectNotes,
+                                key: "notes"
+                              });
+                            }}
+                            className="p-1 hover:bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-lg transition-colors cursor-pointer"
+                            title="Tampilkan Detail Lengkap"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-[9px] text-amber-500/70 font-semibold italic">Tersimpan Otomatis</span>
+                        </div>
+                      </div>
+
+                      <textarea
+                        rows={4}
+                        placeholder="Tulis instruksi konsep, sound track atau call to action untuk editor..."
+                        value={inspectNotes}
+                        onChange={(e) => setInspectNotes(e.target.value)}
+                        onBlur={() => handleUpdateInspectField({ notes: inspectNotes })}
+                        className="w-full p-2.5 bg-white/75 dark:bg-slate-900/80 border border-amber-500/20 rounded-xl text-xs font-medium text-slate-750 dark:text-slate-350 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 placeholder-slate-400"
+                      />
+                    </div>
+
+                    {/* Caption / Takarir Copywriting Card (Direct Edit) */}
+                    <div className="space-y-2 bg-indigo-500/5 dark:bg-indigo-500/2 border border-indigo-500/10 p-4 rounded-2xl relative overflow-hidden text-left">
+                      <div className="absolute top-0 right-0 -mt-2 -mr-2 w-16 h-16 bg-indigo-500/5 rounded-full blur-lg pointer-events-none" />
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] text-indigo-600 dark:text-indigo-400 uppercase font-black tracking-wider flex items-center gap-1.5">
+                          <Copy className="w-3.5 h-3.5" /> 2. Draft Caption Copywriting
+                        </span>
+                        
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setZoomedField({
+                                title: "Draft Caption Copywriting",
+                                content: inspectCaption,
+                                key: "caption"
+                              });
+                            }}
+                            className="p-1 hover:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-lg transition-colors cursor-pointer"
+                            title="Tampilkan Detail Lengkap"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          {inspectCaption && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard.writeText(inspectCaption);
+                                setCopyFeedback(true);
+                                setTimeout(() => setCopyFeedback(false), 2000);
+                              }}
+                              className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-600 dark:text-indigo-400 text-[10px] font-black rounded-lg transition-all flex items-center gap-1 cursor-pointer"
+                            >
+                              {copyFeedback ? (
+                                <>
+                                  <Check className="w-3 text-emerald-500" />
+                                  <span className="text-emerald-500">Disalin!</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3" />
+                                  <span>Salin</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                          <span className="text-[9px] text-indigo-500/70 font-semibold italic">Tersimpan Otomatis</span>
+                        </div>
+                      </div>
+
+                      <textarea
+                        rows={5}
+                        placeholder="Tulis copywriting caption yang siap dipublish di media sosial..."
+                        value={inspectCaption}
+                        onChange={(e) => setInspectCaption(e.target.value)}
+                        onBlur={() => handleUpdateInspectField({ caption: inspectCaption })}
+                        className="w-full p-2.5 bg-white/75 dark:bg-slate-900/80 border border-indigo-500/20 rounded-xl text-xs font-mono font-medium text-slate-750 dark:text-slate-350 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 placeholder-slate-400"
+                      />
+                    </div>
+                  </div>
+
+                </div>
+              </div>
+
+              {/* Action Footer (Quick Approval / Promote Actions) */}
+              <div className="p-4 sm:p-5 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 shrink-0 space-y-4 text-left">
+                {/* Quick Status Advancement Pathway */}
+                <div className="space-y-1.5">
+                  <span className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Setujui & Promosikan Alur Kerja</span>
+                  
+                  <div className="flex items-center gap-2">
+                    {inspectedContent.status !== "Ready" && inspectedContent.status !== "Posted" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleUpdateInspectField({ 
+                            status: "Ready",
+                            checklist: {
+                              script: true,
+                              filming: true,
+                              editing: true,
+                              thumbnail: true,
+                              caption: true
+                            }
+                          });
+                        }}
+                        className="flex-1 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-md shadow-emerald-100 dark:shadow-none transition-all cursor-pointer"
+                      >
+                        <CheckSquare className="w-4 h-4" /> Setujui & Siap Posting (READY)
+                      </button>
+                    )}
+
+                    {inspectedContent.status === "Ready" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInspectedContent(null);
+                          handleOpenEditModal(inspectedContent);
+                          setEditStatus("Posted"); // Auto-select Posted so they can enter video URL & publish date
+                        }}
+                        className="flex-1 py-2.5 bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-md shadow-rose-100 dark:shadow-none transition-all cursor-pointer"
+                      >
+                        <Share2 className="w-4 h-4" /> Publikasikan (POSTED)
+                      </button>
+                    )}
+
+                    {/* Quick back/downscale status button if they need revision */}
+                    {inspectedContent.status !== "Ideation" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const statusOrder: ContentProduction["status"][] = ["Ideation", "Scripting", "Filming", "Editing", "Ready", "Posted"];
+                          const currentIndex = statusOrder.indexOf(inspectedContent.status);
+                          if (currentIndex > 0) {
+                            handleUpdateInspectField({ status: statusOrder[currentIndex - 1] });
+                          }
+                        }}
+                        className="px-3 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-600 dark:text-slate-300 font-bold rounded-xl text-xs transition-colors cursor-pointer"
+                        title="Kembalikan ke status sebelumnya (Revisi)"
+                      >
+                        ⚠️ Revisi
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Sub Action Rows */}
+                <div className="flex items-center justify-between gap-2 border-t border-slate-200/50 dark:border-slate-800/50 pt-2.5">
+                  <div className="flex items-center gap-1">
+                    <span className="text-[9px] text-slate-450 font-bold uppercase">Status saat ini:</span>
+                    <span className={`text-[9px] px-2 py-0.5 rounded-full font-black uppercase tracking-wider ${
+                      columns.find(c => c.id === inspectedContent.status)?.bg || "bg-slate-100"
+                    } ${columns.find(c => c.id === inspectedContent.status)?.color}`}>
+                      {columns.find(c => c.id === inspectedContent.status)?.label}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspectedContent(null);
+                      handleOpenEditModal(inspectedContent);
+                    }}
+                    className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-black flex items-center gap-1 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" /> Edit Detail Lengkap
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ZOOMED FIELD POPUP (EVALUASI MAKSIMAL) */}
+      <AnimatePresence>
+        {zoomedField && (
+          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-60 flex items-center justify-center p-4">
+            <div 
+              className="absolute inset-0 cursor-default" 
+              onClick={() => {
+                // Auto sync and close
+                if (zoomedField.key === "notes") {
+                  handleUpdateInspectField({ notes: inspectNotes });
+                } else if (zoomedField.key === "caption") {
+                  handleUpdateInspectField({ caption: inspectCaption });
+                }
+                setZoomedField(null);
+              }} 
+            />
+
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              transition={{ type: "spring", duration: 0.3 }}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-2xl shadow-2xl flex flex-col h-[60vh] max-h-[500px] overflow-hidden text-left relative z-10"
+            >
+              {/* Header */}
+              <div className="px-5 py-4 bg-slate-950 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <span className={`p-1.5 rounded-lg ${zoomedField.key === "notes" ? "bg-amber-500/20 text-amber-450" : "bg-indigo-500/20 text-indigo-450"}`}>
+                    {zoomedField.key === "notes" ? <Sparkles className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  </span>
+                  <div>
+                    <span className="text-[8px] font-black uppercase tracking-widest text-slate-400 block">Zoomed Editor</span>
+                    <h4 className="text-xs font-black uppercase tracking-wider text-slate-100">{zoomedField.title}</h4>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (zoomedField.key === "notes") {
+                      handleUpdateInspectField({ notes: inspectNotes });
+                    } else if (zoomedField.key === "caption") {
+                      handleUpdateInspectField({ caption: inspectCaption });
+                    }
+                    setZoomedField(null);
+                  }}
+                  className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Text Area Content */}
+              <div className="flex-1 p-5 overflow-hidden flex flex-col">
+                <textarea
+                  className="w-full h-full flex-1 p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-2xl text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 placeholder-slate-450 resize-none font-sans leading-relaxed scrollbar-thin"
+                  placeholder={zoomedField.key === "notes" ? "Tulis instruksi konsep, sound track atau call to action..." : "Tulis copywriting caption..."}
+                  value={zoomedField.key === "notes" ? inspectNotes : inspectCaption}
+                  onChange={(e) => {
+                    if (zoomedField.key === "notes") {
+                      setInspectNotes(e.target.value);
+                    } else if (zoomedField.key === "caption") {
+                      setInspectCaption(e.target.value);
+                    }
+                  }}
+                  autoFocus
+                />
+              </div>
+
+              {/* Footer */}
+              <div className="px-5 py-4 bg-slate-50 dark:bg-slate-950 border-t border-slate-150 dark:border-slate-850 flex items-center justify-between shrink-0">
+                <span className="text-[10px] text-slate-400 italic">Disimpan otomatis saat diedit</span>
+                
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const textToCopy = zoomedField.key === "notes" ? inspectNotes : inspectCaption;
+                      navigator.clipboard.writeText(textToCopy);
+                      setZoomedFeedback(true);
+                      setTimeout(() => setZoomedFeedback(false), 2000);
+                    }}
+                    className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-300 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {zoomedFeedback ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-500" />
+                        <span className="text-emerald-500">Disalin!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Salin Teks</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (zoomedField.key === "notes") {
+                        handleUpdateInspectField({ notes: inspectNotes });
+                      } else if (zoomedField.key === "caption") {
+                        handleUpdateInspectField({ caption: inspectCaption });
+                      }
+                      setZoomedField(null);
+                    }}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl text-xs shadow-md shadow-indigo-150 dark:shadow-none cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       {/* MODAL: KPI TARGET CONFIGURATION */}
       {showKpiModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
@@ -1637,6 +2232,7 @@ export const ContentProductionView: React.FC = () => {
           </div>
         </div>
       )}
+
     </div>
   );
 };
