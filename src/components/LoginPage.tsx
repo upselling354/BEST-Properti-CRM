@@ -414,7 +414,7 @@ export const LoginPage: React.FC = () => {
                 <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 space-y-2.5">
                   <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase tracking-wider">
                     <Users className="w-3.5 h-3.5" />
-                    <span>Uji Coba Cepat Akses Role</span>
+                    <span>Daftar Akun Terdaftar (Klik untuk Masuk Sesuai Role)</span>
                   </div>
                   
                   <div className="grid grid-cols-2 gap-2">

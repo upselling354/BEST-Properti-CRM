@@ -75,10 +75,10 @@ export const UserManagementView: React.FC = () => {
           Mohon maaf, modul **User Management** ini bersistem proteksi tingkat tinggi dan hanya boleh dibuka oleh peran **Super Admin** atau **Owner** saja.
         </p>
         <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-2xl border border-slate-150 dark:border-slate-850 text-[11px] text-slate-500 max-w-md mx-auto animate-none">
-          <p className="font-bold text-orange-500 mb-1 flex items-center justify-center gap-1.5 uppercase tracking-wider">
-            <span>Pemberitahuan Demo</span>
+          <p className="font-bold text-slate-700 dark:text-slate-400 mb-1 flex items-center justify-center gap-1.5 uppercase tracking-wider">
+            <span>Kontak Administrator</span>
           </p>
-          Gunakan pintasan saklar status peran di baris menu atas (Topbar) untuk masuk sebagai peran <strong>Admin</strong> atau <strong>Owner</strong> guna menguji halaman penuh ini.
+          Silakan hubungi Super Admin Utama atau Direktur BEST Property untuk mengajukan permohonan hak akses ke area kerja ini.
         </div>
       </div>
     );

@@ -622,7 +622,7 @@ export const SettingsView: React.FC = () => {
 
                     {/* Password */}
                     <div>
-                      <label className="text-[10px] uppercase font-bold text-slate-450 block mb-1">Password Akses Baru (Simulasi *</label>
+                      <label className="text-[10px] uppercase font-bold text-slate-450 block mb-1">Password Akses Baru *</label>
                       <div className="relative">
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"><Lock className="w-4 h-4" /></span>
                         <input

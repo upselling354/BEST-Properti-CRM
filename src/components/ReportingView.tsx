@@ -2137,7 +2137,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     className="flex-1 py-2 px-3 bg-indigo-600 hover:bg-indigo-750 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
                   >
                     <Send className={`w-3.5 h-3.5 ${simulatingEmailSend ? "animate-pulse" : ""}`} />
-                    <span>{simulatingEmailSend ? "Membroadcast Surel..." : "Simulasi Kirim Sekarang"}</span>
+                    <span>{simulatingEmailSend ? "Membroadcast Surel..." : "Kirim Broadcast Sekarang"}</span>
                   </button>
                 </div>
               </div>

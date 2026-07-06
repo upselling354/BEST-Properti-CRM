@@ -76,47 +76,14 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed }) => {
       {/* Right side controls */}
       <div className="flex items-center gap-2.5 sm:gap-4">
         
-        {/* Dynamic Role Simulator Dropdown (CRITICAL for demo verification) */}
-        <div className="relative">
-          <button
-            onClick={() => setShowRoleDropdown(!showRoleDropdown)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-50 dark:bg-orange-950/30 text-orange-700 dark:text-orange-400 border border-orange-200 dark:border-orange-900/50 text-xs font-semibold hover:bg-orange-100 dark:hover:bg-orange-950/50 transition-colors shadow-sm"
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Simulasi Role:</span>
-            <span className="capitalize">{currentUser?.role || "GUEST"}</span>
-            <ChevronDown className="w-3 h-3" />
-          </button>
-
-          {showRoleDropdown && (
-            <div className="absolute right-0 mt-2 w-48 bg-white dark:bg-slate-950 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 z-50 overflow-hidden divide-y divide-slate-100 dark:divide-slate-800">
-              <div className="px-3 py-2 bg-slate-50 dark:bg-slate-900/30">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Pilih Simulator</span>
-              </div>
-              <div className="py-1">
-                {rolesList.map((r) => (
-                  <button
-                    key={r}
-                    onClick={() => {
-                      switchUserRole(r);
-                      setShowRoleDropdown(false);
-                    }}
-                    className={`w-full text-left px-4 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors flex items-center justify-between ${
-                      currentUser?.role === r 
-                        ? "text-blue-600 dark:text-blue-400 font-bold bg-blue-50/40 dark:bg-blue-950/20" 
-                        : "text-slate-700 dark:text-slate-300"
-                    }`}
-                  >
-                    <span>{r} View</span>
-                    {currentUser?.role === r && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400" />
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        {/* Secure Verified Role Badge */}
+        {currentUser && (
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/50 text-xs font-bold shadow-sm">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-450" />
+            <span className="hidden md:inline">Akses Terotorisasi:</span>
+            <span className="capitalize">{currentUser.role === 'Admin' ? 'Super Admin' : currentUser.role}</span>
+          </div>
+        )}
 
         {/* Dark Mode Custom Toggle */}
         <button

@@ -254,16 +254,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         })}
       </div>
 
-      {/* Role Switch Shortcut Info (Demo Purposes) */}
-      {!collapsed && (
-        <div className="p-3 mx-3 mb-2 bg-slate-950/60 rounded-lg border border-slate-800/80 text-[10px] text-slate-400">
-          <div className="flex items-center gap-1.5 font-bold text-orange-400 mb-1 uppercase tracking-wider">
-            <ShieldAlert className="w-3 h-3" />
-            <span>Pemberitahuan Demo</span>
-          </div>
-          Gunakan pintasan di Topbar untuk mengganti peran (Admin, Manager, dsb) demi mencoba sistem multi-akses.
-        </div>
-      )}
+
 
       {/* Logout Footer */}
       <div className="p-3 border-t border-slate-800/80 bg-slate-950/40">
