@@ -113,6 +113,12 @@ interface CRMContextType {
   updateKPR: (kpr: KPRMonitoring) => void;
   deleteKPR: (id: string) => void;
   cleanUpLeadSources: () => Promise<number>;
+  metaPixelId: string;
+  metaAccessToken: string;
+  metaConversionLogs: Array<{ id: string; timestamp: string; eventName: string; leadName: string; status: "success" | "simulated" | "failed"; payload: any; response?: any; reason?: string }>;
+  saveMetaSettings: (pixelId: string, accessToken: string) => void;
+  triggerMetaConversion: (lead: Lead, previousStatus?: LeadStatus) => Promise<void>;
+  clearMetaLogs: () => void;
 }
 
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
@@ -765,14 +771,22 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateLead = (updatedLead: Lead) => {
     const oldLead = leads.find((l) => l.id === updatedLead.id);
+    let statusChanged = false;
+    let oldStatus: LeadStatus | undefined;
     if (oldLead && oldLead.status !== updatedLead.status) {
       handleProjectCountTransition(updatedLead.namaProyek, oldLead.status, updatedLead.status);
+      statusChanged = true;
+      oldStatus = oldLead.status;
     }
     const finalLead = { ...updatedLead, updatedAt: new Date().toISOString() };
     setLeads((prev) =>
       prev.map((l) => (l.id === updatedLead.id ? finalLead : l))
     );
     setDoc(doc(db, "leads", updatedLead.id), finalLead).catch(e => console.error(e));
+
+    if (statusChanged && oldStatus) {
+      triggerMetaConversion(finalLead, oldStatus);
+    }
   };
 
   const deleteLead = (id: string) => {
@@ -840,11 +854,18 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLeads((prev) =>
       prev.map((l) => {
         if (leadIds.includes(l.id)) {
+          let statusChanged = false;
+          let oldStatus: LeadStatus | undefined;
           if (l.status !== status) {
             handleProjectCountTransition(l.namaProyek, l.status, status);
+            statusChanged = true;
+            oldStatus = l.status;
           }
           const finalLead = { ...l, status, updatedAt: new Date().toISOString() };
           setDoc(doc(db, "leads", l.id), finalLead).catch(e => console.error(e));
+          if (statusChanged && oldStatus) {
+            triggerMetaConversion(finalLead, oldStatus);
+          }
           return finalLead;
         }
         return l;
@@ -1018,11 +1039,16 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       })
     );
 
+    const leadObj = leads.find((l) => l.id === leadId);
+
     if (updatedLeadObj) {
       setDoc(doc(db, "leads", leadId), updatedLeadObj).catch(e => console.error(e));
+      const oldStatus = leadObj?.status;
+      if (oldStatus && oldStatus !== (updatedLeadObj as Lead).status) {
+        triggerMetaConversion(updatedLeadObj, oldStatus);
+      }
     }
 
-    const leadObj = leads.find((l) => l.id === leadId);
     if (leadObj) {
       addActivityLog(
         currentUser?.id || "unknown",
@@ -1246,6 +1272,116 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       "Update Batas Absensi",
       `Mengubah jam batas terlambat masuk kerja menjadi ${newSettings.lateThreshold}`
     );
+  };
+
+  const [metaPixelId, setMetaPixelId] = useState<string>(() => {
+    return localStorage.getItem("best_crm_meta_pixel_id") || "pixel_9081237731";
+  });
+
+  const [metaAccessToken, setMetaAccessToken] = useState<string>(() => {
+    return localStorage.getItem("best_crm_meta_access_token") || "EAABw0b8df981237731dummytoken_CAPI";
+  });
+
+  const [metaConversionLogs, setMetaConversionLogs] = useState<Array<any>>(() => {
+    const saved = localStorage.getItem("best_crm_meta_conversion_logs");
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  const saveMetaSettings = (pixelId: string, accessToken: string) => {
+    setMetaPixelId(pixelId);
+    setMetaAccessToken(accessToken);
+    localStorage.setItem("best_crm_meta_pixel_id", pixelId);
+    localStorage.setItem("best_crm_meta_access_token", accessToken);
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Update Meta CAPI Config",
+      `Mengubah konfigurasi Meta Ads Conversion API dengan Pixel ID: ${pixelId}`
+    );
+  };
+
+  const clearMetaLogs = () => {
+    setMetaConversionLogs([]);
+    localStorage.removeItem("best_crm_meta_conversion_logs");
+  };
+
+  const triggerMetaConversion = async (lead: Lead, previousStatus?: LeadStatus) => {
+    const status = lead.status;
+    let eventName = "Lead";
+    if (status === "Cold Leads" || status === "Warm Leads" || status === "Hot Leads") {
+      eventName = "Lead";
+    } else if (status === "Survey") {
+      eventName = "Schedule";
+    } else if (status === "Booking") {
+      eventName = "InitiateCheckout";
+    } else if (status === "Closing") {
+      eventName = "Purchase";
+    } else {
+      eventName = "Lead";
+    }
+
+    try {
+      const response = await fetch("/api/meta/conversion", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          pixelId: metaPixelId,
+          accessToken: metaAccessToken,
+          eventName,
+          lead,
+          previousStatus
+        }),
+      });
+
+      const data = await response.json();
+      
+      const newLog = {
+        id: "capilog-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
+        timestamp: new Date().toISOString(),
+        eventName,
+        leadName: lead.nama,
+        status: data.mode === "simulation" ? "simulated" : (response.ok ? "success" : "failed"),
+        payload: data.payload,
+        response: data.response || null,
+        reason: data.reason || null
+      };
+
+      setMetaConversionLogs(prev => {
+        const updated = [newLog, ...prev].slice(0, 50);
+        localStorage.setItem("best_crm_meta_conversion_logs", JSON.stringify(updated));
+        return updated;
+      });
+
+      setNotifications(prev => [
+        {
+          id: "notif-capi-" + Date.now(),
+          text: `Meta CAPI Event '${eventName}' terkirim (${newLog.status}) untuk Lead '${lead.nama}'`,
+          time: "Baru saja",
+          read: false,
+          type: "system"
+        },
+        ...prev
+      ]);
+
+    } catch (err: any) {
+      const failedLog = {
+        id: "capilog-" + Date.now(),
+        timestamp: new Date().toISOString(),
+        eventName,
+        leadName: lead.nama,
+        status: "failed",
+        payload: { status_transisi: `${previousStatus} -> ${status}`, lead: lead.nama },
+        reason: err.message
+      };
+
+      setMetaConversionLogs(prev => {
+        const updated = [failedLog, ...prev].slice(0, 50);
+        localStorage.setItem("best_crm_meta_conversion_logs", JSON.stringify(updated));
+        return updated;
+      });
+    }
   };
 
   const [adMetrics, setAdMetrics] = useState<AdMetric[]>(() => {
@@ -1784,6 +1920,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateKPR,
         deleteKPR,
         cleanUpLeadSources,
+        metaPixelId,
+        metaAccessToken,
+        metaConversionLogs,
+        saveMetaSettings,
+        triggerMetaConversion,
+        clearMetaLogs,
       }}
     >
       {children}

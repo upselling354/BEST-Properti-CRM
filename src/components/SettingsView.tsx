@@ -21,7 +21,16 @@ import {
   Plus,
   Sparkles,
   Award,
-  Contact2
+  Contact2,
+  Key,
+  Terminal,
+  Check,
+  XCircle,
+  Info,
+  Trash2,
+  Eye,
+  EyeOff,
+  ExternalLink
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { UserRole } from "../types";
@@ -34,14 +43,24 @@ export const SettingsView: React.FC = () => {
     leads, 
     projects,
     activities,
-    addTeamMember
+    addTeamMember,
+    metaPixelId,
+    metaAccessToken,
+    metaConversionLogs,
+    saveMetaSettings,
+    clearMetaLogs
   } = useCRM();
 
   // Active navigation tab inside Settings
   const [activeTab, setActiveTab] = useState<"integrations" | "team">("team");
 
+  // Local state inputs for Meta Settings
+  const [pixelIdInput, setPixelIdInput] = useState(metaPixelId);
+  const [accessTokenInput, setAccessTokenInput] = useState(metaAccessToken);
+  const [showToken, setShowToken] = useState(false);
+  const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
+
   // Webhook Simulator state
-  const [metaPixelId, setMetaPixelId] = useState("pixel_9081237731");
   const [waWebhookUrl, setWaWebhookUrl] = useState("https://api.bestpropertycrm.com/v1/webhook/whatsapp");
   const [autoRotateSales, setAutoRotateSales] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -82,7 +101,8 @@ export const SettingsView: React.FC = () => {
     setSavingSettings(true);
     setTimeout(() => {
       setSavingSettings(false);
-      alert("Konfigurasi sistem CRM berhasil disimpan di LocalStorage!");
+      saveMetaSettings(pixelIdInput, accessTokenInput);
+      alert("Konfigurasi Webhook & Meta Conversion API berhasil disimpan!");
     }, 800);
   };
 
@@ -399,81 +419,266 @@ export const SettingsView: React.FC = () => {
       ) : (
         /* ======================== TAB 1: PREVIOUS ORIGINAL SYSTEM & INTEGRATIONS ======================== */
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm lg:col-span-2 space-y-4">
-            <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-              <Globe className="w-4.5 h-4.5 text-blue-600" />
-              <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Sumber Data & Webhook WhatsApp</h3>
+          <div className="lg:col-span-2 space-y-6">
+            {/* Card 1: Webhook WhatsApp & Auto Rotation */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+              <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <Globe className="w-4.5 h-4.5 text-blue-600" />
+                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Sumber Data & Webhook WhatsApp</h3>
+              </div>
+
+              <form onSubmit={handleSaveSimulatedSettings} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">WhatsApp Gateway Callback Token Verification</label>
+                    <input
+                      type="password"
+                      value="******************************"
+                      disabled
+                      className="w-full px-3 py-2 rounded-lg border border-slate-250 dark:border-slate-800 bg-slate-100/60 dark:bg-slate-950/60 font-mono text-slate-400 cursor-not-allowed"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">WhatsApp Webhook Target URL</label>
+                    <input
+                      type="text"
+                      required
+                      value={waWebhookUrl}
+                      onChange={(e) => setWaWebhookUrl(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-slate-800 dark:text-slate-100 focus:outline-none"
+                    />
+                    <span className="text-[9.5px] text-slate-400 mt-1 block">Semua rekam aktivitas follow up (tahapan 1-14) akan diteruskan ke webhook HTTP POST di atas jika dikonfigurasi.</span>
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-blue-50/50 dark:bg-blue-950/15 border border-blue-100 dark:border-blue-900 rounded-xl text-xs space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold text-blue-700 dark:text-blue-400 leading-none">
+                    <FileCheck2 className="w-4 h-4 text-orange-500" />
+                    <span>Auto-Rotation Sales Leads (Round Robin)</span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Ketika prospek baru masuk melalui Meta Ads, sistem secara otomatis akan membagikan tugas tindak lanjut kepada tim sales secara merata.
+                  </p>
+                  <div className="pt-2 flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="auto-rot"
+                      checked={autoRotateSales}
+                      onChange={(e) => setAutoRotateSales(e.target.checked)}
+                      className="rounded text-blue-600 focus:ring-0 cursor-pointer"
+                    />
+                    <label htmlFor="auto-rot" className="font-semibold text-slate-700 dark:text-slate-350 cursor-pointer text-[10px]">Aktifkan Pembagian Round Robin Adil</label>
+                  </div>
+                </div>
+
+                <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingSettings}
+                    className="px-5 py-2.5 bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs rounded-xl transition-all shadow-md shadow-blue-900/10 cursor-pointer"
+                  >
+                    {savingSettings ? "Menyimpan..." : "Simpan Konfigurasi Webhook"}
+                  </button>
+                </div>
+              </form>
             </div>
 
-            <form onSubmit={handleSaveSimulatedSettings} className="space-y-4">
-              
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">Meta Ads Facebook Pixel ID</label>
-                  <input
-                    type="text"
-                    value={metaPixelId}
-                    onChange={(e) => setMetaPixelId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-slate-800 dark:text-slate-200 focus:outline-none"
-                  />
+            {/* Card 2: Meta Ads Conversion API (CAPI) Integration */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4.5 h-4.5 text-blue-600" />
+                  <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Meta Ads Conversion API (CAPI)</h3>
                 </div>
-
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">WhatsApp Gateway Callback Token Verification</label>
-                  <input
-                    type="password"
-                    value="******************************"
-                    disabled
-                    className="w-full px-3 py-2 rounded-lg border border-slate-250 dark:border-slate-800 bg-slate-100/60 dark:bg-slate-950/60 font-mono text-slate-400 cursor-not-allowed"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">WhatsApp Webhook Target URL</label>
-                  <input
-                    type="text"
-                    required
-                    value={waWebhookUrl}
-                    onChange={(e) => setWaWebhookUrl(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-slate-800 dark:text-slate-100 focus:outline-none"
-                  />
-                  <span className="text-[9.5px] text-slate-400 mt-1 block">Semua rekam aktivitas follow up (tahapan 1-14) akan diteruskan ke webhook HTTP POST di atas jika dikonfigurasi.</span>
-                </div>
-
+                <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900 uppercase">
+                  Otomatis & Real-Time
+                </span>
               </div>
 
-              <div className="p-3.5 bg-blue-50/50 dark:bg-blue-950/15 border border-blue-105 rounded-xl text-xs space-y-1">
-                <div className="flex items-center gap-1.5 font-bold text-blue-700 dark:text-blue-400 leading-none">
-                  <FileCheck2 className="w-4 h-4 text-orange-500" />
-                  <span>Auto-Rotation Sales Leads (Round Robin)</span>
-                </div>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Ketika prospek baru masuk melalui Meta Ads, sistem secara otomatis akan membagikan tugas tindak lanjut kepada tim sales secara merata.
-                </p>
-                <div className="pt-2 flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="auto-rot"
-                    checked={autoRotateSales}
-                    onChange={(e) => setAutoRotateSales(e.target.checked)}
-                    className="rounded text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                  <label htmlFor="auto-rot" className="font-semibold text-slate-700 dark:text-slate-350 cursor-pointer text-[10px]">Aktifkan Pembagian Round Robin Adil</label>
-                </div>
-              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Kirimkan data aktivitas prospek secara server-side ke Meta Ads Manager ketika terjadi perubahan status leads. CAPI membantu meningkatkan akurasi atribusi iklan Facebook Anda dan mengoptimalkan Cost Per Lead (CPL) secara cerdas.
+              </p>
 
-              <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingSettings}
-                  className="px-5 py-2.5 bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs rounded-xl transition-all shadow-md shadow-blue-900/10 cursor-pointer"
-                >
-                  {savingSettings ? "Menyimpan..." : "Simpan Konfigurasi Webhook"}
-                </button>
-              </div>
+              <form onSubmit={handleSaveSimulatedSettings} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1 flex items-center gap-1">
+                      <Key className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Meta Ads Pixel ID *</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={pixelIdInput}
+                      onChange={(e) => setPixelIdInput(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-slate-800 dark:text-slate-200 focus:outline-none"
+                      placeholder="Contoh: 9081237731"
+                    />
+                  </div>
 
-            </form>
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1 flex items-center justify-between">
+                      <span className="flex items-center gap-1">
+                        <Shield className="w-3.5 h-3.5 text-slate-400" />
+                        <span>Meta Access Token (CAPI) *</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowToken(!showToken)}
+                        className="text-[9px] text-blue-600 hover:underline flex items-center gap-0.5 cursor-pointer"
+                      >
+                        {showToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        <span>{showToken ? "Sembunyikan" : "Tampilkan"}</span>
+                      </button>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showToken ? "text" : "password"}
+                        required
+                        value={accessTokenInput}
+                        onChange={(e) => setAccessTokenInput(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-slate-800 dark:text-slate-200 focus:outline-none"
+                        placeholder="EAABw..."
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Event mapping info helper */}
+                <div className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-150 dark:border-slate-850 rounded-xl">
+                  <h4 className="text-[10px] font-black uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2 flex items-center gap-1.5">
+                    <Info className="w-3.5 h-3.5 text-blue-500" />
+                    <span>Pemetaan Event Status BEST CRM ke Meta Ads (Conversion API)</span>
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10.5px]">
+                    <div className="flex items-center justify-between p-1.5 rounded bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
+                      <span className="text-slate-500">Prospek (Cold, Warm, Hot)</span>
+                      <span className="font-bold font-mono text-blue-600">→ Lead</span>
+                    </div>
+                    <div className="flex items-center justify-between p-1.5 rounded bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
+                      <span className="text-slate-500">Kunjungan Survei (Survey)</span>
+                      <span className="font-bold font-mono text-purple-600">→ Schedule</span>
+                    </div>
+                    <div className="flex items-center justify-between p-1.5 rounded bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
+                      <span className="text-slate-500">Tanda Jadi (Booking)</span>
+                      <span className="font-bold font-mono text-yellow-600">→ InitiateCheckout</span>
+                    </div>
+                    <div className="flex items-center justify-between p-1.5 rounded bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800">
+                      <span className="text-slate-500">Akad / Pelunasan (Closing)</span>
+                      <span className="font-bold font-mono text-emerald-600">→ Purchase</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingSettings}
+                    className="px-5 py-2.5 bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs rounded-xl transition-all shadow-md shadow-blue-900/15 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>{savingSettings ? "Menyimpan..." : "Simpan Konfigurasi Meta Ads CAPI"}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Event logs terminal log screen */}
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Terminal className="w-4 h-4 text-emerald-500" />
+                    <h4 className="text-[11px] font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
+                      Konsol Real-Time Event Meta CAPI Logs
+                    </h4>
+                  </div>
+                  {metaConversionLogs.length > 0 && (
+                    <button
+                      onClick={clearMetaLogs}
+                      className="flex items-center gap-1 px-2.5 py-1 text-[9.5px] font-bold text-red-650 bg-red-50 hover:bg-red-100 rounded-lg border border-red-205 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Bersihkan Logs</span>
+                    </button>
+                  )}
+                </div>
+
+                {metaConversionLogs.length === 0 ? (
+                  <div className="bg-slate-950 rounded-xl p-4 border border-slate-850 text-center font-mono text-[10px] text-slate-500">
+                    <span className="block mb-1">📟 Menunggu Event Transisi Status Leads...</span>
+                    <span className="text-[9px] text-slate-600">
+                      Pindahkan status leads di halaman pipeline (Kanban) atau perbarui status lead untuk melihat JSON payload Meta CAPI dikirim di sini secara instan.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                    {metaConversionLogs.map((log) => (
+                      <div 
+                        key={log.id} 
+                        className="bg-slate-950 border border-slate-850 rounded-xl overflow-hidden text-[10.5px] font-mono shadow-inner text-left"
+                      >
+                        <div 
+                          onClick={() => setSelectedLogId(selectedLogId === log.id ? null : log.id)}
+                          className="p-3 flex flex-wrap items-center justify-between gap-2 cursor-pointer hover:bg-slate-900/60 transition-colors"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className={`w-2 h-2 rounded-full ${
+                              log.status === "success" 
+                                ? "bg-emerald-500 animate-pulse" 
+                                : (log.status === "simulated" ? "bg-blue-500 animate-pulse" : "bg-red-500")
+                            }`} />
+                            <span className="text-slate-450 text-[9px]">
+                              {new Date(log.timestamp).toLocaleTimeString("id-ID")}
+                            </span>
+                            <span className="font-bold text-slate-100">{log.eventName}</span>
+                            <span className="text-slate-400">({log.leadName})</span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider ${
+                              log.status === "success"
+                                ? "bg-emerald-950/85 text-emerald-400 border border-emerald-900"
+                                : (log.status === "simulated" 
+                                    ? "bg-blue-950/85 text-blue-400 border border-blue-900"
+                                    : "bg-red-950/85 text-red-400 border border-red-900")
+                            }`}>
+                              {log.status === "success" ? "LIVE SENT" : (log.status === "simulated" ? "SIMULASI" : "FAILED")}
+                            </span>
+                            <span className="text-slate-400 text-[10px]">
+                              {selectedLogId === log.id ? "▲" : "▼"}
+                            </span>
+                          </div>
+                        </div>
+
+                        {selectedLogId === log.id && (
+                          <div className="px-3 pb-3 border-t border-slate-850 bg-slate-950 pt-2.5 space-y-2.5 text-[10px] leading-relaxed text-slate-300">
+                            {log.reason && (
+                              <div className="p-2 bg-slate-900 text-blue-400 border border-blue-950 rounded-lg">
+                                <span className="font-bold">Keterangan:</span> {log.reason}
+                              </div>
+                            )}
+                            <div className="space-y-1">
+                              <div className="text-slate-450 uppercase text-[8.5px] font-bold tracking-wider">Payload Event JSON:</div>
+                              <pre className="bg-slate-900 p-2 rounded-lg border border-slate-850 overflow-x-auto text-[10px] text-emerald-400 max-h-48 text-left">
+                                {JSON.stringify(log.payload, null, 2)}
+                              </pre>
+                            </div>
+                            {log.response && (
+                              <div className="space-y-1">
+                                <div className="text-slate-450 uppercase text-[8.5px] font-bold tracking-wider">Respon Facebook Server:</div>
+                                <pre className="bg-slate-900 p-2 rounded-lg border border-slate-850 overflow-x-auto text-[10px] text-slate-300 text-left font-mono">
+                                  {JSON.stringify(log.response, null, 2)}
+                                </pre>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
 
           <div className="space-y-6">

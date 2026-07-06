@@ -284,6 +284,155 @@ Untuk pertanyaan Anda: *"${prompt}"*
   }
 });
 
+// Meta Conversion API (CAPI) Endpoint
+app.post("/api/meta/conversion", async (req, res) => {
+  const { pixelId, accessToken, eventName, lead, previousStatus } = req.body;
+
+  if (!lead) {
+    return res.status(400).json({ error: "Data lead wajib disertakan." });
+  }
+
+  // Determine Meta Ads Standard Event Name based on lead status
+  let standardEventName = "Lead";
+  if (eventName) {
+    standardEventName = eventName;
+  } else {
+    const status = lead.status;
+    if (status === "Cold Leads" || status === "Warm Leads" || status === "Hot Leads") {
+      standardEventName = "Lead";
+    } else if (status === "Survey") {
+      standardEventName = "Schedule";
+    } else if (status === "Booking") {
+      standardEventName = "InitiateCheckout";
+    } else if (status === "Closing") {
+      standardEventName = "Purchase";
+    }
+  }
+
+  // Prepare hashed user data (SHA256) to comply with Meta CAPI security guidelines
+  const crypto = await import("crypto");
+  const hashString = (str: string | undefined): string | null => {
+    if (!str || str.trim() === "") return null;
+    return crypto.createHash("sha256").update(str.trim().toLowerCase()).digest("hex");
+  };
+
+  const emailHash = hashString(lead.email || "");
+  
+  // Normalize Indonesian phone number (e.g., 0812... -> 62812...)
+  let phoneRaw = lead.nomorWa || "";
+  phoneRaw = phoneRaw.replace(/\D/g, "");
+  if (phoneRaw.startsWith("0")) {
+    phoneRaw = "62" + phoneRaw.slice(1);
+  }
+  const phoneHash = hashString(phoneRaw);
+  const nameHash = hashString(lead.nama);
+
+  const user_data: any = {
+    ph: phoneHash ? [phoneHash] : null,
+    em: emailHash ? [emailHash] : null,
+    fn: nameHash ? [nameHash] : null,
+    client_ip_address: req.ip || "127.0.0.1",
+    client_user_agent: req.headers["user-agent"] || "Mozilla/5.0",
+  };
+
+  // Clean empty values
+  Object.keys(user_data).forEach((key) => {
+    if (user_data[key] === null) {
+      delete user_data[key];
+    }
+  });
+
+  // Calculate purchase value or booking value dynamically
+  let value = 0;
+  if (standardEventName === "Purchase") {
+    value = 750000000; // Estimated property closing value Rp 750jt
+  } else if (standardEventName === "InitiateCheckout") {
+    value = 5000000; // Booking fee Rp 5jt
+  }
+
+  const custom_data = {
+    currency: "IDR",
+    value: value,
+    content_name: lead.namaProyek || "BEST Property Project",
+    content_category: lead.typeMinat || "Unit Hunian",
+    status_transition: `${previousStatus || "Prospek"} -> ${lead.status}`,
+  };
+
+  const eventPayload = {
+    event_name: standardEventName,
+    event_time: Math.floor(Date.now() / 1000),
+    event_source_url: req.headers.referer || "https://bestpropertycrm.com",
+    event_id: `capi-${lead.id}-${Date.now()}`,
+    action_source: "website",
+    user_data: user_data,
+    custom_data: custom_data,
+  };
+
+  const targetPixelId = pixelId || process.env.META_PIXEL_ID;
+  const targetAccessToken = accessToken || process.env.META_ACCESS_TOKEN;
+
+  const isConfigured = 
+    targetPixelId && 
+    targetPixelId !== "pixel_9081237731" && 
+    targetAccessToken && 
+    !targetAccessToken.startsWith("EAABw0b8df981237731dummytoken_CAPI");
+
+  if (!isConfigured) {
+    // Beautiful fully-functional Simulator Mode when real API credentials are not set yet
+    return res.json({
+      success: true,
+      mode: "simulation",
+      message: "Meta Ads Conversion Event simulated successfully (Sistem Siap Pakai).",
+      payload: eventPayload,
+      targetPixelId: targetPixelId || "pixel_9081237731",
+      reason: "Running in mock/simulation mode. Configure real Meta Pixel ID & Access Token in Settings to send live requests to Facebook Servers."
+    });
+  }
+
+  try {
+    const fbUrl = `https://graph.facebook.com/v19.0/${targetPixelId}/events?access_token=${targetAccessToken}`;
+    
+    // Use dynamic native fetch in Node 18+
+    const response = await fetch(fbUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        data: [eventPayload]
+      }),
+    });
+
+    const responseData = await response.json() as any;
+
+    if (response.ok) {
+      res.json({
+        success: true,
+        mode: "live",
+        message: "Meta Ads Conversion Event sent to Live endpoint successfully!",
+        payload: eventPayload,
+        response: responseData,
+      });
+    } else {
+      res.status(response.status).json({
+        success: false,
+        mode: "live",
+        message: "Failed sending to Facebook API.",
+        payload: eventPayload,
+        response: responseData,
+      });
+    }
+  } catch (error: any) {
+    res.status(500).json({
+      success: false,
+      mode: "live",
+      message: "Exception occurred sending to Facebook CAPI.",
+      payload: eventPayload,
+      error: error.message,
+    });
+  }
+});
+
 // ======================== STATIC FILE SERVING & VITE ========================
 
 async function startServer() {
