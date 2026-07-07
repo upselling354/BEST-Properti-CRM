@@ -210,6 +210,8 @@ export interface KPRMonitoring {
   bankName: string;
   documentChecklist: KPRDocumentChecklist;
   coachingStatus: "Belum Mulai" | "Proses Coaching" | "Selesai Coaching" | "Tidak Perlu";
+  coachingCompleteDate?: string; // YYYY-MM-DD
+  documentCompleteDate?: string; // YYYY-MM-DD
   interviewStatus: "Belum Dijadwalkan" | "Dijadwalkan" | "Selesai" | "Ditolak / Reschedule";
   interviewDate?: string; // YYYY-MM-DD
   creditApprovalStatus: "Menunggu" | "Disetujui" | "Ditolak" | "Banding";

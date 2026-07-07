@@ -54,6 +54,8 @@ export const KPRMonitoringView: React.FC = () => {
   const [newUnitPrice, setNewUnitPrice] = useState<number>(0);
   const [newBankName, setNewBankName] = useState("Bank Mandiri");
   const [newCoaching, setNewCoaching] = useState<KPRMonitoring["coachingStatus"]>("Belum Mulai");
+  const [newCoachingCompleteDate, setNewCoachingCompleteDate] = useState("");
+  const [newDocumentCompleteDate, setNewDocumentCompleteDate] = useState("");
   const [newInterview, setNewInterview] = useState<KPRMonitoring["interviewStatus"]>("Belum Dijadwalkan");
   const [newInterviewDate, setNewInterviewDate] = useState("");
   const [newApproval, setNewApproval] = useState<KPRMonitoring["creditApprovalStatus"]>("Menunggu");
@@ -75,6 +77,8 @@ export const KPRMonitoringView: React.FC = () => {
   const [editUnitPrice, setEditUnitPrice] = useState<number>(0);
   const [editBankName, setEditBankName] = useState("");
   const [editCoaching, setEditCoaching] = useState<KPRMonitoring["coachingStatus"]>("Belum Mulai");
+  const [editCoachingCompleteDate, setEditCoachingCompleteDate] = useState("");
+  const [editDocumentCompleteDate, setEditDocumentCompleteDate] = useState("");
   const [editInterview, setEditInterview] = useState<KPRMonitoring["interviewStatus"]>("Belum Dijadwalkan");
   const [editInterviewDate, setEditInterviewDate] = useState("");
   const [editApproval, setEditApproval] = useState<KPRMonitoring["creditApprovalStatus"]>("Menunggu");
@@ -147,6 +151,8 @@ export const KPRMonitoringView: React.FC = () => {
     setNewUnitPrice(0);
     setNewBankName("Bank Mandiri");
     setNewCoaching("Belum Mulai");
+    setNewCoachingCompleteDate("");
+    setNewDocumentCompleteDate("");
     setNewInterview("Belum Dijadwalkan");
     setNewInterviewDate("");
     setNewApproval("Menunggu");
@@ -182,6 +188,8 @@ export const KPRMonitoringView: React.FC = () => {
       bankName: newBankName,
       documentChecklist: newChecklist,
       coachingStatus: newCoaching,
+      coachingCompleteDate: newCoachingCompleteDate || undefined,
+      documentCompleteDate: newDocumentCompleteDate || undefined,
       interviewStatus: newInterview,
       interviewDate: newInterviewDate || undefined,
       creditApprovalStatus: newApproval,
@@ -200,6 +208,8 @@ export const KPRMonitoringView: React.FC = () => {
     setEditUnitPrice(kpr.unitPrice);
     setEditBankName(kpr.bankName);
     setEditCoaching(kpr.coachingStatus);
+    setEditCoachingCompleteDate(kpr.coachingCompleteDate || "");
+    setEditDocumentCompleteDate(kpr.documentCompleteDate || "");
     setEditInterview(kpr.interviewStatus);
     setEditInterviewDate(kpr.interviewDate || "");
     setEditApproval(kpr.creditApprovalStatus);
@@ -230,6 +240,8 @@ export const KPRMonitoringView: React.FC = () => {
       bankName: editBankName,
       documentChecklist: editChecklist,
       coachingStatus: editCoaching,
+      coachingCompleteDate: editCoachingCompleteDate || undefined,
+      documentCompleteDate: editDocumentCompleteDate || undefined,
       interviewStatus: editInterview,
       interviewDate: editInterviewDate || undefined,
       creditApprovalStatus: editApproval,
@@ -548,6 +560,11 @@ export const KPRMonitoringView: React.FC = () => {
                           style={{ width: `${checklistPct}%` }}
                         />
                       </div>
+                      {kpr.documentCompleteDate && (
+                        <span className="text-[9px] font-mono text-emerald-600 dark:text-emerald-400 font-bold block mt-0.5">
+                          Masuk: {kpr.documentCompleteDate}
+                        </span>
+                      )}
                     </div>
 
                     {/* Stage 2: Coaching */}
@@ -571,9 +588,16 @@ export const KPRMonitoringView: React.FC = () => {
                             <AlertCircle className="w-4 h-4" />
                           </span>
                         )}
-                        <span className="text-[11px] font-black text-slate-700 dark:text-slate-300">
-                          {kpr.coachingStatus}
-                        </span>
+                        <div>
+                          <span className="text-[11px] font-black text-slate-700 dark:text-slate-300 block leading-tight">
+                            {kpr.coachingStatus}
+                          </span>
+                          {kpr.coachingCompleteDate && (
+                            <span className="text-[9px] font-mono text-slate-400 font-bold block">
+                              Selesai: {kpr.coachingCompleteDate}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -768,6 +792,29 @@ export const KPRMonitoringView: React.FC = () => {
                     <option value="Selesai Coaching">Selesai Coaching</option>
                     <option value="Tidak Perlu">Tidak Perlu</option>
                   </select>
+                </div>
+              </div>
+
+              {/* TANGGAL MASUK BERKAS & SELESAI COACHING */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Tanggal Masuk Berkas Lengkap</label>
+                  <input
+                    type="date"
+                    value={newDocumentCompleteDate}
+                    onChange={(e) => setNewDocumentCompleteDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Tanggal Selesai Coaching</label>
+                  <input
+                    type="date"
+                    value={newCoachingCompleteDate}
+                    onChange={(e) => setNewCoachingCompleteDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
                 </div>
               </div>
 
@@ -982,6 +1029,29 @@ export const KPRMonitoringView: React.FC = () => {
                     <option value="Selesai Coaching">Selesai Coaching</option>
                     <option value="Tidak Perlu">Tidak Perlu</option>
                   </select>
+                </div>
+              </div>
+
+              {/* TANGGAL MASUK BERKAS & SELESAI COACHING */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Tanggal Masuk Berkas Lengkap</label>
+                  <input
+                    type="date"
+                    value={editDocumentCompleteDate}
+                    onChange={(e) => setEditDocumentCompleteDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div className="space-y-1 text-left">
+                  <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Tanggal Selesai Coaching</label>
+                  <input
+                    type="date"
+                    value={editCoachingCompleteDate}
+                    onChange={(e) => setEditCoachingCompleteDate(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
                 </div>
               </div>
 
