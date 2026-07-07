@@ -21,6 +21,7 @@ import {
   HelpCircle,
   Briefcase,
   ChevronRight,
+  ChevronDown,
   Sparkles,
   Award
 } from "lucide-react";
@@ -47,6 +48,10 @@ export const KPRMonitoringView: React.FC = () => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedKpr, setSelectedKpr] = useState<KPRMonitoring | null>(null);
+
+  // Search lead within Add KPR modal
+  const [searchLeadQuery, setSearchLeadQuery] = useState("");
+  const [isLeadDropdownOpen, setIsLeadDropdownOpen] = useState(false);
 
   // Form states for adding KPR
   const [selectedLeadId, setSelectedLeadId] = useState("");
@@ -144,9 +149,21 @@ export const KPRMonitoringView: React.FC = () => {
     return leads.find(l => l.id === selectedLeadId);
   }, [selectedLeadId, leads]);
 
+  // Filter leads inside Add KPR modal based on search query
+  const filteredDropdownLeads = useMemo(() => {
+    return leads.filter(l => {
+      const nameMatch = l.nama.toLowerCase().includes(searchLeadQuery.toLowerCase());
+      const projectMatch = (l.namaProyek || "").toLowerCase().includes(searchLeadQuery.toLowerCase());
+      const statusMatch = l.status.toLowerCase().includes(searchLeadQuery.toLowerCase());
+      return nameMatch || projectMatch || statusMatch;
+    });
+  }, [leads, searchLeadQuery]);
+
   // Open add modal
   const handleOpenAddModal = () => {
     setSelectedLeadId("");
+    setSearchLeadQuery("");
+    setIsLeadDropdownOpen(false);
     setNewUnitType("");
     setNewUnitPrice(0);
     setNewBankName("Bank Mandiri");
@@ -717,19 +734,95 @@ export const KPRMonitoringView: React.FC = () => {
             <form onSubmit={handleCreateKpr} className="p-5 space-y-4 max-h-[80vh] overflow-y-auto scrollbar-thin">
               
               {/* SELECT LEAD */}
-              <div className="space-y-1 text-left">
+              <div className="space-y-1 text-left relative">
                 <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Pilih Konsumen / Prospek</label>
-                <select
-                  required
-                  value={selectedLeadId}
-                  onChange={(e) => setSelectedLeadId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                >
-                  <option value="">-- Pilih Prospek (Pembayaran KPR) --</option>
-                  {leads.map(l => (
-                    <option key={l.id} value={l.id}>{l.nama} - {l.namaProyek || "No Project"} ({l.status})</option>
-                  ))}
-                </select>
+                
+                {/* Custom Searchable Dropdown */}
+                <div className="relative">
+                  <div
+                    onClick={() => setIsLeadDropdownOpen(!isLeadDropdownOpen)}
+                    className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between cursor-pointer focus:ring-1 focus:ring-emerald-500 hover:border-slate-300 dark:hover:border-slate-700 transition-all"
+                  >
+                    <span className="truncate max-w-[90%]">
+                      {selectedLeadDetails 
+                        ? `${selectedLeadDetails.nama} - ${selectedLeadDetails.namaProyek || "No Project"} (${selectedLeadDetails.status})` 
+                        : "-- Pilih Prospek (Pembayaran KPR) --"}
+                    </span>
+                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                  </div>
+
+                  {isLeadDropdownOpen && (
+                    <>
+                      {/* Transparent overlay for clicking outside to close */}
+                      <div 
+                        className="fixed inset-0 z-40 cursor-default" 
+                        onClick={() => setIsLeadDropdownOpen(false)}
+                      />
+                      <div className="absolute left-0 right-0 mt-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl z-50 overflow-hidden flex flex-col max-h-60">
+                        {/* Search Input */}
+                        <div className="p-2 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2 bg-slate-50 dark:bg-slate-950/40 relative z-50">
+                          <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <input
+                            type="text"
+                            placeholder="Cari nama prospek atau proyek..."
+                            value={searchLeadQuery}
+                            onChange={(e) => setSearchLeadQuery(e.target.value)}
+                            className="w-full bg-transparent text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none placeholder:text-slate-400"
+                            autoFocus
+                            onClick={(e) => e.stopPropagation()} // Prevent closing on input click
+                          />
+                          {searchLeadQuery && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSearchLeadQuery("");
+                              }}
+                              className="p-0.5 rounded-full hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Options List */}
+                        <div className="overflow-y-auto divide-y divide-slate-50 dark:divide-slate-850 max-h-48 scrollbar-thin relative z-50">
+                          {filteredDropdownLeads.length === 0 ? (
+                            <div className="p-3 text-center text-xs text-slate-400 italic">
+                              Tidak ada prospek ditemukan
+                            </div>
+                          ) : (
+                            filteredDropdownLeads.map((l) => {
+                              const isSelected = selectedLeadId === l.id;
+                              return (
+                                <div
+                                  key={l.id}
+                                  onClick={() => {
+                                    setSelectedLeadId(l.id);
+                                    setIsLeadDropdownOpen(false);
+                                  }}
+                                  className={`p-2.5 text-xs font-bold transition-colors cursor-pointer flex items-center justify-between ${
+                                    isSelected 
+                                      ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400" 
+                                      : "text-slate-700 dark:text-slate-350 hover:bg-slate-50 dark:hover:bg-slate-850/60"
+                                  }`}
+                                >
+                                  <div className="truncate pr-2">
+                                    <span className="block text-slate-800 dark:text-slate-200 font-extrabold truncate">{l.nama}</span>
+                                    <span className="text-[10px] text-slate-450 dark:text-slate-400 block font-normal truncate">
+                                      {l.namaProyek || "No Project"} • <span className="text-emerald-500 dark:text-emerald-400 font-bold">{l.status}</span>
+                                    </span>
+                                  </div>
+                                  {isSelected && <Check className="w-4 h-4 text-emerald-500 shrink-0" />}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
                 <p className="text-[9px] text-slate-450 italic">KPR Financing idealnya dipantau untuk prospek yang memiliki metode bayar KPR.</p>
               </div>
 
