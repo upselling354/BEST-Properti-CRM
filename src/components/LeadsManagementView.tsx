@@ -21,7 +21,9 @@ import {
   ExternalLink,
   Download,
   ChevronDown,
-  ArrowUpDown
+  ArrowUpDown,
+  TrendingUp,
+  Check
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { ImportLeadsModal } from "./ImportLeadsModal";
@@ -489,6 +491,20 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     setNextStatus("");
     // Switch to timeline tab automatically to view the event
     setDrawerTab('timeline');
+  };
+
+  const handlePromoteLead = (leadId: string, currentStatus: LeadStatus, currentStage: number, nextStatus: LeadStatus) => {
+    addFollowUp(
+      leadId,
+      {
+        stage: currentStage,
+        note: `Status dipromosikan otomatis via tombol satu-klik dari '${currentStatus}' ke '${nextStatus}'`,
+        status: nextStatus,
+        type: "whatsapp",
+      },
+      nextStatus,
+      currentStage
+    );
   };
 
   // AI WhatsApp and Analysis Generation triggers inside drawer
@@ -996,6 +1012,44 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 <ExternalLink className="w-2.5 h-2.5" />
               </a>
             </div>
+
+            {/* Quick Promotion Ribbon */}
+            {(() => {
+              const STATUS_ORDER: LeadStatus[] = [
+                "Cold Leads",
+                "Warm Leads",
+                "Hot Leads",
+                "Survey",
+                "Negosiasi",
+                "Booking",
+                "Closing"
+              ];
+              const currentIdx = STATUS_ORDER.indexOf(activeLead.status);
+              const nextStatus = currentIdx !== -1 && currentIdx < STATUS_ORDER.length - 1 ? STATUS_ORDER[currentIdx + 1] : null;
+              if (!nextStatus) return null;
+              
+              return (
+                <div className="bg-amber-50/80 dark:bg-amber-950/20 border-b border-amber-100 dark:border-amber-900/30 p-2.5 px-4 flex items-center justify-between shrink-0 text-xs animate-in fade-in slide-in-from-top-2 duration-150">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="p-1 rounded-lg bg-amber-100 dark:bg-amber-950 text-amber-600 dark:text-amber-400">
+                      <TrendingUp className="w-4 h-4 shrink-0" />
+                    </div>
+                    <div className="truncate">
+                      <span className="text-[9px] uppercase font-bold text-amber-600 dark:text-amber-400 block leading-none">Naikkan Tahap Leads</span>
+                      <span className="font-black text-slate-800 dark:text-slate-200 truncate block mt-0.5">Ke: {nextStatus}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handlePromoteLead(activeLead.id, activeLead.status, activeLead.followUpStage, nextStatus)}
+                    className="bg-amber-500 hover:bg-amber-600 dark:bg-amber-600 dark:hover:bg-amber-500 text-white font-black text-[11px] py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all active:scale-95 shadow-sm shadow-amber-500/20"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Promosikan Sekarang</span>
+                  </button>
+                </div>
+              );
+            })()}
 
             {/* Drawer Tabs Selection */}
             <div className="flex border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 font-medium">
