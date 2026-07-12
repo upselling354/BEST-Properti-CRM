@@ -712,7 +712,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const { createdAt, ...restData } = newLeadData;
     const finalCreatedAt = createdAt || new Date().toISOString();
     
-    const validStatuses: LeadStatus[] = ["Cold Leads", "Warm Leads", "Hot Leads", "Survey", "Negosiasi", "Booking", "Closing"];
+    const validStatuses: LeadStatus[] = ["Cold Leads", "Warm Leads", "Hot Leads", "Survey", "Negosiasi", "Booking", "Closing", "Not Qualified (NQ)"];
     const sanitizedStatus = validStatuses.includes(restData.status) ? restData.status : "Cold Leads";
 
     const newLead: Lead = {

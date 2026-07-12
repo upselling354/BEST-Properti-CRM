@@ -175,6 +175,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const negoCount = filteredLeads.filter(l => l.status === "Negosiasi").length;
   const bookingCount = filteredLeads.filter(l => l.status === "Booking").length;
   const closingCount = filteredLeads.filter(l => l.status === "Closing").length;
+  const nqCount = filteredLeads.filter(l => l.status === "Not Qualified (NQ)").length;
 
   const totalSuccess = bookingCount + closingCount;
   const overallConversion = totalLeads > 0 ? Math.round((totalSuccess / totalLeads) * 100) : 0;
@@ -188,6 +189,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     { stage: "Negosiasi", jumlah: negoCount },
     { stage: "Booking UTJ", jumlah: bookingCount },
     { stage: "Closing Akad", jumlah: closingCount },
+    { stage: "Not Qualified (NQ)", jumlah: nqCount },
   ];
 
   // Helper routine to format currency in compact Indonesian Rupiah format

@@ -3,6 +3,9 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
+import fs from "fs";
+import { initializeApp } from "firebase/app";
+import { getFirestore, collection, doc, setDoc, getDocs, getDoc } from "firebase/firestore";
 
 dotenv.config();
 
@@ -10,6 +13,13 @@ const app = express();
 app.use(express.json());
 
 const PORT = 3000;
+
+// Initialize Firebase SDK on the server using local config
+const firebaseConfig = JSON.parse(
+  fs.readFileSync(path.join(process.cwd(), "firebase-applet-config.json"), "utf8")
+);
+const appFirebase = initializeApp(firebaseConfig);
+const db = getFirestore(appFirebase, firebaseConfig.firestoreDatabaseId);
 
 // Lazy initialization of Gemini API Client to prevent crash if key is missing on startup
 let aiClient: GoogleGenAI | null = null;
@@ -429,6 +439,475 @@ app.post("/api/meta/conversion", async (req, res) => {
       message: "Exception occurred sending to Facebook CAPI.",
       payload: eventPayload,
       error: error.message,
+    });
+  }
+});
+
+// ======================== WEBHOOK ENDPOINT: PING CRM ========================
+app.post("/api/webhooks/ping-crm", async (req, res) => {
+  try {
+    const { 
+      nama, 
+      nomorWa, 
+      cs_name, 
+      pesan, 
+      pekerjaan, 
+      domisili, 
+      namaProyek, 
+      typeMinat, 
+      pembayaran,
+      sumberLeads 
+    } = req.body;
+
+    console.log("Menerima webhook Ping CRM:", req.body);
+
+    // Default values
+    let finalNama = nama || "";
+    let finalNomorWa = nomorWa || "";
+    let finalPekerjaan = pekerjaan || "Wiraswasta / Swasta";
+    let finalDomisili = domisili || "Indonesia";
+    let finalNamaProyek = namaProyek || "";
+    let finalTypeMinat = typeMinat || "Standard";
+    let finalPembayaran = pembayaran || "KPR";
+    let finalSumberLeads = sumberLeads || "WhatsApp Ping CRM";
+    let finalCatatan = pesan || "";
+
+    // 1. If we have a message and some core fields are missing, let's use Gemini to parse them intelligently!
+    const ai = getAiClient();
+    if (ai && pesan && (!finalNama || !finalNamaProyek || finalPekerjaan === "Wiraswasta / Swasta" || finalDomisili === "Indonesia")) {
+      try {
+        const extractionPrompt = `Lakukan parsing pesan chat WhatsApp masuk berikut untuk mengekstrak detail data prospek properti:
+Pesan Chat: "${pesan}"
+
+Ekstrak bidang-bidang berikut dan berikan format respon dalam JSON objek:
+{
+  "nama": "Nama lengkap prospek jika disebutkan (atau nama panggilan, kosongkan jika tidak ada)",
+  "pekerjaan": "Pekerjaan/Profesi prospek jika disebutkan (kosongkan jika tidak ada)",
+  "domisili": "Kota tinggal/domisili jika disebutkan (kosongkan jika tidak ada)",
+  "namaProyek": "Nama proyek properti yang diminati (kosongkan jika tidak ada)",
+  "typeMinat": "Tipe unit atau kaveling yang diinginkan (kosongkan jika tidak ada)",
+  "pembayaran": "Metode pembayaran yang dipilih: 'KPR' atau 'Cash Bertahap' atau 'Cash Keras' (kosongkan jika tidak ada)"
+}
+
+Penting:
+- Balas HANYA dengan JSON valid, tanpa markdown backticks atau penjelasan tambahan.`;
+
+        const response = await ai.models.generateContent({
+          model: "gemini-3.5-flash",
+          contents: extractionPrompt,
+          config: {
+            responseMimeType: "application/json",
+          }
+        });
+
+        if (response.text) {
+          const aiParsed = JSON.parse(response.text.trim());
+          if (aiParsed.nama && !finalNama) finalNama = aiParsed.nama;
+          if (aiParsed.pekerjaan && finalPekerjaan === "Wiraswasta / Swasta") finalPekerjaan = aiParsed.pekerjaan;
+          if (aiParsed.domisili && finalDomisili === "Indonesia") finalDomisili = aiParsed.domisili;
+          if (aiParsed.namaProyek && !finalNamaProyek) finalNamaProyek = aiParsed.namaProyek;
+          if (aiParsed.typeMinat && finalTypeMinat === "Standard") finalTypeMinat = aiParsed.typeMinat;
+          if (aiParsed.pembayaran) {
+            const pay = aiParsed.pembayaran.trim();
+            if (["KPR", "Cash Bertahap", "Cash Keras"].includes(pay)) {
+              finalPembayaran = pay as "KPR" | "Cash Bertahap" | "Cash Keras";
+            }
+          }
+        }
+      } catch (aiErr) {
+        console.warn("Gagal mengekstrak pesan dengan Gemini:", aiErr);
+      }
+    }
+
+    // 2. Normalize and apply safety defaults
+    if (!finalNama || finalNama.trim() === "") {
+      finalNama = "Prospek Baru (Ping CRM)";
+    }
+    
+    // Normalize phone number (e.g. 0812... -> 62812...)
+    if (finalNomorWa) {
+      finalNomorWa = finalNomorWa.replace(/\D/g, "");
+      if (finalNomorWa.startsWith("0")) {
+        finalNomorWa = "62" + finalNomorWa.slice(1);
+      }
+    } else {
+      finalNomorWa = "6281234567890"; // Dummy/default valid format if not provided
+    }
+
+    // Default project selection if not matched
+    if (!finalNamaProyek || finalNamaProyek.trim() === "") {
+      try {
+        const projSnapshot = await getDocs(collection(db, "projects"));
+        const firstProj = projSnapshot.docs[0]?.data();
+        if (firstProj) {
+          finalNamaProyek = firstProj.name;
+        } else {
+          finalNamaProyek = "Arcadia Townhouse";
+        }
+      } catch (e) {
+        finalNamaProyek = "Arcadia Townhouse";
+      }
+    }
+
+    // 3. CS Assignment & Mapping from "team_members" collection in Firestore
+    let assignedSalesId = "user-2"; // Default fallback (e.g. Adit Nugroho)
+    let inputtedBySalesId = "system";
+    let inputtedBySalesName = "System (Ping CRM Webhook)";
+
+    try {
+      const teamSnapshot = await getDocs(collection(db, "team_members"));
+      const teamMembers: any[] = [];
+      teamSnapshot.forEach((doc) => {
+        teamMembers.push({ id: doc.id, ...doc.data() });
+      });
+
+      if (cs_name) {
+        const matchedCs = teamMembers.find(
+          (m) => m.name.toLowerCase().includes(cs_name.toLowerCase()) || 
+                 cs_name.toLowerCase().includes(m.name.toLowerCase())
+        );
+        if (matchedCs) {
+          assignedSalesId = matchedCs.id;
+          inputtedBySalesId = matchedCs.id;
+          inputtedBySalesName = matchedCs.name;
+        } else {
+          // Check if any CS/Sales matches role-wise
+          const fallbackCs = teamMembers.find((m) => m.role === "CS" || m.role === "Sales");
+          if (fallbackCs) {
+            assignedSalesId = fallbackCs.id;
+          }
+        }
+      } else {
+        // Fallback to the first available CS or Sales
+        const fallbackCs = teamMembers.find((m) => m.role === "CS" || m.role === "Sales");
+        if (fallbackCs) {
+          assignedSalesId = fallbackCs.id;
+        }
+      }
+    } catch (teamErr) {
+      console.error("Gagal membaca daftar CS/Team Members:", teamErr);
+    }
+
+    // 4. Construct the Lead Object (strict conformity to types.ts / Lead model)
+    const leadId = "lead-ping-" + Date.now();
+    const nowIso = new Date().toISOString();
+    
+    const newLead = {
+      id: leadId,
+      nama: finalNama,
+      nomorWa: finalNomorWa,
+      pekerjaan: finalPekerjaan,
+      domisili: finalDomisili,
+      namaProyek: finalNamaProyek,
+      typeMinat: finalTypeMinat,
+      sumberLeads: finalSumberLeads,
+      pembayaran: finalPembayaran,
+      status: "Cold Leads",
+      kategoriLeads: "Database Baru",
+      followUpStage: 1,
+      catatan: finalCatatan || "Masuk otomatis via integrasi Ping CRM.",
+      assignedSalesId: assignedSalesId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      inputtedBySalesId: inputtedBySalesId,
+      inputtedBySalesName: inputtedBySalesName,
+      followUpHistory: [
+        {
+          id: "hist-ping-" + Date.now(),
+          date: nowIso,
+          stage: 1,
+          note: `Lead diterima real-time oleh CS ${inputtedBySalesName} di Ping CRM dan otomatis tersinkronisasi ke sistem BEST.`,
+          status: "Database Baru",
+          type: "system",
+          performedBy: inputtedBySalesName,
+        }
+      ]
+    };
+
+    // 5. Store lead into Firestore
+    await setDoc(doc(db, "leads", leadId), newLead);
+
+    // 6. Log system activity
+    const logId = "log-ping-" + Date.now();
+    const newLog = {
+      id: logId,
+      userId: inputtedBySalesId,
+      userName: inputtedBySalesName,
+      action: "Otomatisasi Masuk (Ping CRM)",
+      timestamp: nowIso,
+      details: `Prospek baru '${finalNama}' masuk secara real-time dari Chat CRM Ping, diterima CS '${inputtedBySalesName}' dan berhasil disimpan.`
+    };
+    await setDoc(doc(db, "user_activity_logs", logId), newLog);
+
+    console.log("Lead berhasil disimpan otomatis:", newLead);
+
+    res.status(200).json({
+      success: true,
+      message: "Lead synchronized and saved successfully!",
+      leadId: leadId,
+      assignedSales: inputtedBySalesName,
+      leadDetails: {
+        nama: finalNama,
+        nomorWa: finalNomorWa,
+        proyek: finalNamaProyek,
+        status: "Cold Leads"
+      }
+    });
+  } catch (error: any) {
+    console.error("Gagal memproses webhook Ping CRM:", error);
+    res.status(500).json({
+      success: false,
+      error: "Internal Server Error",
+      details: error.message
+    });
+  }
+});
+
+// ======================== WEBHOOK ENDPOINT: BERDU SMART PROXY ========================
+app.post("/api/webhooks/berdu", async (req, res) => {
+  try {
+    console.log("Menerima webhook Berdu:", req.body);
+    const payload = req.body;
+
+    // 1. Ekstrak nama, telepon, catatan, dan proyek dari payload Berdu
+    let name = payload.name || "";
+    let phone = payload.phone || "";
+    let email = payload.email || "";
+    let notes = payload.notes || payload.customer_notes || "";
+    let projectName = "";
+
+    // Parse struktur nested jika ada
+    if (payload.customer) {
+      if (!name) name = payload.customer.name || "";
+      if (!phone) phone = payload.customer.phone || "";
+      if (!email) email = payload.customer.email || "";
+    }
+    if (payload.shipping_address) {
+      if (!name) name = payload.shipping_address.name || "";
+      if (!phone) phone = payload.shipping_address.phone || "";
+    }
+    if (payload.billing_address) {
+      if (!name) name = payload.billing_address.name || "";
+      if (!phone) phone = payload.billing_address.phone || "";
+    }
+    
+    // Parse produk untuk mencocokkan proyek properti
+    if (payload.items && Array.isArray(payload.items) && payload.items.length > 0) {
+      projectName = payload.items[0].name || "";
+    }
+
+    // Parse field custom di dalam payload.data jika berupa formulir kustom Berdu
+    if (payload.data && typeof payload.data === "object") {
+      const dataKeys = Object.keys(payload.data);
+      for (const key of dataKeys) {
+        const val = payload.data[key];
+        const keyLower = key.toLowerCase();
+        if (keyLower.includes("nama") && !name) {
+          name = val;
+        } else if ((keyLower.includes("wa") || keyLower.includes("telp") || keyLower.includes("phone")) && !phone) {
+          phone = val;
+        } else if (keyLower.includes("proyek") || keyLower.includes("produk") || keyLower.includes("unit")) {
+          projectName = val;
+        } else if (keyLower.includes("catatan") || keyLower.includes("pesan")) {
+          notes = val;
+        }
+      }
+    }
+
+    // Normalisasi data prospek
+    if (!name || name.trim() === "") {
+      name = "Prospek Baru (Berdu LP)";
+    }
+    if (phone) {
+      phone = phone.toString().replace(/\D/g, "");
+      if (phone.startsWith("0")) {
+        phone = "62" + phone.slice(1);
+      }
+    } else {
+      phone = "6281234567890";
+    }
+
+    // Fallback nama proyek jika kosong
+    if (!projectName || projectName.trim() === "") {
+      try {
+        const projSnapshot = await getDocs(collection(db, "projects"));
+        const firstProj = projSnapshot.docs[0]?.data();
+        if (firstProj) {
+          projectName = firstProj.name;
+        } else {
+          projectName = "Arcadia Townhouse";
+        }
+      } catch (e) {
+        projectName = "Arcadia Townhouse";
+      }
+    }
+
+    // 2. Ambil daftar CS untuk mencocokkan secara manual atau melakukan Auto Round-Robin
+    let assignedSalesId = "user-2"; // Fallback Adit Nugroho
+    let inputtedBySalesId = "system";
+    let inputtedBySalesName = "Berdu LP Integrator";
+
+    try {
+      const teamSnapshot = await getDocs(collection(db, "team_members"));
+      const teamMembers: any[] = [];
+      teamSnapshot.forEach((doc) => {
+        teamMembers.push({ id: doc.id, ...doc.data() });
+      });
+
+      // Filter CS / Sales yang aktif
+      const activeCs = teamMembers.filter(m => (m.role === "CS" || m.role === "Sales") && m.status === "active");
+
+      if (activeCs.length > 0) {
+        let matchedCs = null;
+        
+        // Cari apakah payload mengandung info nama atau nomor WA dari CS tertentu
+        const payloadString = JSON.stringify(payload).toLowerCase();
+        for (const cs of activeCs) {
+          if (cs.phone && payloadString.includes(cs.phone.toLowerCase())) {
+            matchedCs = cs;
+            break;
+          }
+          if (cs.name && payloadString.includes(cs.name.toLowerCase())) {
+            matchedCs = cs;
+            break;
+          }
+        }
+
+        if (matchedCs) {
+          assignedSalesId = matchedCs.id;
+          inputtedBySalesId = matchedCs.id;
+          inputtedBySalesName = matchedCs.name;
+        } else {
+          // Jika tidak ada CS spesifik di payload, jalankan Auto Round-Robin (Pembagian merata)
+          // CS yang memiliki jumlah leads paling sedikit akan ditugaskan
+          const leadsSnapshot = await getDocs(collection(db, "leads"));
+          const leadCounts: { [key: string]: number } = {};
+          
+          activeCs.forEach(cs => {
+            leadCounts[cs.id] = 0;
+          });
+
+          leadsSnapshot.forEach(doc => {
+            const l = doc.data();
+            if (l.assignedSalesId && leadCounts[l.assignedSalesId] !== undefined) {
+              leadCounts[l.assignedSalesId] += 1;
+            }
+          });
+
+          let minCount = Infinity;
+          let bestCs = activeCs[0];
+          
+          activeCs.forEach(cs => {
+            if (leadCounts[cs.id] < minCount) {
+              minCount = leadCounts[cs.id];
+              bestCs = cs;
+            }
+          });
+
+          assignedSalesId = bestCs.id;
+          inputtedBySalesId = bestCs.id;
+          inputtedBySalesName = bestCs.name;
+        }
+      }
+    } catch (teamErr) {
+      console.error("Gagal melakukan auto-rotation CS:", teamErr);
+    }
+
+    // 3. Bangun objek Lead baru sesuai spesifikasi aplikasi BEST
+    const leadId = "lead-berdu-" + Date.now();
+    const nowIso = new Date().toISOString();
+
+    const newLead = {
+      id: leadId,
+      nama: name,
+      nomorWa: phone,
+      pekerjaan: "Wiraswasta / Swasta",
+      domisili: "Indonesia",
+      namaProyek: projectName,
+      typeMinat: "Standard",
+      sumberLeads: "Landing Page Berdu",
+      pembayaran: "KPR",
+      status: "Cold Leads",
+      kategoriLeads: "Database Baru",
+      followUpStage: 1,
+      catatan: notes || "Masuk otomatis via Landing Page Berdu.",
+      assignedSalesId: assignedSalesId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      inputtedBySalesId: inputtedBySalesId,
+      inputtedBySalesName: inputtedBySalesName,
+      followUpHistory: [
+        {
+          id: "hist-berdu-" + Date.now(),
+          date: nowIso,
+          stage: 1,
+          note: `Lead masuk otomatis dari Landing Page Berdu, langsung ditugaskan ke CS ${inputtedBySalesName}.`,
+          status: "Database Baru",
+          type: "system",
+          performedBy: inputtedBySalesName,
+        }
+      ]
+    };
+
+    // Simpan ke Firestore
+    await setDoc(doc(db, "leads", leadId), newLead);
+
+    // Buat Log Aktivitas Pengguna
+    const logId = "log-berdu-" + Date.now();
+    const newLog = {
+      id: logId,
+      userId: inputtedBySalesId,
+      userName: inputtedBySalesName,
+      action: "Otomatisasi Masuk (Berdu LP)",
+      timestamp: nowIso,
+      details: `Prospek baru '${name}' masuk dari Landing Page Berdu, otomatis ditugaskan ke CS '${inputtedBySalesName}'.`
+    };
+    await setDoc(doc(db, "user_activity_logs", logId), newLog);
+
+    console.log("Lead Berdu berhasil disimpan:", newLead);
+
+    // 4. SMART PROXY FORWARDING KE PING CRM
+    // Meneruskan payload asli secara real-time ke Webhook URL Ping CRM
+    const pingCrmUrl = "https://chat.ping.co.id/webhook/eccd7569-d0ce-42bd-96f8-7705c9a48311";
+    let pingForwarded = false;
+    let pingResponseStatus = null;
+
+    try {
+      console.log(`Menghubungkan ke Ping CRM... Mem-forward webhook Berdu ke: ${pingCrmUrl}`);
+      const pingResponse = await fetch(pingCrmUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(payload)
+      });
+      pingForwarded = true;
+      pingResponseStatus = pingResponse.status;
+      console.log(`Sukses forward ke Ping CRM. Status: ${pingResponse.status}`);
+    } catch (pingErr: any) {
+      console.error("Gagal melakukan forward webhook ke Ping CRM:", pingErr.message);
+    }
+
+    res.status(200).json({
+      success: true,
+      message: "Lead Berdu recorded successfully inside BEST CRM!",
+      leadId: leadId,
+      assignedSales: inputtedBySalesName,
+      pingForwarded: pingForwarded,
+      pingStatus: pingResponseStatus,
+      leadDetails: {
+        nama: name,
+        nomorWa: phone,
+        proyek: projectName
+      }
+    });
+
+  } catch (error: any) {
+    console.error("Gagal memproses webhook Berdu:", error);
+    res.status(500).json({
+      success: false,
+      error: "Internal Server Error",
+      details: error.message
     });
   }
 });

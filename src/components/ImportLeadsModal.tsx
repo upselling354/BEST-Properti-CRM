@@ -323,6 +323,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
         else if (lowerStatus.includes("nego")) status = "Negosiasi";
         else if (lowerStatus.includes("booking")) status = "Booking";
         else if (lowerStatus.includes("closing")) status = "Closing";
+        else if (lowerStatus.includes("not qualified") || lowerStatus.includes("nq")) status = "Not Qualified (NQ)";
       }
 
       const catatan = getFileCellValue("catatan") || "-";

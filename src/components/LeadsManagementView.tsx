@@ -697,6 +697,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               <option value="Negosiasi">Negosiasi</option>
               <option value="Booking">Booking</option>
               <option value="Closing">Closing</option>
+              <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
             </select>
           </div>
 
@@ -865,6 +866,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     "Negosiasi": "bg-pink-100 text-pink-815 dark:bg-pink-950/40 dark:text-pink-400",
                     "Booking": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400",
                     "Closing": "bg-green-105 text-green-800 dark:bg-green-950/40 dark:text-green-400",
+                    "Not Qualified (NQ)": "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400",
                   };
 
                   return (
@@ -1189,6 +1191,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                       <option value="Negosiasi">Pindahkan ke Negosiasi</option>
                       <option value="Booking">Pindahkan ke Booking</option>
                       <option value="Closing">Pindahkan ke Closing</option>
+                      <option value="Not Qualified (NQ)">Pindahkan ke Not Qualified (NQ)</option>
                     </select>
                   </div>
 
@@ -1516,6 +1519,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         <option value="Hot Leads">Hot Leads</option>
                         <option value="Survey">Survey</option>
                         <option value="Booking">Booking</option>
+                        <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
                       </select>
                     </div>
 
@@ -1888,6 +1892,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 <option value="Negosiasi">Negosiasi</option>
                 <option value="Booking">Booking</option>
                 <option value="Closing">Closing</option>
+                <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
               </select>
             </div>
 

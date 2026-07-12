@@ -36,6 +36,7 @@ export const KanbanPipelineView: React.FC = () => {
     { status: "Negosiasi", label: "Negosiasi Harga", bg: "bg-pink-50/30 dark:bg-pink-950/5", text: "text-pink-850 dark:text-pink-400", dot: "bg-pink-500" },
     { status: "Booking", label: "UTJ Booking", bg: "bg-emerald-50/30 dark:bg-emerald-950/5", text: "text-emerald-850 dark:text-emerald-400", dot: "bg-emerald-500" },
     { status: "Closing", label: "Closing / Akad", bg: "bg-green-100/30 dark:bg-green-950/10", text: "text-green-850 dark:text-green-450", dot: "bg-green-600" },
+    { status: "Not Qualified (NQ)", label: "Not Qualified (NQ)", bg: "bg-red-50/30 dark:bg-red-950/5", text: "text-red-850 dark:text-red-400", dot: "bg-red-500" },
   ];
 
   // Drag and drop state

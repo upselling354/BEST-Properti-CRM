@@ -39,7 +39,8 @@ export type LeadStatus =
   | "Survey"
   | "Negosiasi"
   | "Booking"
-  | "Closing";
+  | "Closing"
+  | "Not Qualified (NQ)";
 
 export interface FollowUpHistory {
   id: string;

@@ -420,6 +420,51 @@ export const SettingsView: React.FC = () => {
         /* ======================== TAB 1: PREVIOUS ORIGINAL SYSTEM & INTEGRATIONS ======================== */
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
+            {/* Card 0: Integrasi Otomatis Ping CRM */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <Phone className="w-4.5 h-4.5 text-emerald-500" />
+                  <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Integrasi Otomatis Ping CRM</h3>
+                </div>
+                <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-900/50 uppercase animate-pulse">
+                  Connected & Active
+                </span>
+              </div>
+
+              <div className="space-y-3.5 text-xs text-slate-500">
+                <p className="leading-relaxed">
+                  Hubungkan database <strong>BEST CRM</strong> dengan akun <strong>Ping CRM</strong> Anda secara real-time. Ketika chat WhatsApp baru masuk ke nomor admin CS masing-masing, data prospek (Nama, Telepon, Tanggal, dan CS Penerima) akan otomatis terdaftar di BEST CRM tanpa input manual.
+                </p>
+
+                {/* Webhook URL copy section */}
+                <div className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-150 dark:border-slate-850 rounded-xl space-y-2">
+                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Target Webhook URL (Salin ke Panel Ping CRM)</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={`${window.location.origin}/api/webhooks/ping-crm`}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 font-mono text-emerald-600 dark:text-emerald-400 text-[11px] focus:outline-none focus:ring-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(`${window.location.origin}/api/webhooks/ping-crm`);
+                        alert("URL Webhook berhasil disalin!");
+                      }}
+                      className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-lg text-[11px] shrink-0 transition-colors cursor-pointer"
+                    >
+                      Salin URL
+                    </button>
+                  </div>
+                  <span className="text-[9px] text-slate-400 block mt-1">
+                    Masukkan URL di atas ke kolom <strong>Webhook URL</strong> pada menu Integrasi / Webhook di panel Ping CRM Anda.
+                  </span>
+                </div>
+              </div>
+            </div>
+
             {/* Card 1: Webhook WhatsApp & Auto Rotation */}
             <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
               <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
