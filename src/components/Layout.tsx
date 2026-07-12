@@ -119,7 +119,11 @@ export const Layout: React.FC = () => {
         }`}
       >
         {/* Global Toolbar Header */}
-        <Topbar collapsed={sidebarCollapsed} setCollapsed={setSidebarCollapsed} />
+        <Topbar 
+          collapsed={sidebarCollapsed} 
+          setCollapsed={setSidebarCollapsed} 
+          onSelectLead={handleDeepLinkToLead}
+        />
 
         {/* Primary Page Canvas (Fluid containers preventing page stretching!) */}
         <main className="flex-1 p-4 sm:p-6 md:p-8 max-w-7xl w-full mx-auto space-y-6">

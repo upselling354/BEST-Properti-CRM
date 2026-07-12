@@ -19,7 +19,7 @@ interface CRMContextType {
   currentUser: TeamMember | null;
   currentFilterProject: string;
   isDarkMode: boolean;
-  notifications: Array<{ id: string; text: string; time: string; read: boolean; type: string }>;
+  notifications: Array<{ id: string; text: string; time: string; read: boolean; type: string; leadId?: string }>;
   login: (email: string, password?: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   switchUserRole: (role: UserRole) => void;
@@ -176,13 +176,14 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved ? JSON.parse(saved) === "true" : false;
   });
 
-  const [notifications, setNotifications] = useState<Array<{ id: string; text: string; time: string; read: boolean; type: string }>>([
+  const [notifications, setNotifications] = useState<Array<{ id: string; text: string; time: string; read: boolean; type: string; leadId?: string }>>([
     {
       id: "n-1",
       text: "WhatsApp Meta Lead baru masuk dari Facebook Ads: 'Roni Wijaya'",
       time: "5 menit yang lalu",
       read: false,
       type: "lead",
+      leadId: "lead-7",
     },
     {
       id: "n-2",
@@ -190,15 +191,56 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       time: "2 jam yang lalu",
       read: false,
       type: "reminder",
+      leadId: "lead-2",
     },
     {
       id: "n-3",
-      text: "Closing dari sales 'Adit Nugroho' terkonfirmasi lunas oleh Finance.",
+      text: "Closing Lead 'Fahri Hamzah' dari sales 'Adit Nugroho' terkonfirmasi lunas oleh Finance.",
       time: "1 hari yang lalu",
       read: true,
       type: "closing",
+      leadId: "lead-6",
     },
   ]);
+
+  // Ensure "Roni Wijaya" is present in leads to keep the system fully integrated and aligned
+  useEffect(() => {
+    const roniExists = leads.some((l) => l.id === "lead-7" || l.nama === "Roni Wijaya");
+    if (!roniExists) {
+      const roniLead: Lead = {
+        id: "lead-7",
+        nama: "Roni Wijaya",
+        nomorWa: "6289988776655",
+        pekerjaan: "Pengusaha Muda",
+        domisili: "Sleman",
+        namaProyek: "Arcadia Townhouse",
+        typeMinat: "Tipe 45 (Amaris)",
+        sumberLeads: "Meta Ads Facebook",
+        pembayaran: "Cash Keras",
+        status: "Cold Leads",
+        kategoriLeads: "Database Baru",
+        followUpStage: 1,
+        catatan: "Masuk via form iklan Meta Ads Facebook. Tertarik dengan perumahan Arcadia Townhouse Yogyakarta. No WA aktif.",
+        assignedSalesId: "user-2", // Adit Nugroho
+        createdAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(), // 5 minutes ago
+        updatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+        lastFollowUpDate: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+        followUpHistory: [
+          {
+            id: "f-7-1",
+            date: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+            stage: 1,
+            note: "Data leads masuk dari iklan Meta Facebook Ads. Dialokasikan otomatis ke Sales Adit Nugroho.",
+            status: "Tersambung",
+            type: "whatsapp",
+            performedBy: "System",
+          },
+        ],
+      };
+      setLeads((prev) => [roniLead, ...prev]);
+      setDoc(doc(db, "leads", "lead-7"), roniLead).catch((e) => console.error(e));
+    }
+  }, []);
 
   // Persists state updates to LocalStorage to fulfill durable persistence requirements
   useEffect(() => {
@@ -747,6 +789,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         time: "Baru saja",
         read: false,
         type: "lead",
+        leadId: newLead.id,
       },
       ...prev,
     ]);
@@ -1064,6 +1107,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           time: "Baru saja",
           read: false,
           type: "reminder",
+          leadId: leadObj.id,
         },
         ...prev,
       ]);
@@ -1360,7 +1404,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           text: `Meta CAPI Event '${eventName}' terkirim (${newLog.status}) untuk Lead '${lead.nama}'`,
           time: "Baru saja",
           read: false,
-          type: "system"
+          type: "system",
+          leadId: lead.id
         },
         ...prev
       ]);

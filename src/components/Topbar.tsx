@@ -16,9 +16,10 @@ import { UserRole } from "../types";
 interface TopbarProps {
   collapsed: boolean;
   setCollapsed: (collapsed: boolean) => void;
+  onSelectLead?: (lead: any) => void;
 }
 
-export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed }) => {
+export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelectLead }) => {
   const { 
     currentUser, 
     projects, 
@@ -29,7 +30,8 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed }) => {
     switchUserRole,
     notifications,
     readNotification,
-    clearNotifications
+    clearNotifications,
+    leads
   } = useCRM();
 
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
@@ -134,7 +136,16 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed }) => {
                   notifications.map((n) => (
                     <div 
                       key={n.id} 
-                      onClick={() => readNotification(n.id)}
+                      onClick={() => {
+                        readNotification(n.id);
+                        if (n.leadId && onSelectLead) {
+                          const targetLead = leads.find((l) => l.id === n.leadId);
+                          if (targetLead) {
+                            onSelectLead(targetLead);
+                          }
+                        }
+                        setShowNotifPopover(false);
+                      }}
                       className={`p-3.5 text-xs hover:bg-slate-50 dark:hover:bg-slate-900/60 transition-colors cursor-pointer ${
                         !n.read ? "bg-blue-50/20 dark:bg-blue-950/10 font-medium" : ""
                       }`}
