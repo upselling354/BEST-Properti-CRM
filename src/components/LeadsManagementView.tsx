@@ -1028,27 +1028,45 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               ];
               const currentIdx = STATUS_ORDER.indexOf(activeLead.status);
               const nextStatus = currentIdx !== -1 && currentIdx < STATUS_ORDER.length - 1 ? STATUS_ORDER[currentIdx + 1] : null;
-              if (!nextStatus) return null;
+              const isNQ = activeLead.status === "Not Qualified (NQ)";
+              
+              if (!nextStatus && isNQ) return null;
               
               return (
-                <div className="bg-amber-50/80 dark:bg-amber-950/20 border-b border-amber-100 dark:border-amber-900/30 p-2.5 px-4 flex items-center justify-between shrink-0 text-xs animate-in fade-in slide-in-from-top-2 duration-150">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="bg-amber-50/85 dark:bg-amber-950/20 border-b border-amber-100 dark:border-amber-900/30 p-2.5 px-4 flex flex-col sm:flex-row items-center justify-between gap-2.5 shrink-0 text-xs animate-in fade-in slide-in-from-top-2 duration-150">
+                  <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto">
                     <div className="p-1 rounded-lg bg-amber-100 dark:bg-amber-950 text-amber-600 dark:text-amber-400">
                       <TrendingUp className="w-4 h-4 shrink-0" />
                     </div>
                     <div className="truncate">
-                      <span className="text-[9px] uppercase font-bold text-amber-600 dark:text-amber-400 block leading-none">Naikkan Tahap Leads</span>
-                      <span className="font-black text-slate-800 dark:text-slate-200 truncate block mt-0.5">Ke: {nextStatus}</span>
+                      <span className="text-[9px] uppercase font-bold text-amber-600 dark:text-amber-400 block leading-none">Tahapan Prospek</span>
+                      <span className="font-black text-slate-800 dark:text-slate-200 truncate block mt-0.5">
+                        Status: <span className="text-orange-500 font-bold">{activeLead.status}</span>
+                      </span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handlePromoteLead(activeLead.id, activeLead.status, activeLead.followUpStage, nextStatus)}
-                    className="bg-amber-500 hover:bg-amber-600 dark:bg-amber-600 dark:hover:bg-amber-500 text-white font-black text-[11px] py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all active:scale-95 shadow-sm shadow-amber-500/20"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Promosikan Sekarang</span>
-                  </button>
+                  <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end">
+                    {!isNQ && activeLead.status !== "Closing" && (
+                      <button
+                        type="button"
+                        onClick={() => handlePromoteLead(activeLead.id, activeLead.status, activeLead.followUpStage, "Not Qualified (NQ)")}
+                        className="bg-red-500 hover:bg-red-600 text-white font-black text-[10px] py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all active:scale-95 shadow-sm shadow-red-500/20 shrink-0"
+                        title="Tandai prospek tidak memenuhi kualifikasi produk Arcadia"
+                      >
+                        <span>Tandai NQ</span>
+                      </button>
+                    )}
+                    {nextStatus && (
+                      <button
+                        type="button"
+                        onClick={() => handlePromoteLead(activeLead.id, activeLead.status, activeLead.followUpStage, nextStatus)}
+                        className="bg-amber-500 hover:bg-amber-600 dark:bg-amber-600 dark:hover:bg-amber-500 text-white font-black text-[10px] py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all active:scale-95 shadow-sm shadow-amber-500/20 shrink-0"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Naikkan Ke: {nextStatus}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               );
             })()}
@@ -1113,8 +1131,38 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         <strong className="text-slate-800 dark:text-slate-100 font-semibold">{activeLead.pembayaran}</strong>
                       </div>
                       <div>
-                        <span className="text-[10px] text-slate-400 block">Status Lead</span>
-                        <strong className="text-orange-500 font-semibold">{activeLead.status}</strong>
+                        <span className="text-[10px] text-slate-400 block mb-1">Status Lead (Klik untuk Ubah)</span>
+                        <select
+                          value={activeLead.status}
+                          onChange={(e) => {
+                            const newStatus = e.target.value as LeadStatus;
+                            updateLead({
+                              ...activeLead,
+                              status: newStatus
+                            });
+                            addFollowUp(
+                              activeLead.id,
+                              {
+                                stage: activeLead.followUpStage,
+                                note: `Status diubah secara manual via panel profil ke '${newStatus}'`,
+                                status: newStatus,
+                                type: "whatsapp",
+                              },
+                              newStatus,
+                              activeLead.followUpStage
+                            );
+                          }}
+                          className="w-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-1.5 px-2.5 rounded-lg font-bold text-xs text-orange-600 focus:outline-none focus:ring-1 focus:ring-orange-500 cursor-pointer"
+                        >
+                          <option value="Cold Leads">Cold Leads ❄️</option>
+                          <option value="Warm Leads">Warm Leads 🔥</option>
+                          <option value="Hot Leads">Hot Leads 💥</option>
+                          <option value="Survey">Survey 📍</option>
+                          <option value="Negosiasi">Negosiasi 💬</option>
+                          <option value="Booking">Booking 💰</option>
+                          <option value="Closing">Closing 🎉</option>
+                          <option value="Not Qualified (NQ)">Not Qualified (NQ) 🚫</option>
+                        </select>
                       </div>
                     </div>
                   </div>
@@ -1205,6 +1253,30 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
                       required
                     ></textarea>
+                    
+                    {/* Quick Template Buttons for Sales in the Field */}
+                    <div className="mt-2">
+                      <span className="text-[9px] font-bold uppercase text-slate-400 block mb-1">⚡ Catatan Cepat (Klik untuk Mengisi):</span>
+                      <div className="flex flex-wrap gap-1">
+                        {[
+                          "Sudah kirim brosur & price list via WhatsApp.",
+                          "No WA aktif, minta dihubungi nanti malam.",
+                          "Prospek berminat survey lokasi akhir pekan ini.",
+                          "Menunggu konfirmasi pasangan / keluarga.",
+                          "Tidak sesuai dengan produk Arcadia (Mark as NQ).",
+                          "Prospek mengajukan penawaran harga / diskon."
+                        ].map((tmpl, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setFuNote(tmpl)}
+                            className="text-[9px] bg-slate-100 hover:bg-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 px-2 py-1 rounded border border-slate-200/50 dark:border-slate-800/80 font-medium transition-colors"
+                          >
+                            {tmpl.length > 25 ? tmpl.substring(0, 22) + "..." : tmpl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
 
                   <button
@@ -1955,6 +2027,25 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* Floating Action Button for Mobile / Field Sales */}
+      <div className="fixed bottom-6 right-6 z-35 lg:hidden">
+        <button
+          onClick={() => {
+            setNewLead(prev => ({ 
+              ...prev, 
+              namaProyek: projects[0]?.name || "",
+              tanggalMasuk: getLocalDateString()
+            }));
+            setShowAddModal(true);
+          }}
+          className="bg-blue-800 hover:bg-blue-950 text-white font-bold p-3 px-4 rounded-full shadow-2xl flex items-center justify-center gap-1.5 transition-transform active:scale-95 border border-blue-700/50"
+          title="Tambah Lead Baru"
+        >
+          <Plus className="w-4.5 h-4.5 text-orange-400 shrink-0" />
+          <span className="text-[11px] font-extrabold pr-0.5">Tambah Lead</span>
+        </button>
+      </div>
 
     </div>
   );
