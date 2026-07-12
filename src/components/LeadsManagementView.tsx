@@ -23,7 +23,9 @@ import {
   ChevronDown,
   ArrowUpDown,
   TrendingUp,
-  Check
+  Check,
+  Edit2,
+  Save
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { ImportLeadsModal } from "./ImportLeadsModal";
@@ -97,6 +99,16 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
   // Active drawer tab: 'profile' | 'followup' | 'timeline' | 'ai'
   const [drawerTab, setDrawerTab] = useState<'profile' | 'followup' | 'timeline' | 'ai'>('profile');
+
+  // Inline notes editing state inside Profile tab
+  const [isEditingInlineNotes, setIsEditingInlineNotes] = useState(false);
+  const [inlineNotesValue, setInlineNotesValue] = useState("");
+
+  // Reset inline notes editing when selected lead changes
+  React.useEffect(() => {
+    setIsEditingInlineNotes(false);
+    setInlineNotesValue("");
+  }, [selectedLeadId]);
 
   // Quick Follow Up logging form inside drawer
   const [fuStage, setFuStage] = useState(1);
@@ -1168,10 +1180,72 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                   </div>
 
                   <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-100 dark:border-slate-800 text-xs">
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block mb-1">Catatan Klien</span>
-                    <p className="text-slate-700 dark:text-slate-300 font-serif leading-relaxed italic bg-white dark:bg-slate-950 p-3 rounded-lg border border-slate-200 dark:border-slate-800 font-medium">
-                      "{activeLead.catatan || "Belum ada catatan detail dibuat."}"
-                    </p>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block">Catatan Klien</span>
+                      {!isEditingInlineNotes && (
+                        <button 
+                          type="button"
+                          onClick={() => {
+                            setInlineNotesValue(activeLead.catatan || "");
+                            setIsEditingInlineNotes(true);
+                          }}
+                          className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-bold"
+                        >
+                          <Edit2 className="w-2.5 h-2.5" /> Edit Cepat
+                        </button>
+                      )}
+                    </div>
+                    {isEditingInlineNotes ? (
+                      <div className="space-y-2 animate-in fade-in duration-150">
+                        <textarea
+                          value={inlineNotesValue}
+                          onChange={(e) => setInlineNotesValue(e.target.value)}
+                          className="w-full bg-white dark:bg-slate-950 p-2.5 rounded-lg border border-blue-500 dark:border-blue-500 text-xs text-slate-800 dark:text-slate-100 font-serif leading-relaxed italic focus:outline-none focus:ring-1 focus:ring-blue-500 min-h-[100px]"
+                          placeholder="Tulis catatan detail prospek di sini..."
+                          autoFocus
+                        />
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingInlineNotes(false)}
+                            className="bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-[10px] py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all active:scale-95"
+                          >
+                            <X className="w-3 h-3" />
+                            <span>Batal</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateLead({
+                                ...activeLead,
+                                catatan: inlineNotesValue
+                              });
+                              setIsEditingInlineNotes(false);
+                            }}
+                            className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-[10px] py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all active:scale-95 shadow-sm shadow-blue-500/25"
+                          >
+                            <Save className="w-3 h-3" />
+                            <span>Simpan</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div 
+                        onClick={() => {
+                          setInlineNotesValue(activeLead.catatan || "");
+                          setIsEditingInlineNotes(true);
+                        }}
+                        className="group relative text-slate-700 dark:text-slate-300 font-serif leading-relaxed italic bg-white dark:bg-slate-950 p-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-blue-900/50 cursor-pointer transition-all duration-150 font-medium"
+                        title="Klik untuk Edit Cepat"
+                      >
+                        <p className="pr-6 whitespace-pre-line">
+                          {activeLead.catatan ? `"${activeLead.catatan}"` : `"Belum ada catatan detail dibuat. Klik di sini untuk menambahkan catatan cepat."`}
+                        </p>
+                        <div className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity text-blue-500">
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex gap-2">
