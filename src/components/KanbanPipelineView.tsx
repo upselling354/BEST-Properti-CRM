@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { 
   Trello, 
   UserCheck, 
@@ -51,36 +51,40 @@ export const KanbanPipelineView: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState("All");
 
   // Dynamic values based on active leads
-  const uniqueSources = Array.from(new Set(leads.map(l => l.sumberLeads).filter(Boolean)));
+  const uniqueSources = useMemo(() => {
+    return Array.from(new Set(leads.map(l => l.sumberLeads).filter(Boolean)));
+  }, [leads]);
 
   // Filter leads by search & local filters
-  const filteredLeads = leads.filter(l => {
-    // 1. Project filter (from context header)
-    const matchesProj = currentFilterProject === "All" || l.namaProyek === currentFilterProject;
-    
-    // 2. Sales filter (context-driven for Sales, dynamic for Admin/Manager)
-    const matchesSales = currentUser?.role === "Sales"
-      ? l.assignedSalesId === currentUser.id
-      : (salesFilter === "All" || l.assignedSalesId === salesFilter);
+  const filteredLeads = useMemo(() => {
+    return leads.filter(l => {
+      // 1. Project filter (from context header)
+      const matchesProj = currentFilterProject === "All" || l.namaProyek === currentFilterProject;
       
-    // 3. Search query matches name, phone, or domisili
-    const normalizedSearch = searchTerm.toLowerCase();
-    const matchesSearch = !searchTerm || 
-      (l.nama || "").toLowerCase().includes(normalizedSearch) ||
-      (l.nomorWa || "").toLowerCase().includes(normalizedSearch) ||
-      (l.domisili || "").toLowerCase().includes(normalizedSearch);
+      // 2. Sales filter (context-driven for Sales, dynamic for Admin/Manager)
+      const matchesSales = currentUser?.role === "Sales"
+        ? l.assignedSalesId === currentUser.id
+        : (salesFilter === "All" || l.assignedSalesId === salesFilter);
+        
+      // 3. Search query matches name, phone, or domisili
+      const normalizedSearch = searchTerm.toLowerCase();
+      const matchesSearch = !searchTerm || 
+        (l.nama || "").toLowerCase().includes(normalizedSearch) ||
+        (l.nomorWa || "").toLowerCase().includes(normalizedSearch) ||
+        (l.domisili || "").toLowerCase().includes(normalizedSearch);
 
-    // 4. Source filter
-    const matchesSource = sourceFilter === "All" || l.sumberLeads === sourceFilter;
+      // 4. Source filter
+      const matchesSource = sourceFilter === "All" || l.sumberLeads === sourceFilter;
 
-    // 5. Payment filter
-    const matchesPayment = paymentFilter === "All" || l.pembayaran === paymentFilter;
+      // 5. Payment filter
+      const matchesPayment = paymentFilter === "All" || l.pembayaran === paymentFilter;
 
-    // 6. Category filter
-    const matchesCategory = categoryFilter === "All" || l.kategoriLeads === categoryFilter;
+      // 6. Category filter
+      const matchesCategory = categoryFilter === "All" || l.kategoriLeads === categoryFilter;
 
-    return matchesProj && matchesSales && matchesSearch && matchesSource && matchesPayment && matchesCategory;
-  });
+      return matchesProj && matchesSales && matchesSearch && matchesSource && matchesPayment && matchesCategory;
+    });
+  }, [leads, currentFilterProject, currentUser, salesFilter, searchTerm, sourceFilter, paymentFilter, categoryFilter]);
 
   const handleDragStart = (leadId: string) => {
     setDraggedLeadId(leadId);

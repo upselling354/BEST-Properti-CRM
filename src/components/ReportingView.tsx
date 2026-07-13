@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { 
   BarChart, 
   Bar, 
@@ -160,37 +160,71 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   }, [adKpiTargets]);
 
   // Filter leads based on selected global project
-  const filteredLeads = currentFilterProject === "All"
-    ? leads
-    : leads.filter(l => l.namaProyek === currentFilterProject);
+  const filteredLeads = useMemo(() => {
+    return currentFilterProject === "All"
+      ? leads
+      : leads.filter(l => l.namaProyek === currentFilterProject);
+  }, [currentFilterProject, leads]);
 
   // Stats calculation
-  const totalLeads = filteredLeads.length;
-  
-  // Pipeline aggregates
-  const coldCount = filteredLeads.filter(l => l.status === "Cold Leads").length;
-  const warmCount = filteredLeads.filter(l => l.status === "Warm Leads").length;
-  const hotCount = filteredLeads.filter(l => l.status === "Hot Leads").length;
-  const surveyCount = filteredLeads.filter(l => l.status === "Survey").length;
-  const negoCount = filteredLeads.filter(l => l.status === "Negosiasi").length;
-  const bookingCount = filteredLeads.filter(l => l.status === "Booking").length;
-  const closingCount = filteredLeads.filter(l => l.status === "Closing").length;
-  const nqCount = filteredLeads.filter(l => l.status === "Not Qualified (NQ)").length;
+  const metrics = useMemo(() => {
+    const totalLeadsCount = filteredLeads.length;
+    
+    // Pipeline aggregates
+    const coldCountVal = filteredLeads.filter(l => l.status === "Cold Leads").length;
+    const warmCountVal = filteredLeads.filter(l => l.status === "Warm Leads").length;
+    const hotCountVal = filteredLeads.filter(l => l.status === "Hot Leads").length;
+    const surveyCountVal = filteredLeads.filter(l => l.status === "Survey").length;
+    const negoCountVal = filteredLeads.filter(l => l.status === "Negosiasi").length;
+    const bookingCountVal = filteredLeads.filter(l => l.status === "Booking").length;
+    const closingCountVal = filteredLeads.filter(l => l.status === "Closing").length;
+    const nqCountVal = filteredLeads.filter(l => l.status === "Not Qualified (NQ)").length;
 
-  const totalSuccess = bookingCount + closingCount;
-  const overallConversion = totalLeads > 0 ? Math.round((totalSuccess / totalLeads) * 100) : 0;
+    const totalSuccessVal = bookingCountVal + closingCountVal;
+    const overallConversionVal = totalLeadsCount > 0 ? Math.round((totalSuccessVal / totalLeadsCount) * 100) : 0;
 
-  // Funnel chart structure
-  const funnelData = [
-    { stage: "Cold Leads", jumlah: coldCount },
-    { stage: "Warm Leads", jumlah: warmCount },
-    { stage: "Hot Leads", jumlah: hotCount },
-    { stage: "Survey", jumlah: surveyCount },
-    { stage: "Negosiasi", jumlah: negoCount },
-    { stage: "Booking UTJ", jumlah: bookingCount },
-    { stage: "Closing Akad", jumlah: closingCount },
-    { stage: "Not Qualified (NQ)", jumlah: nqCount },
-  ];
+    // Funnel chart structure
+    const funnelDataArray = [
+      { stage: "Cold Leads", jumlah: coldCountVal },
+      { stage: "Warm Leads", jumlah: warmCountVal },
+      { stage: "Hot Leads", jumlah: hotCountVal },
+      { stage: "Survey", jumlah: surveyCountVal },
+      { stage: "Negosiasi", jumlah: negoCountVal },
+      { stage: "Booking UTJ", jumlah: bookingCountVal },
+      { stage: "Closing Akad", jumlah: closingCountVal },
+      { stage: "Not Qualified (NQ)", jumlah: nqCountVal },
+    ];
+
+    return {
+      totalLeads: totalLeadsCount,
+      coldCount: coldCountVal,
+      warmCount: warmCountVal,
+      hotCount: hotCountVal,
+      surveyCount: surveyCountVal,
+      negoCount: negoCountVal,
+      bookingCount: bookingCountVal,
+      closingCount: closingCountVal,
+      nqCount: nqCountVal,
+      totalSuccess: totalSuccessVal,
+      overallConversion: overallConversionVal,
+      funnelData: funnelDataArray
+    };
+  }, [filteredLeads]);
+
+  const {
+    totalLeads,
+    coldCount,
+    warmCount,
+    hotCount,
+    surveyCount,
+    negoCount,
+    bookingCount,
+    closingCount,
+    nqCount,
+    totalSuccess,
+    overallConversion,
+    funnelData
+  } = metrics;
 
   // Helper routine to format currency in compact Indonesian Rupiah format
   const formatIDR = (num: number) => {
@@ -397,128 +431,133 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   };
 
   // Dynamic calculations for LEAD SOURCE EFFICIENCY - showing sources with highest conversion rate
-  const leadSources = Array.from(new Set(leads.map(l => l.sumberLeads || "Lain-lain"))) as string[];
-  
-  const leadSourceEfficiency = leadSources.map(source => {
-    const totalSourceLeads = filteredLeads.filter(l => l.sumberLeads === source).length;
-    const bookingAndClosing = filteredLeads.filter(l => l.sumberLeads === source && (l.status === "Booking" || l.status === "Closing")).length;
-    const conversionRate = totalSourceLeads > 0 ? parseFloat(((bookingAndClosing / totalSourceLeads) * 100).toFixed(1)) : 0;
-    
-    // Simulate estimated marketing budget spends for cost tracking
-    let spendEstimate = 0;
-    if (source.includes("Meta Ads") || source.includes("Facebook")) spendEstimate = totalSourceLeads * costMetaAds;
-    else if (source.includes("Hunter")) spendEstimate = totalSourceLeads * costHunter;
-    else if (source.includes("Affiliate")) spendEstimate = bookingAndClosing * costAffiliate; // commission based
-    else spendEstimate = totalSourceLeads * costOther; // referral/organic overheads
-    
-    const costPerClosing = bookingAndClosing > 0 ? Math.round(spendEstimate / bookingAndClosing) : spendEstimate;
+  const leadSourceEfficiency = useMemo(() => {
+    const leadSources = Array.from(new Set(leads.map(l => l.sumberLeads || "Lain-lain"))) as string[];
+    return leadSources.map(source => {
+      const totalSourceLeads = filteredLeads.filter(l => l.sumberLeads === source).length;
+      const bookingAndClosing = filteredLeads.filter(l => l.sumberLeads === source && (l.status === "Booking" || l.status === "Closing")).length;
+      const conversionRate = totalSourceLeads > 0 ? parseFloat(((bookingAndClosing / totalSourceLeads) * 100).toFixed(1)) : 0;
+      
+      // Simulate estimated marketing budget spends for cost tracking
+      let spendEstimate = 0;
+      if (source.includes("Meta Ads") || source.includes("Facebook")) spendEstimate = totalSourceLeads * costMetaAds;
+      else if (source.includes("Hunter")) spendEstimate = totalSourceLeads * costHunter;
+      else if (source.includes("Affiliate")) spendEstimate = bookingAndClosing * costAffiliate; // commission based
+      else spendEstimate = totalSourceLeads * costOther; // referral/organic overheads
+      
+      const costPerClosing = bookingAndClosing > 0 ? Math.round(spendEstimate / bookingAndClosing) : spendEstimate;
 
-    return {
-      sumber: source,
-      leads: totalSourceLeads,
-      dealWon: bookingAndClosing,
-      rate: conversionRate,
-      spend: spendEstimate,
-      cpc: costPerClosing
-    };
-  }).sort((a, b) => b.rate - a.rate); // Sorted by conversion rate (closing) descending for highest efficiency top billing
+      return {
+        sumber: source,
+        leads: totalSourceLeads,
+        dealWon: bookingAndClosing,
+        rate: conversionRate,
+        spend: spendEstimate,
+        cpc: costPerClosing
+      };
+    }).sort((a, b) => b.rate - a.rate); // Sorted by conversion rate (closing) descending for highest efficiency top billing
+  }, [leads, filteredLeads, costMetaAds, costHunter, costAffiliate, costOther]);
 
   // Dynamic calculations for PER SALES PERFORMANCE - based on daily activities and deal revenues
-  const salesPerformanceData = teamMembers
-    .filter(member => member.role === "Sales" || member.role === "Manager")
-    .map(member => {
-      const salesLeads = filteredLeads.filter(l => l.assignedSalesId === member.id);
-      
-      // Calculate daily activities count from reported Activities array + historical follow up logs
-      const salesActRecords = activities.filter(a => a.salesId === member.id);
-      const totalDashboardActivities = salesActRecords.reduce((sum, act) => sum + 
-        (act.kontenHarian || 0) + 
-        (act.postingSosmed || 0) + 
-        (act.waBlast || 0) + 
-        (act.hunterIg || 0) + 
-        (act.hunterTiktok || 0) + 
-        (act.fuDatabaseLama || 0), 0
-      );
+  const salesPerformanceData = useMemo(() => {
+    return teamMembers
+      .filter(member => member.role === "Sales" || member.role === "Manager")
+      .map(member => {
+        const salesLeads = filteredLeads.filter(l => l.assignedSalesId === member.id);
+        
+        // Calculate daily activities count from reported Activities array + historical follow up logs
+        const salesActRecords = activities.filter(a => a.salesId === member.id);
+        const totalDashboardActivities = salesActRecords.reduce((sum, act) => sum + 
+          (act.kontenHarian || 0) + 
+          (act.postingSosmed || 0) + 
+          (act.waBlast || 0) + 
+          (act.hunterIg || 0) + 
+          (act.hunterTiktok || 0) + 
+          (act.fuDatabaseLama || 0), 0
+        );
 
-      // Add direct follow-up records found inside client leads
-      let clientLogsCount = 0;
-      filteredLeads.forEach(l => {
-        clientLogsCount += (l.followUpHistory || []).filter(h => h.performedBy === member.name).length;
-      });
+        // Add direct follow-up records found inside client leads
+        let clientLogsCount = 0;
+        filteredLeads.forEach(l => {
+          clientLogsCount += (l.followUpHistory || []).filter(h => h.performedBy === member.name).length;
+        });
 
-      const cumulativeActivities = totalDashboardActivities + clientLogsCount;
+        const cumulativeActivities = totalDashboardActivities + clientLogsCount;
 
-      // Calculate closing deals
-      const closings = salesLeads.filter(l => l.status === "Closing");
-      const bookings = salesLeads.filter(l => l.status === "Booking");
-      const salesDealsCount = closings.length + bookings.length;
+        // Calculate closing deals
+        const closings = salesLeads.filter(l => l.status === "Closing");
+        const bookings = salesLeads.filter(l => l.status === "Booking");
+        const salesDealsCount = closings.length + bookings.length;
 
-      // Calculate total money produced (Closing deal property price sums + Booking UTJ)
-      const revenueIDR = closings.reduce((sum, lead) => {
-        const proj = projects.find(p => p.name === lead.namaProyek);
-        return sum + (proj ? proj.priceStart : 700000000); // default property cost 700jt if empty
-      }, 0) + bookings.reduce((sum, lead) => {
-        return sum + 15000000; // standard Booking fee of 15jt
-      }, 0);
+        // Calculate total money produced (Closing deal property price sums + Booking UTJ)
+        const revenueIDR = closings.reduce((sum, lead) => {
+          const proj = projects.find(p => p.name === lead.namaProyek);
+          return sum + (proj ? proj.priceStart : 700000000); // default property cost 700jt if empty
+        }, 0) + bookings.reduce((sum, lead) => {
+          return sum + 15000000; // standard Booking fee of 15jt
+        }, 0);
 
-      // KPI conversion rates
-      const rate = salesLeads.length > 0 ? Math.round((salesDealsCount / salesLeads.length) * 100) : 0;
+        // KPI conversion rates
+        const rate = salesLeads.length > 0 ? Math.round((salesDealsCount / salesLeads.length) * 100) : 0;
 
-      return {
-        id: member.id,
-        nama: member.name,
-        email: member.email,
-        totalLeads: salesLeads.length,
-        aktivitasHarian: cumulativeActivities,
-        revenue: revenueIDR,
-        closings: closings.length,
-        bookings: bookings.length,
-        rate: rate
-      };
-    }).sort((a, b) => b.revenue - a.revenue || b.aktivitasHarian - a.aktivitasHarian); // Sorted by money produced then activities
+        return {
+          id: member.id,
+          nama: member.name,
+          email: member.email,
+          totalLeads: salesLeads.length,
+          aktivitasHarian: cumulativeActivities,
+          revenue: revenueIDR,
+          closings: closings.length,
+          bookings: bookings.length,
+          rate: rate
+        };
+      }).sort((a, b) => b.revenue - a.revenue || b.aktivitasHarian - a.aktivitasHarian); // Sorted by money produced then activities
+  }, [teamMembers, filteredLeads, activities, projects]);
 
   // Daily activities details for Laporan Harian
-  const mappedDailyReports = teamMembers
-    .filter(member => member.role === "Sales" || member.role === "Manager")
-    .map(member => {
-      // Find activities on selected date or default aggregate
-      const todayRecord = activities.find(a => a.salesId === member.id && a.tanggal === selectedDailyDate);
-      
-      // Look up follow ups handled on this day by this member
-      let followUpsToday = 0;
-      filteredLeads.forEach(l => {
-        const matchLogs = (l.followUpHistory || []).filter(h => 
-          h.performedBy === member.name && 
-          h.date.startsWith(selectedDailyDate)
-        );
-        followUpsToday += matchLogs.length;
+  const mappedDailyReports = useMemo(() => {
+    return teamMembers
+      .filter(member => member.role === "Sales" || member.role === "Manager")
+      .map(member => {
+        // Find activities on selected date or default aggregate
+        const todayRecord = activities.find(a => a.salesId === member.id && a.tanggal === selectedDailyDate);
+        
+        // Look up follow ups handled on this day by this member
+        let followUpsToday = 0;
+        filteredLeads.forEach(l => {
+          const matchLogs = (l.followUpHistory || []).filter(h => 
+            h.performedBy === member.name && 
+            h.date.startsWith(selectedDailyDate)
+          );
+          followUpsToday += matchLogs.length;
+        });
+
+        const waBlast = todayRecord ? (todayRecord.waBlast || 0) : 0;
+        const sosmedPost = todayRecord ? (todayRecord.postingSosmed || 0) : 0;
+        const liveShow = todayRecord ? (todayRecord.liveTiktok || 0) : 0;
+        const phoneCalls = todayRecord ? (todayRecord.kontenHarian || 0) : 0;
+        const dbOldFollowups = todayRecord ? (todayRecord.fuDatabaseLama || 0) : 0;
+        
+        // Calculate weights/scores for accountability tracking
+        const activityScore = (waBlast * (kpiWeights?.waBlast ?? 0.1)) + 
+                              (sosmedPost * (kpiWeights?.postingSosmed ?? 5)) + 
+                              (liveShow * (kpiWeights?.liveTiktok ?? 15)) + 
+                              (phoneCalls * (kpiWeights?.calls ?? 2)) + 
+                              (dbOldFollowups * (kpiWeights?.fuDatabaseLama ?? 1));
+
+        return {
+          nama: member.name,
+          role: member.role,
+          calls: phoneCalls,
+          blast: waBlast,
+          posts: sosmedPost,
+          oldDb: dbOldFollowups,
+          live: liveShow,
+          score: Math.round(activityScore),
+          date: selectedDailyDate
+        };
       });
-
-      const waBlast = todayRecord ? (todayRecord.waBlast || 0) : 0;
-      const sosmedPost = todayRecord ? (todayRecord.postingSosmed || 0) : 0;
-      const liveShow = todayRecord ? (todayRecord.liveTiktok || 0) : 0;
-      const phoneCalls = todayRecord ? (todayRecord.kontenHarian || 0) : 0;
-      const dbOldFollowups = todayRecord ? (todayRecord.fuDatabaseLama || 0) : 0;
-      
-      // Calculate weights/scores for accountability tracking
-      const activityScore = (waBlast * (kpiWeights?.waBlast ?? 0.1)) + 
-                            (sosmedPost * (kpiWeights?.postingSosmed ?? 5)) + 
-                            (liveShow * (kpiWeights?.liveTiktok ?? 15)) + 
-                            (phoneCalls * (kpiWeights?.calls ?? 2)) + 
-                            (dbOldFollowups * (kpiWeights?.fuDatabaseLama ?? 1));
-
-      return {
-        nama: member.name,
-        role: member.role,
-        calls: phoneCalls,
-        blast: waBlast,
-        posts: sosmedPost,
-        oldDb: dbOldFollowups,
-        live: liveShow,
-        score: Math.round(activityScore),
-        date: selectedDailyDate
-      };
-    });
+  }, [teamMembers, activities, selectedDailyDate, filteredLeads, kpiWeights]);
 
   // Simulated email delivery to Director
   const handleTriggerMonthlyEmail = () => {

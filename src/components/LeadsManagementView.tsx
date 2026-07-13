@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { 
   Plus, 
   Search, 
@@ -357,61 +357,63 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   };
 
   // Filter & Sort logic
-  const filteredList = leads.filter((lead) => {
-    // If current logged-in user is a Sales agent, restrict to only their assigned leads
-    if (currentUser?.role === "Sales" && lead.assignedSalesId !== currentUser?.id) {
-      return false;
-    }
+  const filteredList = useMemo(() => {
+    return leads.filter((lead) => {
+      // If current logged-in user is a Sales agent, restrict to only their assigned leads
+      if (currentUser?.role === "Sales" && lead.assignedSalesId !== currentUser?.id) {
+        return false;
+      }
 
-    // 1. Text Search matches
-    const searchString = `${lead.nama} ${lead.nomorWa} ${lead.domisili} ${lead.pekerjaan}`.toLowerCase();
-    const matchesSearch = searchString.includes(searchTerm.toLowerCase());
+      // 1. Text Search matches
+      const searchString = `${lead.nama} ${lead.nomorWa} ${lead.domisili} ${lead.pekerjaan}`.toLowerCase();
+      const matchesSearch = searchString.includes(searchTerm.toLowerCase());
 
-    // 2. Project Global filter
-    const matchesGlobalProj = currentFilterProject === "All" || lead.namaProyek === currentFilterProject;
+      // 2. Project Global filter
+      const matchesGlobalProj = currentFilterProject === "All" || lead.namaProyek === currentFilterProject;
 
-    // 3. Dropdowns filters
-    const matchesStatus = statusFilter === "All" || lead.status === statusFilter;
-    const matchesSource = sourceFilter === "All" || lead.sumberLeads === sourceFilter;
-    const matchesCategory = categoryFilter === "All" || lead.kategoriLeads === categoryFilter;
-    const matchesSales = currentUser?.role === "Sales"
-      ? true
-      : (salesFilter === "All" || lead.assignedSalesId === salesFilter);
+      // 3. Dropdowns filters
+      const matchesStatus = statusFilter === "All" || lead.status === statusFilter;
+      const matchesSource = sourceFilter === "All" || lead.sumberLeads === sourceFilter;
+      const matchesCategory = categoryFilter === "All" || lead.kategoriLeads === categoryFilter;
+      const matchesSales = currentUser?.role === "Sales"
+        ? true
+        : (salesFilter === "All" || lead.assignedSalesId === salesFilter);
 
-    // 4. Date Range filter (using lead.createdAt)
-    const matchesDateRange = (() => {
-      if (!startDate && !endDate) return true;
-      if (!lead.createdAt) return true;
-      const leadDateStr = lead.createdAt.split("T")[0]; // YYYY-MM-DD
-      
-      if (startDate && leadDateStr < startDate) return false;
-      if (endDate && leadDateStr > endDate) return false;
-      return true;
-    })();
+      // 4. Date Range filter (using lead.createdAt)
+      const matchesDateRange = (() => {
+        if (!startDate && !endDate) return true;
+        if (!lead.createdAt) return true;
+        const leadDateStr = lead.createdAt.split("T")[0]; // YYYY-MM-DD
+        
+        if (startDate && leadDateStr < startDate) return false;
+        if (endDate && leadDateStr > endDate) return false;
+        return true;
+      })();
 
-    return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesSales && matchesDateRange;
-  }).sort((a, b) => {
-    if (sortBy === "createdAt-desc") {
-      const dateA = a.createdAt || "";
-      const dateB = b.createdAt || "";
-      return dateB.localeCompare(dateA);
-    }
-    if (sortBy === "createdAt-asc") {
-      const dateA = a.createdAt || "";
-      const dateB = b.createdAt || "";
-      return dateA.localeCompare(dateB);
-    }
-    if (sortBy === "nama-asc") {
-      return (a.nama || "").localeCompare(b.nama || "");
-    }
-    if (sortBy === "nama-desc") {
-      return (b.nama || "").localeCompare(a.nama || "");
-    }
-    if (sortBy === "status-asc") {
-      return (a.status || "").localeCompare(b.status || "");
-    }
-    return 0;
-  });
+      return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesSales && matchesDateRange;
+    }).sort((a, b) => {
+      if (sortBy === "createdAt-desc") {
+        const dateA = a.createdAt || "";
+        const dateB = b.createdAt || "";
+        return dateB.localeCompare(dateA);
+      }
+      if (sortBy === "createdAt-asc") {
+        const dateA = a.createdAt || "";
+        const dateB = b.createdAt || "";
+        return dateA.localeCompare(dateB);
+      }
+      if (sortBy === "nama-asc") {
+        return (a.nama || "").localeCompare(b.nama || "");
+      }
+      if (sortBy === "nama-desc") {
+        return (b.nama || "").localeCompare(a.nama || "");
+      }
+      if (sortBy === "status-asc") {
+        return (a.status || "").localeCompare(b.status || "");
+      }
+      return 0;
+    });
+  }, [leads, currentUser, searchTerm, currentFilterProject, statusFilter, sourceFilter, categoryFilter, salesFilter, startDate, endDate, sortBy]);
 
   // Handlers for Add modal
   const handleCreateLeadSubmit = (e: React.FormEvent) => {

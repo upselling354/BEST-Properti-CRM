@@ -827,6 +827,54 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
     setDoc(doc(db, "leads", updatedLead.id), finalLead).catch(e => console.error(e));
 
+    if (oldLead) {
+      const pendingNotifs = [];
+
+      // 1. Notify status changes
+      if (statusChanged) {
+        pendingNotifs.push({
+          id: "notif-status-" + Date.now() + "-" + Math.random(),
+          text: `Status lead '${updatedLead.nama}' diubah dari '${oldLead.status}' menjadi '${updatedLead.status}'`,
+          time: "Baru saja",
+          read: false,
+          type: updatedLead.status === "Closing" ? "closing" : "lead",
+          leadId: updatedLead.id,
+        });
+      }
+
+      // 2. Notify assigned sales agent changes
+      const salesChanged = oldLead.assignedSalesId !== updatedLead.assignedSalesId;
+      if (salesChanged) {
+        const newSales = teamMembers.find((m) => m.id === updatedLead.assignedSalesId);
+        const newSalesName = newSales ? newSales.name : "Unassigned";
+        pendingNotifs.push({
+          id: "notif-sales-" + Date.now() + "-" + Math.random(),
+          text: `Lead '${updatedLead.nama}' dipindahkan tugasnya ke sales '${newSalesName}'`,
+          time: "Baru saja",
+          read: false,
+          type: "system",
+          leadId: updatedLead.id,
+        });
+      }
+
+      // 3. Notify follow-up stage changes
+      const stageChanged = oldLead.followUpStage !== updatedLead.followUpStage;
+      if (stageChanged) {
+        pendingNotifs.push({
+          id: "notif-stage-" + Date.now() + "-" + Math.random(),
+          text: `Tahap follow up lead '${updatedLead.nama}' diperbarui ke Tahap ${updatedLead.followUpStage}`,
+          time: "Baru saja",
+          read: false,
+          type: "lead",
+          leadId: updatedLead.id,
+        });
+      }
+
+      if (pendingNotifs.length > 0) {
+        setNotifications((prev) => [...pendingNotifs, ...prev]);
+      }
+    }
+
     if (statusChanged && oldStatus) {
       triggerMetaConversion(finalLead, oldStatus);
     }

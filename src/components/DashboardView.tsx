@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { 
   Users, 
   TrendingUp, 
@@ -65,31 +65,59 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
   }, [customTargets]);
 
   // Filter leads based on role (Sales can only see their own data)
-  const baseLeads = currentUser?.role === "Sales"
-    ? leads.filter(l => l.assignedSalesId === currentUser.id)
-    : leads;
+  const baseLeads = useMemo(() => {
+    return currentUser?.role === "Sales"
+      ? leads.filter(l => l.assignedSalesId === currentUser.id)
+      : leads;
+  }, [currentUser, leads]);
 
   // 1. Filter leads based on project filter
-  const filteredLeads = currentFilterProject === "All" 
-    ? baseLeads 
-    : baseLeads.filter(l => l.namaProyek === currentFilterProject);
+  const filteredLeads = useMemo(() => {
+    return currentFilterProject === "All" 
+      ? baseLeads 
+      : baseLeads.filter(l => l.namaProyek === currentFilterProject);
+  }, [currentFilterProject, baseLeads]);
 
   // 2. Compute metrics
-  const totalLeads = filteredLeads.length;
-  const coldLeads = filteredLeads.filter(l => l.status === "Cold Leads").length;
-  const warmLeads = filteredLeads.filter(l => l.status === "Warm Leads").length;
-  const hotLeads = filteredLeads.filter(l => l.status === "Hot Leads").length;
-  const surveyLeads = filteredLeads.filter(l => l.status === "Survey").length;
-  const bookingLeads = filteredLeads.filter(l => l.status === "Booking").length;
-  const closingLeads = filteredLeads.filter(l => l.status === "Closing").length;
+  const metrics = useMemo(() => {
+    const totalLeadsCount = filteredLeads.length;
+    const coldLeadsCount = filteredLeads.filter(l => l.status === "Cold Leads").length;
+    const warmLeadsCount = filteredLeads.filter(l => l.status === "Warm Leads").length;
+    const hotLeadsCount = filteredLeads.filter(l => l.status === "Hot Leads").length;
+    const surveyLeadsCount = filteredLeads.filter(l => l.status === "Survey").length;
+    const bookingLeadsCount = filteredLeads.filter(l => l.status === "Booking").length;
+    const closingLeadsCount = filteredLeads.filter(l => l.status === "Closing").length;
 
-  // Calculte Conversion Rate
-  const conversionRate = totalLeads > 0 
-    ? ((closingLeads / totalLeads) * 100).toFixed(1) 
-    : "0.0";
+    const conversionRatePercent = totalLeadsCount > 0 
+      ? ((closingLeadsCount / totalLeadsCount) * 100).toFixed(1) 
+      : "0.0";
 
-  // Estimasi Omzet (IDR): Jikalau booking fee = 10jt, closing unit = avg 650jt
-  const totalOmzet = (bookingLeads * 15000000) + (closingLeads * 700000000);
+    const totalOmzetCalculated = (bookingLeadsCount * 15000000) + (closingLeadsCount * 700000000);
+
+    return {
+      totalLeads: totalLeadsCount,
+      coldLeads: coldLeadsCount,
+      warmLeads: warmLeadsCount,
+      hotLeads: hotLeadsCount,
+      surveyLeads: surveyLeadsCount,
+      bookingLeads: bookingLeadsCount,
+      closingLeads: closingLeadsCount,
+      conversionRate: conversionRatePercent,
+      totalOmzet: totalOmzetCalculated
+    };
+  }, [filteredLeads]);
+
+  const {
+    totalLeads,
+    coldLeads,
+    warmLeads,
+    hotLeads,
+    surveyLeads,
+    bookingLeads,
+    closingLeads,
+    conversionRate,
+    totalOmzet
+  } = metrics;
 
   // 3. Prepare Chart Data for Lead Sources
   const sourceColors: { [key: string]: string } = {
@@ -117,32 +145,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
     return customPalette[index % customPalette.length];
   };
 
-  const uniqueSources = Array.from(
-    new Set(filteredLeads.map(l => (l.sumberLeads && l.sumberLeads.trim()) ? l.sumberLeads.trim() : "Lain-lain"))
-  );
+  const finalLeadSourceData = useMemo(() => {
+    const uniqueSources = Array.from(
+      new Set(filteredLeads.map(l => (l.sumberLeads && l.sumberLeads.trim()) ? l.sumberLeads.trim() : "Lain-lain"))
+    );
 
-  const leadSourceData = uniqueSources.map(src => {
-    const count = filteredLeads.filter(l => {
-      const s = (l.sumberLeads && l.sumberLeads.trim()) ? l.sumberLeads.trim() : "Lain-lain";
-      return s === src;
-    }).length;
-    return { name: src, value: count };
-  }).filter(item => item.value > 0);
+    const leadSourceData = uniqueSources.map(src => {
+      const count = filteredLeads.filter(l => {
+        const s = (l.sumberLeads && l.sumberLeads.trim()) ? l.sumberLeads.trim() : "Lain-lain";
+        return s === src;
+      }).length;
+      return { name: src, value: count };
+    }).filter(item => item.value > 0);
 
-  // Fallback for Lead Sources data visualization if empty
-  const finalLeadSourceData = leadSourceData.length > 0 
-    ? leadSourceData 
-    : [{ name: "Meta Ads Facebook", value: 3 }, { name: "Hunter Instagram", value: 2 }];
+    return leadSourceData.length > 0 
+      ? leadSourceData 
+      : [{ name: "Meta Ads Facebook", value: 3 }, { name: "Hunter Instagram", value: 2 }];
+  }, [filteredLeads]);
 
   // 4. Monthly Closings Volume (Dynamic month-to-month calculation)
   // Dynamically calculate default target for the running month
   // If currentUser is a Sales agent, they should see their own individual closing target.
   // Otherwise (e.g. Admin/Manager), show the sum of targets of all active Sales agents.
-  const defaultRunningMonthTarget = currentUser?.role === "Sales"
-    ? (currentUser.kpiTarget?.closings ?? 1)
-    : (teamMembers
-        .filter(member => member.role === "Sales" && member.status !== "inactive")
-        .reduce((sum, member) => sum + (member.kpiTarget?.closings ?? 0), 0) || 5);
+  const defaultRunningMonthTarget = useMemo(() => {
+    return currentUser?.role === "Sales"
+      ? (currentUser.kpiTarget?.closings ?? 1)
+      : (teamMembers
+          .filter(member => member.role === "Sales" && member.status !== "inactive")
+          .reduce((sum, member) => sum + (member.kpiTarget?.closings ?? 0), 0) || 5);
+  }, [currentUser, teamMembers]);
 
   const monthNames = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
   const fullMonthNames = [
@@ -162,58 +193,65 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
   const defaultTargets = [5, 6, 8, 8, 10, 12, 15, 15, 15, 15, 15, 20];
   const defaultRealisasis = [2, 3, 5, 4, 6, 8, 10, 0, 0, 0, 0, 0];
 
-  const monthlyClosingData = [];
-  for (let m = 0; m <= runningMonth; m++) {
-    let targetVal = defaultTargets[m];
-    let realisasiVal = defaultRealisasis[m];
+  const monthlyClosingData = useMemo(() => {
+    const data = [];
+    for (let m = 0; m <= runningMonth; m++) {
+      let targetVal = defaultTargets[m];
+      let realisasiVal = defaultRealisasis[m];
 
-    if (m === runningMonth) {
-      // Running/current month uses live data & targets
-      targetVal = customTargets[m] !== undefined ? customTargets[m] : defaultRunningMonthTarget;
-      realisasiVal = closingLeads;
-    } else {
-      // Historical/previous months
-      if (customTargets[m] !== undefined) {
-        targetVal = customTargets[m];
+      if (m === runningMonth) {
+        // Running/current month uses live data & targets
+        targetVal = customTargets[m] !== undefined ? customTargets[m] : defaultRunningMonthTarget;
+        realisasiVal = closingLeads;
+      } else {
+        // Historical/previous months
+        if (customTargets[m] !== undefined) {
+          targetVal = customTargets[m];
+        }
+        if (customTargets[`realisasi_${m}`] !== undefined) {
+          realisasiVal = customTargets[`realisasi_${m}`];
+        }
       }
-      if (customTargets[`realisasi_${m}`] !== undefined) {
-        realisasiVal = customTargets[`realisasi_${m}`];
-      }
+
+      data.push({
+        name: monthNames[m],
+        Target: targetVal,
+        Realisasi: realisasiVal
+      });
     }
-
-    monthlyClosingData.push({
-      name: monthNames[m],
-      Target: targetVal,
-      Realisasi: realisasiVal
-    });
-  }
+    return data;
+  }, [runningMonth, customTargets, defaultRunningMonthTarget, closingLeads]);
 
   // 5. Sales Performance Leaderboard Comparison
-  const leaderBoardStats = teamMembers.map(member => {
-    const memberLeads = filteredLeads.filter(l => l.assignedSalesId === member.id);
-    const memberClosings = memberLeads.filter(l => l.status === "Closing").length;
-    const memberBookings = memberLeads.filter(l => l.status === "Booking").length;
-    const totalPerformanceValue = (memberClosings * 100) + (memberBookings * 30);
-    return {
-      id: member.id,
-      name: member.name,
-      avatar: member.avatar,
-      role: member.role,
-      closings: memberClosings,
-      bookings: memberBookings,
-      totalScore: totalPerformanceValue,
-      targetAchievement: member.role === "Sales" 
-        ? Math.round((memberClosings / (member.kpiTarget.closings || 5)) * 100) 
-        : member.role === "Manager" ? Math.round((memberClosings / (member.kpiTarget.closings || 8)) * 100) : 85,
-    };
-  }).sort((a,b) => b.totalScore - a.totalScore);
+  const leaderBoardStats = useMemo(() => {
+    return teamMembers.map(member => {
+      const memberLeads = filteredLeads.filter(l => l.assignedSalesId === member.id);
+      const memberClosings = memberLeads.filter(l => l.status === "Closing").length;
+      const memberBookings = memberLeads.filter(l => l.status === "Booking").length;
+      const totalPerformanceValue = (memberClosings * 100) + (memberBookings * 30);
+      return {
+        id: member.id,
+        name: member.name,
+        avatar: member.avatar,
+        role: member.role,
+        closings: memberClosings,
+        bookings: memberBookings,
+        totalScore: totalPerformanceValue,
+        targetAchievement: member.role === "Sales" 
+          ? Math.round((memberClosings / (member.kpiTarget.closings || 5)) * 100) 
+          : member.role === "Manager" ? Math.round((memberClosings / (member.kpiTarget.closings || 8)) * 100) : 85,
+      };
+    }).sort((a,b) => b.totalScore - a.totalScore);
+  }, [teamMembers, filteredLeads]);
 
   // 6. Alert overdue follow-ups
-  const overdueFollowUps = filteredLeads.filter(l => {
-    if (l.status === "Closing") return false;
-    // Check if there is next follow up date and mark as overdue or imminent
-    return l.followUpStage < 14;
-  }).slice(0, 4);
+  const overdueFollowUps = useMemo(() => {
+    return filteredLeads.filter(l => {
+      if (l.status === "Closing") return false;
+      // Check if there is next follow up date and mark as overdue or imminent
+      return l.followUpStage < 14;
+    }).slice(0, 4);
+  }, [filteredLeads]);
 
   return (
     <div className="space-y-6">
