@@ -21,7 +21,9 @@ import {
   Sparkles,
   BookOpen,
   ArrowRight,
-  Download
+  Download,
+  Copy,
+  ExternalLink
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Attendance } from "../types";
@@ -83,6 +85,28 @@ export const AttendanceView: React.FC = () => {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [showHelperPermit, setShowHelperPermit] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const parseGpsString = (gpsString: string) => {
+    if (!gpsString) return { coords: "", site: "" };
+    let clean = gpsString.replace("📍", "").trim();
+    const parenIndex = clean.indexOf("(");
+    if (parenIndex !== -1) {
+      const coords = clean.substring(0, parenIndex).trim();
+      const site = clean.substring(parenIndex + 1, clean.length - 1).trim();
+      return { coords, site };
+    }
+    return { coords: clean, site: "" };
+  };
+
+  const copyToClipboard = (gpsString: string, id: string) => {
+    const { coords } = parseGpsString(gpsString);
+    if (!coords) return;
+    navigator.clipboard.writeText(coords).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    });
+  };
   
   // --- Geolocation hooks and state ---
   const [gpsLocation, setGpsLocation] = useState<string>("");
@@ -1217,22 +1241,82 @@ export const AttendanceView: React.FC = () => {
                     <div>
                       <span className="text-slate-400 text-[8px] block uppercase font-mono">Check-In Masuk:</span>
                       <span className="font-bold text-slate-700 dark:text-slate-300 block">{att.checkInTime}</span>
-                      {att.checkInGPS && (
-                        <span className="text-[8px] text-slate-400 truncate block mt-0.5" title={att.checkInGPS}>
-                          📍 {att.checkInGPS.split(" ")[0]}
-                        </span>
-                      )}
+                      {att.checkInGPS && (() => {
+                        const parsed = parseGpsString(att.checkInGPS);
+                        const copyId = `${att.id}-in`;
+                        return (
+                          <div className="mt-1 flex flex-col gap-0.5 max-w-full text-[9px]">
+                            {parsed.site && (
+                              <span className="font-semibold text-orange-650 bg-orange-50 dark:bg-orange-950/40 px-1 py-0.5 rounded text-[8px] inline-block self-start border border-orange-100 dark:border-orange-900/30 truncate max-w-full" title={parsed.site}>
+                                📍 {parsed.site}
+                              </span>
+                            )}
+                            <span className="font-mono text-[8px] text-slate-500 block truncate max-w-full" title={parsed.coords}>
+                              {parsed.coords}
+                            </span>
+                            <div className="flex gap-2 mt-0.5 text-[8px]">
+                              <button
+                                type="button"
+                                onClick={() => copyToClipboard(att.checkInGPS, copyId)}
+                                className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5 font-bold cursor-pointer"
+                              >
+                                <Copy className="w-2 h-2" />
+                                {copiedId === copyId ? "Disalin" : "Salin"}
+                              </button>
+                              <a
+                                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-blue-500 dark:text-blue-400 hover:underline flex items-center gap-0.5 font-bold"
+                              >
+                                <ExternalLink className="w-2 h-2" />
+                                Peta
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div>
                       <span className="text-slate-400 text-[8px] block uppercase font-mono">Check-Out Keluar:</span>
                       {att.checkOutTime ? (
                         <>
                           <span className="font-bold text-slate-700 dark:text-slate-300 block">{att.checkOutTime}</span>
-                          {att.checkOutGPS && (
-                            <span className="text-[8px] text-slate-400 truncate block mt-0.5" title={att.checkOutGPS}>
-                              📍 {att.checkOutGPS.split(" ")[0]}
-                            </span>
-                          )}
+                          {att.checkOutGPS && (() => {
+                            const parsed = parseGpsString(att.checkOutGPS);
+                            const copyId = `${att.id}-out`;
+                            return (
+                              <div className="mt-1 flex flex-col gap-0.5 max-w-full text-[9px]">
+                                {parsed.site && (
+                                  <span className="font-semibold text-orange-650 bg-orange-50 dark:bg-orange-950/40 px-1 py-0.5 rounded text-[8px] inline-block self-start border border-orange-100 dark:border-orange-900/30 truncate max-w-full" title={parsed.site}>
+                                    📍 {parsed.site}
+                                  </span>
+                                )}
+                                <span className="font-mono text-[8px] text-slate-500 block truncate max-w-full" title={parsed.coords}>
+                                  {parsed.coords}
+                                </span>
+                                <div className="flex gap-2 mt-0.5 text-[8px]">
+                                  <button
+                                    type="button"
+                                    onClick={() => copyToClipboard(att.checkOutGPS, copyId)}
+                                    className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5 font-bold cursor-pointer"
+                                  >
+                                    <Copy className="w-2 h-2" />
+                                    {copiedId === copyId ? "Disalin" : "Salin"}
+                                  </button>
+                                  <a
+                                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-blue-500 dark:text-blue-400 hover:underline flex items-center gap-0.5 font-bold"
+                                  >
+                                    <ExternalLink className="w-2 h-2" />
+                                    Peta
+                                  </a>
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </>
                       ) : (
                         <span className="text-slate-400 italic block">Bekerja...</span>
@@ -1306,23 +1390,83 @@ export const AttendanceView: React.FC = () => {
                           {att.status}
                         </span>
                       </td>
-                      <td className="py-3 px-3">
+                      <td className="py-3 px-3 max-w-[200px]">
                         <div className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-350">{att.checkInTime}</div>
-                        {att.checkInGPS && (
-                          <div className="text-[8px] text-slate-400 max-w-[100px] truncate leading-none mt-0.5" title={att.checkInGPS}>
-                            📍 {att.checkInGPS}
-                          </div>
-                        )}
+                        {att.checkInGPS && (() => {
+                          const parsed = parseGpsString(att.checkInGPS);
+                          const copyId = `${att.id}-in`;
+                          return (
+                            <div className="mt-1 flex flex-col gap-0.5 max-w-full">
+                              {parsed.site && (
+                                <span className="font-bold text-slate-650 dark:text-slate-350 text-[9px] bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded truncate inline-block max-w-[150px]" title={parsed.site}>
+                                  🏢 {parsed.site}
+                                </span>
+                              )}
+                              <span className="font-mono text-[9px] text-slate-500 block truncate max-w-[150px]" title={parsed.coords}>
+                                {parsed.coords}
+                              </span>
+                              <div className="flex gap-2 text-[9px] mt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => copyToClipboard(att.checkInGPS, copyId)}
+                                  className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5 font-bold cursor-pointer"
+                                >
+                                  <Copy className="w-2.5 h-2.5" />
+                                  {copiedId === copyId ? "Disalin" : "Salin"}
+                                </button>
+                                <a
+                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-blue-500 dark:text-blue-400 hover:underline flex items-center gap-0.5 font-bold"
+                                >
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                  Peta
+                                </a>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </td>
-                      <td className="py-3 px-3">
+                      <td className="py-3 px-3 max-w-[200px]">
                         {att.checkOutTime ? (
                           <>
                             <div className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-350">{att.checkOutTime}</div>
-                            {att.checkOutGPS && (
-                              <div className="text-[8px] text-slate-400 max-w-[100px] truncate leading-none mt-0.5" title={att.checkOutGPS}>
-                                📍 {att.checkOutGPS}
-                              </div>
-                            )}
+                            {att.checkOutGPS && (() => {
+                              const parsed = parseGpsString(att.checkOutGPS);
+                              const copyId = `${att.id}-out`;
+                              return (
+                                <div className="mt-1 flex flex-col gap-0.5 max-w-full">
+                                  {parsed.site && (
+                                    <span className="font-bold text-slate-650 dark:text-slate-350 text-[9px] bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded truncate inline-block max-w-[150px]" title={parsed.site}>
+                                      🏢 {parsed.site}
+                                    </span>
+                                  )}
+                                  <span className="font-mono text-[9px] text-slate-500 block truncate max-w-[150px]" title={parsed.coords}>
+                                    {parsed.coords}
+                                  </span>
+                                  <div className="flex gap-2 text-[9px] mt-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => copyToClipboard(att.checkOutGPS, copyId)}
+                                      className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5 font-bold cursor-pointer"
+                                    >
+                                      <Copy className="w-2.5 h-2.5" />
+                                      {copiedId === copyId ? "Disalin" : "Salin"}
+                                    </button>
+                                    <a
+                                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="text-blue-500 dark:text-blue-400 hover:underline flex items-center gap-0.5 font-bold"
+                                    >
+                                      <ExternalLink className="w-2.5 h-2.5" />
+                                      Peta
+                                    </a>
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </>
                         ) : (
                           <span className="text-slate-400 italic text-[10px]">Aktif Melayani</span>
