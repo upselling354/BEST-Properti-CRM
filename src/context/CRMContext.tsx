@@ -242,6 +242,30 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  // Deduplicate leads to prevent React duplicate key errors (e.g. lead-7)
+  useEffect(() => {
+    const seen = new Set<string>();
+    let hasDuplicate = false;
+    for (const l of leads) {
+      if (!l || !l.id || seen.has(l.id)) {
+        hasDuplicate = true;
+        break;
+      }
+      seen.add(l.id);
+    }
+    if (hasDuplicate) {
+      const cleaned: Lead[] = [];
+      const seenClean = new Set<string>();
+      for (const l of leads) {
+        if (l && l.id && !seenClean.has(l.id)) {
+          cleaned.push(l);
+          seenClean.add(l.id);
+        }
+      }
+      setLeads(cleaned);
+    }
+  }, [leads]);
+
   // Persists state updates to LocalStorage to fulfill durable persistence requirements
   useEffect(() => {
     localStorage.setItem("best_crm_leads", JSON.stringify(leads));
