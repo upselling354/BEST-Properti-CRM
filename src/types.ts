@@ -118,8 +118,16 @@ export interface Attendance {
   checkInTime: string; // HH:mm:ss
   checkInGPS?: string; // Coordinates or location name
   checkInSelfie?: string; // Base64 data URL
+  checkInAccuracy?: number; // GPS accuracy in meters
+  checkInAddress?: string; // Geocoded address
+  checkInGoogleMaps?: string; // Google Maps link
+  checkInRadiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A";
   checkOutTime?: string; // HH:mm:ss
   checkOutGPS?: string;
+  checkOutAccuracy?: number; // GPS accuracy in meters
+  checkOutAddress?: string; // Geocoded address
+  checkOutGoogleMaps?: string; // Google Maps link
+  checkOutRadiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A";
   catatanAktivitas?: string;
   status: "Hadir" | "Terlambat" | "Sakit" | "Izin" | "Alpa";
   

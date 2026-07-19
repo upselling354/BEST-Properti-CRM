@@ -47,8 +47,26 @@ interface CRMContextType {
   deleteProject: (id: string) => void;
   updateProject: (project: PropertyProject) => void;
   attendances: Attendance[];
-  checkIn: (selfieBase64: string, gpsString: string, delayLabel?: "Hadir" | "Terlambat") => void;
-  checkOut: (gpsString: string, leadsFollowUp: number, surveyCount: number, bookingCount: number, catatanAktivitas: string) => void;
+  checkIn: (
+    selfieBase64: string, 
+    gpsString: string, 
+    delayLabel?: "Hadir" | "Terlambat",
+    accuracy?: number,
+    address?: string,
+    googleMaps?: string,
+    radiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A"
+  ) => void;
+  checkOut: (
+    gpsString: string, 
+    leadsFollowUp: number, 
+    surveyCount: number, 
+    bookingCount: number, 
+    catatanAktivitas: string,
+    accuracy?: number,
+    address?: string,
+    googleMaps?: string,
+    radiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A"
+  ) => void;
   submitLeaveRecord: (salesId: string, salesName: string, date: string, type: "Sakit" | "Izin", note: string) => void;
   dailyTargets: {
     waBlast: number;
@@ -220,7 +238,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         status: "Cold Leads",
         kategoriLeads: "Database Baru",
         followUpStage: 1,
-        catatan: "Masuk via form iklan Meta Ads Facebook. Tertarik dengan perumahan Arcadia Townhouse Yogyakarta. No WA aktif.",
+        catatan: "Masuk via form iklan Meta Ads Facebook. Tertarik dengan perumahan Arcadia Townhouse Cimahi. No WA aktif.",
         assignedSalesId: "user-2", // Adit Nugroho
         createdAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(), // 5 minutes ago
         updatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
@@ -1821,7 +1839,15 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem("best_crm_attendances", JSON.stringify(attendances));
   }, [attendances]);
 
-  const checkIn = (selfieBase64: string, gpsString: string, delayLabel?: "Hadir" | "Terlambat") => {
+  const checkIn = (
+    selfieBase64: string, 
+    gpsString: string, 
+    delayLabel?: "Hadir" | "Terlambat",
+    accuracy?: number,
+    address?: string,
+    googleMaps?: string,
+    radiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A"
+  ) => {
     if (!currentUser) return;
     const now = new Date();
     const todayStr = now.toISOString().split("T")[0];
@@ -1847,8 +1873,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       salesName: currentUser.name,
       tanggal: todayStr,
       checkInTime: timeStr,
-      checkInGPS: gpsString || "Lokasi tersimpan otomatis (-7.7511, 110.3722)",
+      checkInGPS: gpsString || "Lokasi tersimpan otomatis (-6.8682, 107.5453)",
       checkInSelfie: selfieBase64 || currentUser.avatar,
+      checkInAccuracy: accuracy,
+      checkInAddress: address,
+      checkInGoogleMaps: googleMaps,
+      checkInRadiusStatus: radiusStatus,
       status: status
     };
 
@@ -1858,7 +1888,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentUser.id,
       currentUser.name,
       "Absen Masuk (Check-In)",
-      `Melakukan presensi masuk pada pukul ${timeStr} dengan status keaktifan ${status}`
+      `Melakukan presensi masuk pada pukul ${timeStr} dengan status keaktifan ${status} (${radiusStatus || "N/A"})`
     );
 
     // Dispatch real-time notification
@@ -1874,7 +1904,17 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ]);
   };
 
-  const checkOut = (gpsString: string, leadsFollowUp: number, surveyCount: number, bookingCount: number, catatanAktivitas: string) => {
+  const checkOut = (
+    gpsString: string, 
+    leadsFollowUp: number, 
+    surveyCount: number, 
+    bookingCount: number, 
+    catatanAktivitas: string,
+    accuracy?: number,
+    address?: string,
+    googleMaps?: string,
+    radiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A"
+  ) => {
     if (!currentUser) return;
     const now = new Date();
     const todayStr = now.toISOString().split("T")[0];
@@ -1885,7 +1925,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const updated = {
           ...att,
           checkOutTime: timeStr,
-          checkOutGPS: gpsString || "Lokasi tersimpan otomatis (-7.7512, 110.3725)",
+          checkOutGPS: gpsString || "Lokasi tersimpan otomatis (-6.8682, 107.5453)",
+          checkOutAccuracy: accuracy,
+          checkOutAddress: address,
+          checkOutGoogleMaps: googleMaps,
+          checkOutRadiusStatus: radiusStatus,
           leadsFollowUp,
           surveyCount,
           bookingCount,

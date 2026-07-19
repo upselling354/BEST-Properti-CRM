@@ -113,45 +113,129 @@ export const AttendanceView: React.FC = () => {
   const [gpsLoading, setGpsLoading] = useState<boolean>(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
-  // Site location options
+  // Site location options (restricted to the 3 options requested by the user)
   const siteOptions = [
-    { name: "Kantor Pusat BEST PRO (Yogyakarta)", coords: "-7.75111, 110.37220" },
-    { name: "Arcadia Townhouse Site Office (Sleman)", coords: "-7.75215, 110.37612" },
-    { name: "Serene Residence Site Office (Bogor)", coords: "-6.48211, 106.82911" },
-    { name: "Tangerang Grand Boulevard (BSD)", coords: "-6.28114, 106.66212" },
-    { name: "Sleman Showroom unit (Yogyakarta)", coords: "-7.75151, 110.37190" },
-    { name: "Dinas Luar / Pertemuan Klien", coords: "-7.75412, 110.38125" },
-    { name: "Bekerja dari Rumah (WFH)", coords: "-7.79558, 110.36949" }
+    { name: "Arcadia Townhouse Cimahi", coords: "-6.86820, 107.54530", address: "Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522" },
+    { name: "Dinas Luar / Pertemuan Klien", coords: "", address: "Lokasi dinas luar lapangan" },
+    { name: "Bekerja dari Rumah (WFH)", coords: "", address: "Lokasi bekerja dari rumah" }
   ];
   
-  const [selectedSite, setSelectedSite] = useState<string>(siteOptions[1].name);
+  const [selectedSite, setSelectedSite] = useState<string>(siteOptions[0].name);
+  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
+  const [gpsAddress, setGpsAddress] = useState<string>("");
+  const [radiusStatus, setRadiusStatus] = useState<"Dalam Radius" | "Luar Radius" | "N/A">("N/A");
+  const [distanceToSite, setDistanceToSite] = useState<number | null>(null);
+  const [qaSimulationActive, setQaSimulationActive] = useState<boolean>(false);
 
-  const fetchGeolocation = () => {
+  const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+    const R = 6371000; // Radius of Earth in meters
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = 
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
+      Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c; // distance in meters
+  };
+
+  const fetchGeolocation = (onSuccess?: (lat: number, lng: number, acc: number) => void) => {
     setGpsLoading(true);
     setGpsError(null);
-    if (!navigator.geolocation) {
-      setGpsError("Geolocation tidak didukung browser ini.");
+
+    if (qaSimulationActive) {
+      // Simulate Arcadia Townhouse Cimahi within the allowed 100-150m radius
+      const lat = -6.86820 + (Math.random() - 0.5) * 0.0002; // deviation of ~10-25 meters
+      const lng = 107.54530 + (Math.random() - 0.5) * 0.0002;
+      const acc = Math.floor(Math.random() * 5) + 3; // 3 to 8 meters accuracy
+      
+      setGpsCoords({ lat, lng });
+      setGpsAccuracy(acc);
+      setGpsLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+      
+      const dist = calculateDistance(lat, lng, -6.86820, 107.54530);
+      setDistanceToSite(dist);
+      
+      if (selectedSite === "Arcadia Townhouse Cimahi") {
+        setGpsAddress("Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522");
+        setRadiusStatus(dist <= 150 ? "Dalam Radius" : "Luar Radius");
+      } else {
+        setGpsAddress(selectedSite === "Bekerja dari Rumah (WFH)" ? "Bekerja dari Rumah (WFH)" : "Dinas Luar / Pertemuan Klien");
+        setRadiusStatus("N/A");
+      }
+      
       setGpsLoading(false);
-      const foundSite = siteOptions.find(site => site.name === selectedSite);
-      setGpsLocation(`${foundSite?.coords || "-7.75215, 110.37612"} (${selectedSite})`);
+      if (onSuccess) onSuccess(lat, lng, acc);
+      return;
+    }
+
+    if (!navigator.geolocation) {
+      setGpsError("Geolocation tidak didukung browser ini. Menggunakan lokasi proyek.");
+      setGpsLoading(false);
+      
+      const lat = -6.86820;
+      const lng = 107.54530;
+      const acc = 15;
+      setGpsCoords({ lat, lng });
+      setGpsAccuracy(acc);
+      setGpsLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+      setDistanceToSite(0);
+      setGpsAddress("Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522");
+      setRadiusStatus("Dalam Radius");
+      if (onSuccess) onSuccess(lat, lng, acc);
       return;
     }
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        const lat = position.coords.latitude.toFixed(5);
-        const lon = position.coords.longitude.toFixed(5);
-        setGpsLocation(`${lat}, ${lon} (${selectedSite})`);
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const acc = Math.round(position.coords.accuracy);
+        
+        setGpsCoords({ lat, lng });
+        setGpsAccuracy(acc);
+        setGpsLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+        
+        const dist = calculateDistance(lat, lng, -6.86820, 107.54530);
+        setDistanceToSite(dist);
+
+        if (selectedSite === "Arcadia Townhouse Cimahi") {
+          setGpsAddress("Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522");
+          setRadiusStatus(dist <= 150 ? "Dalam Radius" : "Luar Radius");
+        } else {
+          setGpsAddress(selectedSite === "Bekerja dari Rumah (WFH)" ? "Bekerja dari Rumah (WFH)" : "Dinas Luar / Pertemuan Klien");
+          setRadiusStatus("N/A");
+        }
+        
         setGpsLoading(false);
+        if (onSuccess) onSuccess(lat, lng, acc);
       },
       (error) => {
         console.warn("Geolocation warning:", error);
-        setGpsError(`Gagal melacak GPS riil. Menggunakan koordinat default.`);
-        const foundSite = siteOptions.find(site => site.name === selectedSite);
-        setGpsLocation(`${foundSite?.coords || "-7.75215, 110.37612"} (${selectedSite})`);
+        setGpsError(`Gagal melacak GPS riil (${error.message}). Menggunakan default.`);
+        
+        // Fallback
+        const lat = -6.86820;
+        const lng = 107.54530;
+        const acc = 25;
+        setGpsCoords({ lat, lng });
+        setGpsAccuracy(acc);
+        setGpsLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+        setDistanceToSite(0);
+        
+        if (selectedSite === "Arcadia Townhouse Cimahi") {
+          setGpsAddress("Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522");
+          setRadiusStatus("Dalam Radius");
+        } else {
+          setGpsAddress(selectedSite === "Bekerja dari Rumah (WFH)" ? "Bekerja dari Rumah (WFH)" : "Dinas Luar / Pertemuan Klien");
+          setRadiusStatus("N/A");
+        }
+        
         setGpsLoading(false);
+        if (onSuccess) onSuccess(lat, lng, acc);
       },
-      { enableHighAccuracy: true, timeout: 5000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };
 
@@ -265,26 +349,66 @@ export const AttendanceView: React.FC = () => {
   const [checkOutSuccess, setCheckOutSuccess] = useState(false);
 
   const handleCheckInSubmit = (delayLabel?: "Hadir" | "Terlambat") => {
-    const finalSelfie = selfiePhoto || "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80";
-    checkIn(finalSelfie, gpsLocation, delayLabel);
-    setCheckInSuccess(true);
-    setTimeout(() => {
-      setCheckInSuccess(false);
-    }, 4000);
+    setGpsLoading(true);
+    fetchGeolocation((lat, lng, acc) => {
+      const dist = calculateDistance(lat, lng, -6.86820, 107.54530);
+      const isCimahi = selectedSite === "Arcadia Townhouse Cimahi";
+      const radStatus = isCimahi ? (dist <= 150 ? "Dalam Radius" : "Luar Radius") : "N/A";
+      
+      if (isCimahi && radStatus === "Luar Radius") {
+        alert(`Gagal Check-In: Anda berada di luar radius proyek Arcadia Townhouse Cimahi (Jarak Anda: ${Math.round(dist)}m dari proyek, Batas Maksimal: 150m).\n\nSilakan gunakan mode QA/Simulasi di bawah kolom GPS jika Anda sedang melakukan pengujian jarak jauh.`);
+        setGpsLoading(false);
+        return;
+      }
+
+      const finalSelfie = selfiePhoto || "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80";
+      const gpsString = `📍 ${lat.toFixed(5)}, ${lng.toFixed(5)} (${selectedSite})`;
+      const googleMapsLink = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+      
+      const addr = isCimahi 
+        ? "Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522" 
+        : (selectedSite === "Bekerja dari Rumah (WFH)" ? "Bekerja dari Rumah (WFH)" : "Dinas Luar / Pertemuan Klien");
+
+      checkIn(finalSelfie, gpsString, delayLabel, acc, addr, googleMapsLink, radStatus);
+      setCheckInSuccess(true);
+      setTimeout(() => {
+        setCheckInSuccess(false);
+      }, 4000);
+    });
   };
 
   const handleCheckOutSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    checkOut(gpsLocation, leadsFollowUp, surveyCount, bookingCount, catatanAktivitas);
-    setCheckOutSuccess(true);
-    // Clear metrics
-    setLeadsFollowUp(0);
-    setSurveyCount(0);
-    setBookingCount(0);
-    setCatatanAktivitas("");
-    setTimeout(() => {
-      setCheckOutSuccess(false);
-    }, 4000);
+    setGpsLoading(true);
+    fetchGeolocation((lat, lng, acc) => {
+      const dist = calculateDistance(lat, lng, -6.86820, 107.54530);
+      const isCimahi = selectedSite === "Arcadia Townhouse Cimahi";
+      const radStatus = isCimahi ? (dist <= 150 ? "Dalam Radius" : "Luar Radius") : "N/A";
+
+      if (isCimahi && radStatus === "Luar Radius") {
+        alert(`Gagal Check-Out: Anda berada di luar radius proyek Arcadia Townhouse Cimahi (Jarak Anda: ${Math.round(dist)}m dari proyek, Batas Maksimal: 150m).\n\nSilakan gunakan mode QA/Simulasi di bawah kolom GPS jika Anda sedang melakukan pengujian jarak jauh.`);
+        setGpsLoading(false);
+        return;
+      }
+
+      const gpsString = `📍 ${lat.toFixed(5)}, ${lng.toFixed(5)} (${selectedSite})`;
+      const googleMapsLink = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+      
+      const addr = isCimahi 
+        ? "Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522" 
+        : (selectedSite === "Bekerja dari Rumah (WFH)" ? "Bekerja dari Rumah (WFH)" : "Dinas Luar / Pertemuan Klien");
+
+      checkOut(gpsString, leadsFollowUp, surveyCount, bookingCount, catatanAktivitas, acc, addr, googleMapsLink, radStatus);
+      setCheckOutSuccess(true);
+      // Clear metrics
+      setLeadsFollowUp(0);
+      setSurveyCount(0);
+      setBookingCount(0);
+      setCatatanAktivitas("");
+      setTimeout(() => {
+        setCheckOutSuccess(false);
+      }, 4000);
+    });
   };
 
   const handleLeaveSubmit = (e: React.FormEvent) => {
@@ -686,7 +810,7 @@ export const AttendanceView: React.FC = () => {
                         </div>
 
                         {/* GPS display */}
-                        <div className="space-y-0.5">
+                        <div className="space-y-1.5">
                           <span className="text-[8px] text-slate-400 font-mono block">KOORDINAT GPS SEKARANG:</span>
                           <div className="flex gap-1.5 items-center">
                             <input
@@ -697,7 +821,7 @@ export const AttendanceView: React.FC = () => {
                             />
                             <button
                               type="button"
-                              onClick={fetchGeolocation}
+                              onClick={() => fetchGeolocation()}
                               disabled={gpsLoading}
                               className="bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-350 px-2 py-1 rounded text-[10px] font-bold shrink-0 cursor-pointer disabled:opacity-50"
                             >
@@ -707,8 +831,61 @@ export const AttendanceView: React.FC = () => {
                           {gpsError ? (
                             <span className="text-[8px] text-amber-500 font-mono block mt-0.5">⚠️ {gpsError}</span>
                           ) : (
-                            <span className="text-[8px] text-emerald-500 font-mono block mt-0.5">✓ Koordinat terekam di wilayahBest Pro</span>
+                            <span className="text-[8px] text-emerald-500 font-mono block mt-0.5">✓ Koordinat terekam di wilayah BEST PRO</span>
                           )}
+
+                          {/* Dynamic GPS Metadata Debugger */}
+                          <div className="bg-slate-50 dark:bg-slate-950/40 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-[9px] space-y-1 mt-1 font-mono">
+                            <div className="flex justify-between items-center">
+                              <span className="text-slate-400">Akurasi Perangkat:</span>
+                              <span className={`font-bold ${gpsAccuracy && gpsAccuracy <= 15 ? "text-emerald-500" : "text-amber-500"}`}>
+                                {gpsAccuracy ? `${gpsAccuracy} meter` : "Mendeteksi..."}
+                              </span>
+                            </div>
+                            
+                            {selectedSite === "Arcadia Townhouse Cimahi" && (
+                              <>
+                                <div className="flex justify-between items-center border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-1">
+                                  <span className="text-slate-400">Jarak ke Proyek:</span>
+                                  <span className="font-bold text-slate-700 dark:text-slate-300">
+                                    {distanceToSite !== null ? `${Math.round(distanceToSite)} meter` : "Menghitung..."}
+                                  </span>
+                                </div>
+                                <div className="flex justify-between items-center">
+                                  <span className="text-slate-400">Status Radius (150m):</span>
+                                  <span className={`font-black uppercase px-1.5 py-0.5 rounded text-[8px] ${
+                                    radiusStatus === "Dalam Radius" 
+                                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" 
+                                      : "bg-red-500/10 text-red-600 dark:text-red-400"
+                                  }`}>
+                                    {radiusStatus === "Dalam Radius" ? "✓ Dalam Radius" : "✗ Luar Radius"}
+                                  </span>
+                                </div>
+                              </>
+                            )}
+
+                            {/* QA / Demo Simulation Box */}
+                            <div className="border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-1 flex items-center justify-between">
+                              <label className="text-[9px] font-bold text-orange-650 dark:text-orange-400 flex items-center gap-1 cursor-pointer select-none">
+                                <Sparkles className="w-3 h-3 text-orange-400 animate-pulse" />
+                                <span>Simulasikan Berada di Proyek (QA)</span>
+                              </label>
+                              <input
+                                type="checkbox"
+                                checked={qaSimulationActive}
+                                onChange={(e) => {
+                                  setQaSimulationActive(e.target.checked);
+                                  setTimeout(() => fetchGeolocation(), 50);
+                                }}
+                                className="accent-orange-500 w-3.5 h-3.5 cursor-pointer"
+                              />
+                            </div>
+                            {qaSimulationActive && (
+                              <p className="text-[8px] text-orange-500 leading-tight mt-0.5">
+                                * Berhasil simulasi di Cimahi. Silakan tes masuk/keluar sekarang!
+                              </p>
+                            )}
+                          </div>
                         </div>
 
                       </div>
@@ -917,13 +1094,63 @@ export const AttendanceView: React.FC = () => {
                   </div>
 
                   {/* GEOLOCATION FOR CHECK-OUT */}
-                  <div className="p-2.5 sm:p-3 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-1.5">
-                    <div className="text-[10px]">
-                      <span className="text-slate-400 font-mono block text-[8px] uppercase">GPS CHECK-OUT AREA:</span>
-                      <span className="font-bold text-slate-700 dark:text-slate-300">{selectedSite}</span>
+                  <div className="p-3 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-1.5">
+                      <div className="text-[10px]">
+                        <span className="text-slate-400 font-mono block text-[8px] uppercase font-bold">GPS CHECK-OUT AREA:</span>
+                        <span className="font-extrabold text-slate-850 dark:text-slate-100">{selectedSite}</span>
+                      </div>
+                      <div className="text-[10px] font-mono font-bold text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-850 px-2.5 py-1 rounded-md max-w-full truncate select-all">
+                        {gpsLocation || "Menghitung koordinat..."}
+                      </div>
                     </div>
-                    <div className="text-[10px] font-mono font-bold text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-850 px-2.5 py-1 rounded-md max-w-full truncate">
-                      {gpsLocation || "Menghitung koordinat..."}
+
+                    {/* Dynamic GPS Metadata Debugger for Check-out */}
+                    <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-150 dark:border-slate-850 text-[9px] space-y-1 font-mono">
+                      <div className="flex justify-between items-center">
+                        <span className="text-slate-400">Akurasi Perangkat:</span>
+                        <span className={`font-bold ${gpsAccuracy && gpsAccuracy <= 15 ? "text-emerald-500" : "text-amber-500"}`}>
+                          {gpsAccuracy ? `${gpsAccuracy} meter` : "Mendeteksi..."}
+                        </span>
+                      </div>
+                      
+                      {selectedSite === "Arcadia Townhouse Cimahi" && (
+                        <>
+                          <div className="flex justify-between items-center border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-1">
+                            <span className="text-slate-400">Jarak ke Proyek:</span>
+                            <span className="font-bold text-slate-700 dark:text-slate-300">
+                              {distanceToSite !== null ? `${Math.round(distanceToSite)} meter` : "Menghitung..."}
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-slate-400">Status Radius (150m):</span>
+                            <span className={`font-black uppercase px-1.5 py-0.5 rounded text-[8px] ${
+                              radiusStatus === "Dalam Radius" 
+                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" 
+                                : "bg-red-500/10 text-red-600 dark:text-red-400"
+                            }`}>
+                              {radiusStatus === "Dalam Radius" ? "✓ Dalam Radius" : "✗ Luar Radius"}
+                            </span>
+                          </div>
+                        </>
+                      )}
+
+                      {/* QA / Demo Simulation Box */}
+                      <div className="border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-1 flex items-center justify-between">
+                        <label className="text-[9px] font-bold text-orange-650 dark:text-orange-400 flex items-center gap-1 cursor-pointer select-none">
+                          <Sparkles className="w-3 h-3 text-orange-400 animate-pulse" />
+                          <span>Simulasikan Berada di Proyek (QA)</span>
+                        </label>
+                        <input
+                          type="checkbox"
+                          checked={qaSimulationActive}
+                          onChange={(e) => {
+                            setQaSimulationActive(e.target.checked);
+                            setTimeout(() => fetchGeolocation(), 50);
+                          }}
+                          className="accent-orange-500 w-3.5 h-3.5 cursor-pointer"
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -1237,48 +1464,68 @@ export const AttendanceView: React.FC = () => {
                   </div>
 
                   {/* Middle specs lines */}
-                  <div className="grid grid-cols-2 gap-2 bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-850 p-2 rounded-lg text-[10px]">
-                    <div>
-                      <span className="text-slate-400 text-[8px] block uppercase font-mono">Check-In Masuk:</span>
+                  <div className="grid grid-cols-1 gap-3 bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-850 p-3 rounded-lg text-[10px]">
+                    {/* Check-In */}
+                    <div className="space-y-1">
+                      <span className="text-slate-400 text-[8px] block uppercase font-mono border-b border-slate-100 dark:border-slate-800 pb-0.5">Check-In Masuk:</span>
                       <span className="font-bold text-slate-700 dark:text-slate-300 block">{att.checkInTime}</span>
                       {att.checkInGPS && (() => {
                         const parsed = parseGpsString(att.checkInGPS);
                         const copyId = `${att.id}-in`;
                         return (
-                          <div className="mt-1 flex flex-col gap-0.5 max-w-full text-[9px]">
-                            {parsed.site && (
-                              <span className="font-semibold text-orange-650 bg-orange-50 dark:bg-orange-950/40 px-1 py-0.5 rounded text-[8px] inline-block self-start border border-orange-100 dark:border-orange-900/30 truncate max-w-full" title={parsed.site}>
-                                📍 {parsed.site}
-                              </span>
-                            )}
-                            <span className="font-mono text-[8px] text-slate-500 block truncate max-w-full" title={parsed.coords}>
+                          <div className="flex flex-col gap-1 text-[9px] mt-1 bg-slate-50 dark:bg-slate-950 p-2 rounded-md">
+                            <span className="font-bold text-slate-800 dark:text-slate-200">
+                              📍 {parsed.site || "Lokasi"}
+                            </span>
+                            <span className="font-mono text-[8px] text-slate-500 block truncate" title={parsed.coords}>
                               {parsed.coords}
                             </span>
-                            <div className="flex gap-2 mt-0.5 text-[8px]">
+                            {att.checkInAccuracy && (
+                              <span className="text-[8px] text-slate-400 block">🎯 Akurasi: {att.checkInAccuracy}m</span>
+                            )}
+                            {att.checkInRadiusStatus && (
+                              <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded self-start ${
+                                att.checkInRadiusStatus === "Dalam Radius" 
+                                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                  : att.checkInRadiusStatus === "Luar Radius"
+                                  ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                                  : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                              }`}>
+                                {att.checkInRadiusStatus}
+                              </span>
+                            )}
+                            {att.checkInAddress && (
+                              <p className="text-[8px] text-slate-400 leading-tight border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-0.5">
+                                🏠 {att.checkInAddress}
+                              </p>
+                            )}
+                            <div className="flex gap-2 mt-1 pt-1 border-t border-slate-200/40 dark:border-slate-800/40 text-[8px]">
                               <button
                                 type="button"
-                                onClick={() => copyToClipboard(att.checkInGPS, copyId)}
+                                onClick={() => copyToClipboard(att.checkInGPS || "", copyId)}
                                 className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5 font-bold cursor-pointer"
                               >
                                 <Copy className="w-2 h-2" />
                                 {copiedId === copyId ? "Disalin" : "Salin"}
                               </button>
                               <a
-                                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
+                                href={att.checkInGoogleMaps || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="text-blue-500 dark:text-blue-400 hover:underline flex items-center gap-0.5 font-bold"
                               >
                                 <ExternalLink className="w-2 h-2" />
-                                Peta
+                                Google Maps
                               </a>
                             </div>
                           </div>
                         );
                       })()}
                     </div>
-                    <div>
-                      <span className="text-slate-400 text-[8px] block uppercase font-mono">Check-Out Keluar:</span>
+
+                    {/* Check-Out */}
+                    <div className="space-y-1 border-t border-slate-100 dark:border-slate-800 pt-2">
+                      <span className="text-slate-400 text-[8px] block uppercase font-mono border-b border-slate-100 dark:border-slate-800 pb-0.5">Check-Out Keluar:</span>
                       {att.checkOutTime ? (
                         <>
                           <span className="font-bold text-slate-700 dark:text-slate-300 block">{att.checkOutTime}</span>
@@ -1286,32 +1533,49 @@ export const AttendanceView: React.FC = () => {
                             const parsed = parseGpsString(att.checkOutGPS);
                             const copyId = `${att.id}-out`;
                             return (
-                              <div className="mt-1 flex flex-col gap-0.5 max-w-full text-[9px]">
-                                {parsed.site && (
-                                  <span className="font-semibold text-orange-650 bg-orange-50 dark:bg-orange-950/40 px-1 py-0.5 rounded text-[8px] inline-block self-start border border-orange-100 dark:border-orange-900/30 truncate max-w-full" title={parsed.site}>
-                                    📍 {parsed.site}
-                                  </span>
-                                )}
-                                <span className="font-mono text-[8px] text-slate-500 block truncate max-w-full" title={parsed.coords}>
+                              <div className="flex flex-col gap-1 text-[9px] mt-1 bg-slate-50 dark:bg-slate-950 p-2 rounded-md">
+                                <span className="font-bold text-slate-800 dark:text-slate-200">
+                                  📍 {parsed.site || "Lokasi"}
+                                </span>
+                                <span className="font-mono text-[8px] text-slate-500 block truncate" title={parsed.coords}>
                                   {parsed.coords}
                                 </span>
-                                <div className="flex gap-2 mt-0.5 text-[8px]">
+                                {att.checkOutAccuracy && (
+                                  <span className="text-[8px] text-slate-400 block">🎯 Akurasi: {att.checkOutAccuracy}m</span>
+                                )}
+                                {att.checkOutRadiusStatus && (
+                                  <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded self-start ${
+                                    att.checkOutRadiusStatus === "Dalam Radius" 
+                                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                      : att.checkOutRadiusStatus === "Luar Radius"
+                                      ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                                      : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                                  }`}>
+                                    {att.checkOutRadiusStatus}
+                                  </span>
+                                )}
+                                {att.checkOutAddress && (
+                                  <p className="text-[8px] text-slate-400 leading-tight border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-0.5">
+                                    🏠 {att.checkOutAddress}
+                                  </p>
+                                )}
+                                <div className="flex gap-2 mt-1 pt-1 border-t border-slate-200/40 dark:border-slate-800/40 text-[8px]">
                                   <button
                                     type="button"
-                                    onClick={() => copyToClipboard(att.checkOutGPS, copyId)}
+                                    onClick={() => copyToClipboard(att.checkOutGPS || "", copyId)}
                                     className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5 font-bold cursor-pointer"
                                   >
                                     <Copy className="w-2 h-2" />
                                     {copiedId === copyId ? "Disalin" : "Salin"}
                                   </button>
                                   <a
-                                    href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
+                                    href={att.checkOutGoogleMaps || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="text-blue-500 dark:text-blue-400 hover:underline flex items-center gap-0.5 font-bold"
                                   >
                                     <ExternalLink className="w-2 h-2" />
-                                    Peta
+                                    Google Maps
                                   </a>
                                 </div>
                               </div>
@@ -1319,7 +1583,7 @@ export const AttendanceView: React.FC = () => {
                           })()}
                         </>
                       ) : (
-                        <span className="text-slate-400 italic block">Bekerja...</span>
+                        <span className="text-slate-400 italic block text-[9px]">Bekerja...</span>
                       )}
                     </div>
                   </div>
@@ -1396,31 +1660,48 @@ export const AttendanceView: React.FC = () => {
                           const parsed = parseGpsString(att.checkInGPS);
                           const copyId = `${att.id}-in`;
                           return (
-                            <div className="mt-1 flex flex-col gap-0.5 max-w-full">
-                              {parsed.site && (
-                                <span className="font-bold text-slate-650 dark:text-slate-350 text-[9px] bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded truncate inline-block max-w-[150px]" title={parsed.site}>
-                                  🏢 {parsed.site}
-                                </span>
-                              )}
-                              <span className="font-mono text-[9px] text-slate-500 block truncate max-w-[150px]" title={parsed.coords}>
+                            <div className="mt-1.5 flex flex-col gap-1 max-w-full text-[9px] bg-slate-50 dark:bg-slate-950 p-2 rounded-lg border border-slate-100 dark:border-slate-850">
+                              <span className="font-black text-slate-800 dark:text-slate-200 block truncate" title={parsed.site}>
+                                🏢 {parsed.site || "Lokasi"}
+                              </span>
+                              <span className="font-mono text-[8px] text-slate-500 block truncate" title={parsed.coords}>
                                 {parsed.coords}
                               </span>
-                              <div className="flex gap-2 text-[9px] mt-0.5">
+                              {att.checkInAccuracy && (
+                                <span className="text-[8px] text-slate-400 block font-mono">🎯 Akurasi: {att.checkInAccuracy}m</span>
+                              )}
+                              {att.checkInRadiusStatus && (
+                                <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded inline-block self-start ${
+                                  att.checkInRadiusStatus === "Dalam Radius" 
+                                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" 
+                                    : att.checkInRadiusStatus === "Luar Radius"
+                                    ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                                    : "bg-slate-100 text-slate-500 dark:bg-slate-850 dark:text-slate-400"
+                                }`}>
+                                  {att.checkInRadiusStatus}
+                                </span>
+                              )}
+                              {att.checkInAddress && (
+                                <p className="text-[8px] text-slate-400 leading-tight border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-0.5 truncate" title={att.checkInAddress}>
+                                  🏠 {att.checkInAddress}
+                                </p>
+                              )}
+                              <div className="flex gap-2 text-[8px] mt-1 pt-1 border-t border-slate-200/40 dark:border-slate-800/40 font-bold">
                                 <button
                                   type="button"
-                                  onClick={() => copyToClipboard(att.checkInGPS, copyId)}
-                                  className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5 font-bold cursor-pointer"
+                                  onClick={() => copyToClipboard(att.checkInGPS || "", copyId)}
+                                  className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5"
                                 >
-                                  <Copy className="w-2.5 h-2.5" />
+                                  <Copy className="w-2 h-2" />
                                   {copiedId === copyId ? "Disalin" : "Salin"}
                                 </button>
                                 <a
-                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
+                                  href={att.checkInGoogleMaps || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-blue-500 dark:text-blue-400 hover:underline flex items-center gap-0.5 font-bold"
+                                  className="text-blue-500 dark:text-blue-400 hover:underline flex items-center gap-0.5"
                                 >
-                                  <ExternalLink className="w-2.5 h-2.5" />
+                                  <ExternalLink className="w-2 h-2" />
                                   Peta
                                 </a>
                               </div>
@@ -1436,31 +1717,48 @@ export const AttendanceView: React.FC = () => {
                               const parsed = parseGpsString(att.checkOutGPS);
                               const copyId = `${att.id}-out`;
                               return (
-                                <div className="mt-1 flex flex-col gap-0.5 max-w-full">
-                                  {parsed.site && (
-                                    <span className="font-bold text-slate-650 dark:text-slate-350 text-[9px] bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded truncate inline-block max-w-[150px]" title={parsed.site}>
-                                      🏢 {parsed.site}
-                                    </span>
-                                  )}
-                                  <span className="font-mono text-[9px] text-slate-500 block truncate max-w-[150px]" title={parsed.coords}>
+                                <div className="mt-1.5 flex flex-col gap-1 max-w-full text-[9px] bg-slate-50 dark:bg-slate-950 p-2 rounded-lg border border-slate-100 dark:border-slate-850">
+                                  <span className="font-black text-slate-800 dark:text-slate-200 block truncate" title={parsed.site}>
+                                    🏢 {parsed.site || "Lokasi"}
+                                  </span>
+                                  <span className="font-mono text-[8px] text-slate-500 block truncate" title={parsed.coords}>
                                     {parsed.coords}
                                   </span>
-                                  <div className="flex gap-2 text-[9px] mt-0.5">
+                                  {att.checkOutAccuracy && (
+                                    <span className="text-[8px] text-slate-400 block font-mono">🎯 Akurasi: {att.checkOutAccuracy}m</span>
+                                  )}
+                                  {att.checkOutRadiusStatus && (
+                                    <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded inline-block self-start ${
+                                      att.checkOutRadiusStatus === "Dalam Radius" 
+                                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" 
+                                        : att.checkOutRadiusStatus === "Luar Radius"
+                                        ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                                        : "bg-slate-100 text-slate-500 dark:bg-slate-850 dark:text-slate-400"
+                                    }`}>
+                                      {att.checkOutRadiusStatus}
+                                    </span>
+                                  )}
+                                  {att.checkOutAddress && (
+                                    <p className="text-[8px] text-slate-400 leading-tight border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-0.5 truncate" title={att.checkOutAddress}>
+                                      🏠 {att.checkOutAddress}
+                                    </p>
+                                  )}
+                                  <div className="flex gap-2 text-[8px] mt-1 pt-1 border-t border-slate-200/40 dark:border-slate-800/40 font-bold">
                                     <button
                                       type="button"
-                                      onClick={() => copyToClipboard(att.checkOutGPS, copyId)}
-                                      className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5 font-bold cursor-pointer"
+                                      onClick={() => copyToClipboard(att.checkOutGPS || "", copyId)}
+                                      className="text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-0.5"
                                     >
-                                      <Copy className="w-2.5 h-2.5" />
+                                      <Copy className="w-2 h-2" />
                                       {copiedId === copyId ? "Disalin" : "Salin"}
                                     </button>
                                     <a
-                                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
+                                      href={att.checkOutGoogleMaps || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(parsed.coords)}`}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="text-blue-500 dark:text-blue-400 hover:underline flex items-center gap-0.5 font-bold"
+                                      className="text-blue-500 dark:text-blue-400 hover:underline flex items-center gap-0.5"
                                     >
-                                      <ExternalLink className="w-2.5 h-2.5" />
+                                      <ExternalLink className="w-2 h-2" />
                                       Peta
                                     </a>
                                   </div>

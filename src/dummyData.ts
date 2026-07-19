@@ -366,7 +366,7 @@ export const initialLeads: Lead[] = [
         id: "f-6-2",
         date: "2026-05-15T14:00:00Z",
         stage: 4,
-        note: "Survei langsung ke lokasi Arcadia Townhouse Sleman.",
+        note: "Survei langsung ke lokasi Arcadia Townhouse Cimahi.",
         status: "Respon Bagus",
         type: "visit",
         performedBy: "Adit Nugroho",
