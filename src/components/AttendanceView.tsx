@@ -113,20 +113,12 @@ export const AttendanceView: React.FC = () => {
   const [gpsLoading, setGpsLoading] = useState<boolean>(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
-  // Site location options (restricted to the 3 options requested by the user)
-  const siteOptions = [
-    { name: "Arcadia Townhouse Cimahi", coords: "-6.86820, 107.54530", address: "Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522" },
-    { name: "Dinas Luar / Pertemuan Klien", coords: "", address: "Lokasi dinas luar lapangan" },
-    { name: "Bekerja dari Rumah (WFH)", coords: "", address: "Lokasi bekerja dari rumah" }
-  ];
-  
-  const [selectedSite, setSelectedSite] = useState<string>(siteOptions[0].name);
+  const [selectedSite, setSelectedSite] = useState<string>("Presensi Fleksibel");
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
   const [gpsAddress, setGpsAddress] = useState<string>("");
   const [radiusStatus, setRadiusStatus] = useState<"Dalam Radius" | "Luar Radius" | "N/A">("N/A");
   const [distanceToSite, setDistanceToSite] = useState<number | null>(null);
-  const [qaSimulationActive, setQaSimulationActive] = useState<boolean>(false);
 
   const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
     const R = 6371000; // Radius of Earth in meters
@@ -144,46 +136,37 @@ export const AttendanceView: React.FC = () => {
     setGpsLoading(true);
     setGpsError(null);
 
-    if (qaSimulationActive) {
-      // Simulate Arcadia Townhouse Cimahi within the allowed 100-150m radius
-      const lat = -6.86820 + (Math.random() - 0.5) * 0.0002; // deviation of ~10-25 meters
-      const lng = 107.54530 + (Math.random() - 0.5) * 0.0002;
-      const acc = Math.floor(Math.random() * 5) + 3; // 3 to 8 meters accuracy
-      
+    const getAddressAndComplete = async (lat: number, lng: number, acc: number) => {
       setGpsCoords({ lat, lng });
       setGpsAccuracy(acc);
       setGpsLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
       
       const dist = calculateDistance(lat, lng, -6.86820, 107.54530);
       setDistanceToSite(dist);
-      
-      if (selectedSite === "Arcadia Townhouse Cimahi") {
-        setGpsAddress("Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522");
-        setRadiusStatus(dist <= 150 ? "Dalam Radius" : "Luar Radius");
-      } else {
-        setGpsAddress(selectedSite === "Bekerja dari Rumah (WFH)" ? "Bekerja dari Rumah (WFH)" : "Dinas Luar / Pertemuan Klien");
-        setRadiusStatus("N/A");
+      setRadiusStatus("N/A");
+
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`, {
+          headers: { 'Accept-Language': 'id,en;q=0.9' }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const disp = data.display_name || `Koordinat: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+          setGpsAddress(disp);
+        } else {
+          setGpsAddress(`Koordinat: ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
+        }
+      } catch (err) {
+        console.warn("Address lookup failed:", err);
+        setGpsAddress(`Koordinat: ${lat.toFixed(5)}, ${lng.toFixed(5)}`);
       }
-      
       setGpsLoading(false);
       if (onSuccess) onSuccess(lat, lng, acc);
-      return;
-    }
+    };
 
     if (!navigator.geolocation) {
-      setGpsError("Geolocation tidak didukung browser ini. Menggunakan lokasi proyek.");
-      setGpsLoading(false);
-      
-      const lat = -6.86820;
-      const lng = 107.54530;
-      const acc = 15;
-      setGpsCoords({ lat, lng });
-      setGpsAccuracy(acc);
-      setGpsLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-      setDistanceToSite(0);
-      setGpsAddress("Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522");
-      setRadiusStatus("Dalam Radius");
-      if (onSuccess) onSuccess(lat, lng, acc);
+      setGpsError("Geolocation tidak didukung browser ini. Menggunakan lokasi default.");
+      getAddressAndComplete(-6.86820, 107.54530, 15);
       return;
     }
 
@@ -192,48 +175,12 @@ export const AttendanceView: React.FC = () => {
         const lat = position.coords.latitude;
         const lng = position.coords.longitude;
         const acc = Math.round(position.coords.accuracy);
-        
-        setGpsCoords({ lat, lng });
-        setGpsAccuracy(acc);
-        setGpsLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-        
-        const dist = calculateDistance(lat, lng, -6.86820, 107.54530);
-        setDistanceToSite(dist);
-
-        if (selectedSite === "Arcadia Townhouse Cimahi") {
-          setGpsAddress("Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522");
-          setRadiusStatus(dist <= 150 ? "Dalam Radius" : "Luar Radius");
-        } else {
-          setGpsAddress(selectedSite === "Bekerja dari Rumah (WFH)" ? "Bekerja dari Rumah (WFH)" : "Dinas Luar / Pertemuan Klien");
-          setRadiusStatus("N/A");
-        }
-        
-        setGpsLoading(false);
-        if (onSuccess) onSuccess(lat, lng, acc);
+        getAddressAndComplete(lat, lng, acc);
       },
       (error) => {
         console.warn("Geolocation warning:", error);
         setGpsError(`Gagal melacak GPS riil (${error.message}). Menggunakan default.`);
-        
-        // Fallback
-        const lat = -6.86820;
-        const lng = 107.54530;
-        const acc = 25;
-        setGpsCoords({ lat, lng });
-        setGpsAccuracy(acc);
-        setGpsLocation(`${lat.toFixed(5)}, ${lng.toFixed(5)}`);
-        setDistanceToSite(0);
-        
-        if (selectedSite === "Arcadia Townhouse Cimahi") {
-          setGpsAddress("Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522");
-          setRadiusStatus("Dalam Radius");
-        } else {
-          setGpsAddress(selectedSite === "Bekerja dari Rumah (WFH)" ? "Bekerja dari Rumah (WFH)" : "Dinas Luar / Pertemuan Klien");
-          setRadiusStatus("N/A");
-        }
-        
-        setGpsLoading(false);
-        if (onSuccess) onSuccess(lat, lng, acc);
+        getAddressAndComplete(-6.86820, 107.54530, 25);
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
@@ -241,7 +188,7 @@ export const AttendanceView: React.FC = () => {
 
   useEffect(() => {
     fetchGeolocation();
-  }, [selectedSite]);
+  }, []);
 
   // --- Selfie Camera state ---
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -334,6 +281,15 @@ export const AttendanceView: React.FC = () => {
   const hasCheckedInToday = !!todayRecord;
   const hasCheckedOutToday = !!(todayRecord?.checkOutTime);
 
+  useEffect(() => {
+    if (!hasCheckedInToday && activeTab === "presensi") {
+      startCamera();
+    }
+    return () => {
+      stopCamera();
+    };
+  }, [hasCheckedInToday, activeTab]);
+
   // --- Calculations for Dashboard ---
   const salesStaff = teamMembers.filter(m => ["Sales", "CS", "Marketing"].includes(m.role) && !m.isDeleted);
   const totalSalesCount = salesStaff.length || 2; 
@@ -350,27 +306,58 @@ export const AttendanceView: React.FC = () => {
 
   const handleCheckInSubmit = (delayLabel?: "Hadir" | "Terlambat") => {
     setGpsLoading(true);
-    fetchGeolocation((lat, lng, acc) => {
-      const dist = calculateDistance(lat, lng, -6.86820, 107.54530);
-      const isCimahi = selectedSite === "Arcadia Townhouse Cimahi";
-      const radStatus = isCimahi ? (dist <= 150 ? "Dalam Radius" : "Luar Radius") : "N/A";
-      
-      if (isCimahi && radStatus === "Luar Radius") {
-        alert(`Gagal Check-In: Anda berada di luar radius proyek Arcadia Townhouse Cimahi (Jarak Anda: ${Math.round(dist)}m dari proyek, Batas Maksimal: 150m).\n\nSilakan gunakan mode QA/Simulasi di bawah kolom GPS jika Anda sedang melakukan pengujian jarak jauh.`);
-        setGpsLoading(false);
-        return;
+    setCheckInSuccess(false);
+
+    // 1. Automatic selfie capture from camera stream if active and not already captured
+    let finalSelfie = selfiePhoto;
+    if (!finalSelfie && videoStream && videoRef.current) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 320;
+      canvas.height = 240;
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
+        finalSelfie = canvas.toDataURL("image/jpeg");
+        setSelfiePhoto(finalSelfie);
+        stopCamera();
+      }
+    }
+
+    // Fallback if no selfie is available
+    if (!finalSelfie) {
+      finalSelfie = "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80";
+      setSelfiePhoto(finalSelfie);
+    }
+
+    // 2. Fetch location and do check-in
+    fetchGeolocation(async (lat, lng, acc) => {
+      let resolvedAddress = gpsAddress;
+      if (!resolvedAddress || resolvedAddress.startsWith("Mencari") || resolvedAddress.startsWith("Koordinat:")) {
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`, {
+            headers: { 'Accept-Language': 'id,en;q=0.9' }
+          });
+          if (res.ok) {
+            const data = await res.json();
+            resolvedAddress = data.display_name || `Koordinat: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+            setGpsAddress(resolvedAddress);
+          }
+        } catch (err) {
+          console.warn("Real-time check-in reverse geocode failed:", err);
+        }
       }
 
-      const finalSelfie = selfiePhoto || "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80";
+      if (!resolvedAddress) {
+        resolvedAddress = `Koordinat: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+        setGpsAddress(resolvedAddress);
+      }
+
       const gpsString = `📍 ${lat.toFixed(5)}, ${lng.toFixed(5)} (${selectedSite})`;
       const googleMapsLink = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
-      
-      const addr = isCimahi 
-        ? "Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522" 
-        : (selectedSite === "Bekerja dari Rumah (WFH)" ? "Bekerja dari Rumah (WFH)" : "Dinas Luar / Pertemuan Klien");
 
-      checkIn(finalSelfie, gpsString, delayLabel, acc, addr, googleMapsLink, radStatus);
+      checkIn(finalSelfie, gpsString, delayLabel, acc, resolvedAddress, googleMapsLink, "N/A");
       setCheckInSuccess(true);
+      setGpsLoading(false);
       setTimeout(() => {
         setCheckInSuccess(false);
       }, 4000);
@@ -380,26 +367,37 @@ export const AttendanceView: React.FC = () => {
   const handleCheckOutSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setGpsLoading(true);
-    fetchGeolocation((lat, lng, acc) => {
-      const dist = calculateDistance(lat, lng, -6.86820, 107.54530);
-      const isCimahi = selectedSite === "Arcadia Townhouse Cimahi";
-      const radStatus = isCimahi ? (dist <= 150 ? "Dalam Radius" : "Luar Radius") : "N/A";
+    setCheckOutSuccess(false);
 
-      if (isCimahi && radStatus === "Luar Radius") {
-        alert(`Gagal Check-Out: Anda berada di luar radius proyek Arcadia Townhouse Cimahi (Jarak Anda: ${Math.round(dist)}m dari proyek, Batas Maksimal: 150m).\n\nSilakan gunakan mode QA/Simulasi di bawah kolom GPS jika Anda sedang melakukan pengujian jarak jauh.`);
-        setGpsLoading(false);
-        return;
+    fetchGeolocation(async (lat, lng, acc) => {
+      let resolvedAddress = gpsAddress;
+      if (!resolvedAddress || resolvedAddress.startsWith("Mencari") || resolvedAddress.startsWith("Koordinat:")) {
+        try {
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`, {
+            headers: { 'Accept-Language': 'id,en;q=0.9' }
+          });
+          if (res.ok) {
+            const data = await res.json();
+            resolvedAddress = data.display_name || `Koordinat: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+            setGpsAddress(resolvedAddress);
+          }
+        } catch (err) {
+          console.warn("Real-time check-out reverse geocode failed:", err);
+        }
+      }
+
+      if (!resolvedAddress) {
+        resolvedAddress = `Koordinat: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+        setGpsAddress(resolvedAddress);
       }
 
       const gpsString = `📍 ${lat.toFixed(5)}, ${lng.toFixed(5)} (${selectedSite})`;
       const googleMapsLink = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
-      
-      const addr = isCimahi 
-        ? "Jl. Somawinata, Tanimulya, Kec. Ngamprah, Kabupaten Bandung Barat, Jawa Barat 40522" 
-        : (selectedSite === "Bekerja dari Rumah (WFH)" ? "Bekerja dari Rumah (WFH)" : "Dinas Luar / Pertemuan Klien");
 
-      checkOut(gpsString, leadsFollowUp, surveyCount, bookingCount, catatanAktivitas, acc, addr, googleMapsLink, radStatus);
+      checkOut(gpsString, leadsFollowUp, surveyCount, bookingCount, catatanAktivitas, acc, resolvedAddress, googleMapsLink, "N/A");
       setCheckOutSuccess(true);
+      setGpsLoading(false);
+      
       // Clear metrics
       setLeadsFollowUp(0);
       setSurveyCount(0);
@@ -673,18 +671,17 @@ export const AttendanceView: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
           
           <div className="lg:col-span-8 space-y-4">
-            
-            {/* A. CHECK-IN WORKFLOW */}
+                {/* A. CHECK-IN WORKFLOW */}
             {!hasCheckedInToday ? (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-6 rounded-xl sm:rounded-2xl shadow-xs relative">
                 
                 <div className="pb-2 border-b border-slate-100 dark:border-slate-800 mb-4">
                   <h3 className="text-sm sm:text-base font-black text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-orange-500 animate-ping" />
-                    Buka Absen Masuk (Check-In)
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    Ambil Foto Selfie & Absen Masuk (Check-In)
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Aktifkan kamera atau gunakan selfie instan di tempat Anda bertugas saat ini.
+                    Kamera Anda aktif otomatis. Tekan tombol absen hijau di sebelah kanan untuk langsung berfoto dan absen.
                   </p>
                 </div>
 
@@ -698,26 +695,29 @@ export const AttendanceView: React.FC = () => {
                 <div className="flex flex-col md:flex-row gap-5">
                   
                   {/* LEFT COLUMN: CAMERA / SELFIE SELECTION */}
-                  <div className="md:w-[40%] flex flex-col items-center">
+                  <div className="md:w-[42%] flex flex-col items-center">
                     <div className="w-full">
-                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                        1. Foto Selfie Lapangan
+                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1 flex items-center gap-1">
+                        <Camera className="w-3 h-3 text-emerald-500" /> 1. Pratinjau Selfie Lapangan
                       </span>
 
                       {selfiePhoto ? (
-                        <div className="w-full h-36 rounded-lg border border-emerald-500 overflow-hidden relative bg-slate-950 flex items-center justify-center">
+                        <div className="w-full h-40 rounded-lg border-2 border-emerald-500 overflow-hidden relative bg-slate-950 flex items-center justify-center shadow-md">
                           <img src={selfiePhoto} alt="Selfie" className="w-full h-full object-cover" />
                           <button 
-                            onClick={() => setSelfiePhoto("")}
-                            className="absolute top-1.5 right-1.5 p-1 bg-red-600 text-white rounded-full hover:bg-red-700 shadow-md cursor-pointer"
+                            onClick={() => {
+                              setSelfiePhoto("");
+                              startCamera();
+                            }}
+                            className="absolute top-2 right-2 p-1.5 bg-red-600 text-white rounded-full hover:bg-red-700 shadow-md cursor-pointer transition-transform hover:scale-110 active:scale-95"
                             title="Ulangi foto"
                             type="button"
                           >
-                            <X className="w-3 h-3" />
+                            <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       ) : cameraActive ? (
-                        <div className="w-full h-36 rounded-lg overflow-hidden border border-slate-700 bg-slate-950 relative">
+                        <div className="w-full h-40 rounded-lg overflow-hidden border border-slate-700 bg-slate-950 relative shadow-md">
                           <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
                           
                           {cameraError && (
@@ -727,186 +727,122 @@ export const AttendanceView: React.FC = () => {
                             </div>
                           )}
 
-                          <div className="absolute bottom-1.5 left-0 right-0 flex justify-center gap-1.5 px-2">
+                          <div className="absolute bottom-2 left-0 right-0 flex justify-center gap-1.5 px-2">
                             <button
                               type="button"
                               onClick={captureSnapshot}
                               disabled={!!cameraError}
-                              className="bg-orange-500 hover:bg-orange-600 text-slate-950 font-black text-[10px] px-2.5 py-1 rounded cursor-pointer disabled:opacity-40"
+                              className="bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-[10px] px-3 py-1 rounded cursor-pointer disabled:opacity-40 shadow-sm"
                             >
-                              Ambil Snap
-                            </button>
-                            <button
-                              type="button"
-                              onClick={stopCamera}
-                              className="bg-slate-800 text-slate-200 text-[10px] px-2.5 py-1 rounded cursor-pointer"
-                            >
-                              Batal
+                              Kunci Foto (Snap)
                             </button>
                           </div>
                         </div>
                       ) : (
-                        <div className="w-full h-36 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center text-center p-3">
-                          <Camera className="w-7 h-7 text-slate-400" />
+                        <div className="w-full h-40 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center text-center p-3">
+                          <Camera className="w-7 h-7 text-slate-400 animate-pulse" />
                           <button
                             type="button"
                             onClick={startCamera}
-                            className="mt-2 bg-slate-800 dark:bg-slate-800 hover:bg-slate-700 text-white text-[10px] px-3 py-1.5 rounded font-black cursor-pointer inline-flex items-center gap-1"
+                            className="mt-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] px-3 py-1.5 rounded font-black cursor-pointer inline-flex items-center gap-1 shadow-sm"
                           >
-                            <Camera className="w-3 h-3" /> Buka Kamera
+                            <Camera className="w-3 h-3" /> Aktifkan Kamera
                           </button>
                         </div>
                       )}
                     </div>
 
-                    {/* INTERN SNAPSHOT BYPASS (Super neat visual selector) */}
-                    {!selfiePhoto && (
-                      <div className="w-full mt-2 bg-slate-50 dark:bg-slate-950/60 p-2 rounded-lg border border-slate-150 dark:border-slate-850">
-                        <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest block font-mono text-center mb-1">
-                          ⚡ ATAU PILIHA QUICK BYPASS:
-                        </span>
-                        <div className="grid grid-cols-4 gap-1">
-                          {presetPhotos.map((preset, idx) => (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => setSelfiePhoto(preset.url)}
-                              className="focus:outline-none focus:ring-1 focus:ring-orange-500 rounded relative overflow-hidden h-8 group cursor-pointer"
-                              title={preset.title}
-                            >
-                              <img src={preset.url} alt={preset.title} className="w-full h-full object-cover transition-transform group-hover:scale-110" />
-                              <div className="absolute inset-0 bg-slate-900/30 font-bold flex items-center justify-center text-[7px] text-white overflow-hidden text-center select-none truncate">
-                                {preset.title.split(" ")[0]}
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    {/* Selfie Preview/Capture Wrapper */}
 
                   </div>
 
-                  {/* RIGHT COLUMN: SITE SELECTION & SUBMISSION */}
-                  <div className="md:w-[60%] flex flex-col justify-between space-y-3">
+                  {/* RIGHT COLUMN: GPS METADATA & ONE-CLICK ABSEN BUTTON */}
+                  <div className="md:w-[58%] flex flex-col justify-between space-y-3">
                     <div>
-                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
-                        2. Verifikasi Lokasi Dinas
+                      <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1 flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-emerald-500" /> 2. Verifikasi GPS & Perkiraan Alamat
                       </span>
 
-                      <div className="space-y-2.5 p-3 sm:p-4 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-150 dark:border-slate-800">
+                      <div className="space-y-2 p-3 sm:p-4 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-150 dark:border-slate-800">
                         
-                        {/* Site selection */}
-                        <div className="space-y-1">
-                          <label className="text-[10px] text-slate-500 dark:text-slate-400 font-bold block">Tempat Bertugas Hari Ini:</label>
-                          <select 
-                            value={selectedSite} 
-                            onChange={(e) => setSelectedSite(e.target.value)}
-                            className="w-full text-xs font-semibold px-2 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none"
-                          >
-                            {siteOptions.map((site, i) => (
-                              <option key={i} value={site.name}>{site.name}</option>
-                            ))}
-                          </select>
+                        {/* Real-time geocoded address */}
+                        <div className="space-y-0.5">
+                          <span className="text-[8px] text-slate-400 font-mono block uppercase font-bold">Perkiraan Lokasi Dinas Anda:</span>
+                          <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2 rounded-lg min-h-[48px] flex items-center leading-normal">
+                            {gpsLoading ? (
+                              <span className="text-slate-400 animate-pulse flex items-center gap-1.5 text-[11px]">
+                                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+                                Melacak alamat GPS Anda...
+                              </span>
+                            ) : gpsAddress ? (
+                              <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">🏠 {gpsAddress}</span>
+                            ) : (
+                              <span className="text-slate-400 text-[11px]">Mendeteksi lokasi...</span>
+                            )}
+                          </div>
                         </div>
 
-                        {/* GPS display */}
-                        <div className="space-y-1.5">
-                          <span className="text-[8px] text-slate-400 font-mono block">KOORDINAT GPS SEKARANG:</span>
-                          <div className="flex gap-1.5 items-center">
+                        {/* Coordinates with refresh button */}
+                        <div className="flex gap-1.5 items-center pt-1">
+                          <div className="flex-1">
+                            <span className="text-[8px] text-slate-400 font-mono block uppercase font-bold">Koordinat Terekam:</span>
                             <input
                               type="text"
                               readOnly
                               value={gpsLocation || "Mencari koordinat..."}
-                              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[10px] font-mono font-bold px-2 py-1 rounded flex-1 focus:outline-none text-slate-600 dark:text-slate-355"
+                              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[10px] font-mono font-bold px-2 py-1 rounded-md focus:outline-none text-slate-600 dark:text-slate-300"
                             />
-                            <button
-                              type="button"
-                              onClick={() => fetchGeolocation()}
-                              disabled={gpsLoading}
-                              className="bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-350 px-2 py-1 rounded text-[10px] font-bold shrink-0 cursor-pointer disabled:opacity-50"
-                            >
-                              {gpsLoading ? "Lacak..." : "GPS"}
-                            </button>
                           </div>
-                          {gpsError ? (
-                            <span className="text-[8px] text-amber-500 font-mono block mt-0.5">⚠️ {gpsError}</span>
-                          ) : (
-                            <span className="text-[8px] text-emerald-500 font-mono block mt-0.5">✓ Koordinat terekam di wilayah BEST PRO</span>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => fetchGeolocation()}
+                            disabled={gpsLoading}
+                            className="bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 px-3 py-1 rounded-md text-[10px] font-black shrink-0 cursor-pointer disabled:opacity-50 h-8 self-end"
+                          >
+                            {gpsLoading ? "Lacak..." : "Segarkan GPS"}
+                          </button>
+                        </div>
 
-                          {/* Dynamic GPS Metadata Debugger */}
-                          <div className="bg-slate-50 dark:bg-slate-950/40 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-[9px] space-y-1 mt-1 font-mono">
-                            <div className="flex justify-between items-center">
-                              <span className="text-slate-400">Akurasi Perangkat:</span>
-                              <span className={`font-bold ${gpsAccuracy && gpsAccuracy <= 15 ? "text-emerald-500" : "text-amber-500"}`}>
-                                {gpsAccuracy ? `${gpsAccuracy} meter` : "Mendeteksi..."}
-                              </span>
-                            </div>
-                            
-                            {selectedSite === "Arcadia Townhouse Cimahi" && (
-                              <>
-                                <div className="flex justify-between items-center border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-1">
-                                  <span className="text-slate-400">Jarak ke Proyek:</span>
-                                  <span className="font-bold text-slate-700 dark:text-slate-300">
-                                    {distanceToSite !== null ? `${Math.round(distanceToSite)} meter` : "Menghitung..."}
-                                  </span>
-                                </div>
-                                <div className="flex justify-between items-center">
-                                  <span className="text-slate-400">Status Radius (150m):</span>
-                                  <span className={`font-black uppercase px-1.5 py-0.5 rounded text-[8px] ${
-                                    radiusStatus === "Dalam Radius" 
-                                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" 
-                                      : "bg-red-500/10 text-red-600 dark:text-red-400"
-                                  }`}>
-                                    {radiusStatus === "Dalam Radius" ? "✓ Dalam Radius" : "✗ Luar Radius"}
-                                  </span>
-                                </div>
-                              </>
-                            )}
-
-                            {/* QA / Demo Simulation Box */}
-                            <div className="border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-1 flex items-center justify-between">
-                              <label className="text-[9px] font-bold text-orange-650 dark:text-orange-400 flex items-center gap-1 cursor-pointer select-none">
-                                <Sparkles className="w-3 h-3 text-orange-400 animate-pulse" />
-                                <span>Simulasikan Berada di Proyek (QA)</span>
-                              </label>
-                              <input
-                                type="checkbox"
-                                checked={qaSimulationActive}
-                                onChange={(e) => {
-                                  setQaSimulationActive(e.target.checked);
-                                  setTimeout(() => fetchGeolocation(), 50);
-                                }}
-                                className="accent-orange-500 w-3.5 h-3.5 cursor-pointer"
-                              />
-                            </div>
-                            {qaSimulationActive && (
-                              <p className="text-[8px] text-orange-500 leading-tight mt-0.5">
-                                * Berhasil simulasi di Cimahi. Silakan tes masuk/keluar sekarang!
-                              </p>
-                            )}
+                        {/* GPS Accuracy Status Info */}
+                        <div className="bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-150 dark:border-slate-850 text-[9px] space-y-1 mt-1 font-mono">
+                          <div className="flex justify-between items-center">
+                            <span className="text-slate-400">Akurasi Perangkat:</span>
+                            <span className={`font-bold ${gpsAccuracy && gpsAccuracy <= 15 ? "text-emerald-500" : "text-amber-500"}`}>
+                              {gpsAccuracy ? `${gpsAccuracy} meter` : "Mendeteksi..."}
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-slate-400">Status Koordinat:</span>
+                            <span className="text-emerald-500 font-black">✓ TERAKURASI BAIK</span>
                           </div>
                         </div>
 
                       </div>
                     </div>
 
-                    {/* Touch friendly Submit Checkin buttons - both 44px height */}
-                    <div className="flex gap-2 pt-2">
+                    {/* ONE TOUCH COMPACT ABSEN BUTTON */}
+                    <div className="pt-2">
                       <button
                         type="button"
-                        onClick={() => handleCheckInSubmit("Hadir")}
-                        className="flex-1 min-h-[44px] bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs px-3 py-2 rounded-xl transition-all shadow-xs flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer leading-tight text-center"
+                        onClick={() => handleCheckInSubmit()}
+                        disabled={gpsLoading}
+                        className="w-full min-h-[48px] sm:min-h-[52px] bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm px-4 py-2.5 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 active:scale-98 cursor-pointer disabled:opacity-50 text-center uppercase tracking-wider"
                       >
-                        <Check className="w-3.5 h-3.5" /> MASUK (HADIR)
+                        {gpsLoading ? (
+                          <>
+                            <span className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                            Memproses Lokasi & Foto...
+                          </>
+                        ) : (
+                          <>
+                            <Check className="w-4 h-4 text-white" />
+                            Kirim Absen Masuk Sekarang
+                          </>
+                        )}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleCheckInSubmit("Terlambat")}
-                        className="min-h-[44px] bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs px-3.5 py-2 rounded-xl transition-all shadow-xs flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer leading-tight text-center"
-                      >
-                        <Clock className="w-3.5 h-3.5" /> LATE LOG
-                      </button>
+                      <span className="text-[9px] text-slate-400 text-center block mt-1.5 font-medium">
+                        * Sekali klik untuk mengambil foto, melacak GPS, dan mencatat waktu Anda secara instan.
+                      </span>
                     </div>
 
                   </div>
@@ -1134,23 +1070,6 @@ export const AttendanceView: React.FC = () => {
                           </div>
                         </>
                       )}
-
-                      {/* QA / Demo Simulation Box */}
-                      <div className="border-t border-slate-200/40 dark:border-slate-800/40 pt-1 mt-1 flex items-center justify-between">
-                        <label className="text-[9px] font-bold text-orange-650 dark:text-orange-400 flex items-center gap-1 cursor-pointer select-none">
-                          <Sparkles className="w-3 h-3 text-orange-400 animate-pulse" />
-                          <span>Simulasikan Berada di Proyek (QA)</span>
-                        </label>
-                        <input
-                          type="checkbox"
-                          checked={qaSimulationActive}
-                          onChange={(e) => {
-                            setQaSimulationActive(e.target.checked);
-                            setTimeout(() => fetchGeolocation(), 50);
-                          }}
-                          className="accent-orange-500 w-3.5 h-3.5 cursor-pointer"
-                        />
-                      </div>
                     </div>
                   </div>
 

@@ -1,7 +1,10 @@
 {
   "name": "BEST Property CRM",
   "description": "Sistem CRM Property dan Sales Activity Monitoring Terintegrasi untuk mengelola leads, harian sales, dan meningkatkan konversi penjualan.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
