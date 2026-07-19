@@ -110,7 +110,23 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [showCostConfig, setShowCostConfig] = useState<boolean>(false);
 
   // New states for real ad metrics tracking & KPI management
-  const [adSubTab, setAdSubTab] = useState<"crm-auto" | "riil-ads" | "input-form">("riil-ads");
+  const [adSubTab, setAdSubTab] = useState<"crm-auto" | "riil-ads" | "input-form" | "roi-calculator">("riil-ads");
+  
+  // Interactive ROI & What-If Analyzer local states
+  const [calcSpend, setCalcSpend] = useState<number>(15000000); // Rp 15,000,000 default spend
+  const [calcCpl, setCalcCpl] = useState<number>(45000); // Rp 45,000 default target CPL
+  const [calcCps, setCalcCps] = useState<number>(250000); // Rp 250,000 default target CPS (Cost per Survey)
+  const [calcCpa, setCalcCpa] = useState<number>(750000); // Rp 750,000 default target CPA (Cost per Closing)
+  const [calcPropertyPrice, setCalcPropertyPrice] = useState<number>(700000000); // Rp 700,000,000 average property price
+
+  // Interactive Trend Chart Toggles
+  const [chartShowCpl, setChartShowCpl] = useState<boolean>(true);
+  const [chartShowCps, setChartShowCps] = useState<boolean>(true);
+  const [chartShowCpa, setChartShowCpa] = useState<boolean>(true);
+
+  // Lead Source Efficiency Table Drill-down selection
+  const [drillDownSource, setDrillDownSource] = useState<string | null>(null);
+  
   const [formPlatform, setFormPlatform] = useState("Meta Ads");
   const [formDate, setFormDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [formSpend, setFormSpend] = useState<number>(0);
@@ -932,6 +948,16 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   >
                     📊 Estimasi CRM
                   </button>
+                  <button
+                    onClick={() => setAdSubTab("roi-calculator")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all whitespace-nowrap cursor-pointer ${
+                      adSubTab === "roi-calculator"
+                        ? "bg-white dark:bg-slate-850 text-blue-600 dark:text-blue-400 shadow-xs"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    🧮 Kalkulator ROI & Analisa CPL-CPA-CPS
+                  </button>
                 </div>
               </div>
 
@@ -1201,26 +1227,70 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   {/* Trends Visualization Chart */}
                   {sortedChartData.length > 0 && (
                     <div className="bg-slate-50 dark:bg-slate-950/20 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-                      <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-4 text-center">
-                        Grafik Tren Real Cost Per Lead (CPL) Vs Target KPI Iklan (Rp)
-                      </h5>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                        <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider text-center sm:text-left">
+                          Grafik Tren Riil vs Batas KPI (CPL, CPS, CPA)
+                        </h5>
+                        <div className="flex flex-wrap items-center justify-center gap-3">
+                          <label className="flex items-center gap-1.5 text-[10px] text-slate-600 dark:text-slate-300 font-bold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={chartShowCpl}
+                              onChange={(e) => setChartShowCpl(e.target.checked)}
+                              className="rounded border-slate-300 dark:border-slate-700 text-blue-500 focus:ring-blue-500"
+                            />
+                            <span>CPL (Target Rp {(adKpiTargets?.cpl || 45000).toLocaleString("id-ID")})</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 text-[10px] text-slate-600 dark:text-slate-300 font-bold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={chartShowCps}
+                              onChange={(e) => setChartShowCps(e.target.checked)}
+                              className="rounded border-slate-300 dark:border-slate-700 text-emerald-500 focus:ring-emerald-500"
+                            />
+                            <span>CPS (Target Rp {(adKpiTargets?.cps || 300000).toLocaleString("id-ID")})</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 text-[10px] text-slate-600 dark:text-slate-300 font-bold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={chartShowCpa}
+                              onChange={(e) => setChartShowCpa(e.target.checked)}
+                              className="rounded border-slate-300 dark:border-slate-700 text-purple-500 focus:ring-purple-500"
+                            />
+                            <span>CPA (Target Rp {(adKpiTargets?.cpa || 500000).toLocaleString("id-ID")})</span>
+                          </label>
+                        </div>
+                      </div>
+
                       <div className="h-64">
                         <ResponsiveContainer width="100%" height="100%">
-                          <AreaChart data={sortedChartData}>
-                            <defs>
-                              <linearGradient id="colorCpl" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.2}/>
-                                <stop offset="95%" stopColor="#3B82F6" stopOpacity={0}/>
-                              </linearGradient>
-                            </defs>
+                          <LineChart data={sortedChartData}>
                             <CartesianGrid strokeDasharray="3 3" opacity={0.1} />
                             <XAxis dataKey="date" tick={{ fontSize: 9 }} />
                             <YAxis tick={{ fontSize: 9 }} />
                             <Tooltip formatter={(value) => [`Rp ${Number(value).toLocaleString("id-ID")}`]} />
                             <Legend />
-                            <Area type="monotone" dataKey="cpl" name="CPL Riil (Rp)" stroke="#3B82F6" strokeWidth={2.5} fillOpacity={1} fill="url(#colorCpl)" />
-                            <Line type="monotone" dataKey={() => adKpiTargets?.cpl || 45000} name="Batas CPL Target KPI" stroke="#EF4444" strokeDasharray="5 5" strokeWidth={1.5} />
-                          </AreaChart>
+                            {chartShowCpl && (
+                              <Line type="monotone" dataKey="cpl" name="CPL Riil (Rp)" stroke="#3B82F6" strokeWidth={2.5} activeDot={{ r: 6 }} />
+                            )}
+                            {chartShowCpl && (
+                              <Line type="monotone" dataKey={() => adKpiTargets?.cpl || 45000} name="Batas CPL Target KPI" stroke="#EF4444" strokeDasharray="5 5" strokeWidth={1} dot={false} />
+                            )}
+                            
+                            {chartShowCps && (
+                              <Line type="monotone" dataKey="cps" name="CPS Riil (Rp)" stroke="#10B981" strokeWidth={2.5} activeDot={{ r: 6 }} />
+                            )}
+                            {chartShowCps && (
+                              <Line type="monotone" dataKey={() => adKpiTargets?.cps || 300000} name="Batas CPS Target KPI" stroke="#F59E0B" strokeDasharray="5 5" strokeWidth={1} dot={false} />
+                            )}
+
+                            {chartShowCpa && (
+                              <Line type="monotone" dataKey="cpa" name="CPA Riil (Rp)" stroke="#8B5CF6" strokeWidth={2.5} activeDot={{ r: 6 }} />
+                            )}
+                            {chartShowCpa && (
+                              <Line type="monotone" dataKey={() => adKpiTargets?.cpa || 500000} name="Batas CPA Target KPI" stroke="#EC4899" strokeDasharray="5 5" strokeWidth={1} dot={false} />
+                            )}
+                          </LineChart>
                         </ResponsiveContainer>
                       </div>
                     </div>
@@ -1384,6 +1454,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               const isCpsOk = (item.cps || 0) <= (adKpiTargets?.cps || 300000);
                               const isCpaOk = item.cpa <= (adKpiTargets?.cpa || 500000);
 
+                              const targetCpl = adKpiTargets?.cpl || 45000;
+                              const cplDev = Math.round(((item.cpl - targetCpl) / targetCpl) * 100);
+                              
+                              const targetCps = adKpiTargets?.cps || 300000;
+                              const cpsDev = Math.round((((item.cps || 0) - targetCps) / targetCps) * 100);
+
+                              const targetCpa = adKpiTargets?.cpa || 500000;
+                              const cpaDev = Math.round(((item.cpa - targetCpa) / targetCpa) * 100);
+
                               return (
                                 <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/40 transition-colors">
                                   <td className="py-3 px-4">
@@ -1420,33 +1499,60 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                   </td>
                                   <td className="py-3 px-4 text-center font-mono">
                                     <div className="text-slate-800 dark:text-slate-200 text-[11px] font-bold">{item.leads || 0} leads</div>
-                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold mt-1 inline-block ${
-                                      isCplOk
-                                        ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400"
-                                        : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400"
-                                    }`}>
-                                      CPL: Rp {item.cpl.toLocaleString("id-ID")}
-                                    </span>
+                                    <div className="flex flex-col items-center mt-1">
+                                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold inline-block ${
+                                        isCplOk
+                                          ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400"
+                                          : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400"
+                                      }`}>
+                                        CPL: Rp {item.cpl.toLocaleString("id-ID")}
+                                      </span>
+                                      <span className={`text-[8.5px] font-black mt-0.5 px-1 rounded ${
+                                        cplDev > 0 
+                                          ? "text-rose-600 dark:text-rose-400 bg-rose-500/10" 
+                                          : "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                      }`}>
+                                        {cplDev > 0 ? `+${cplDev}% Over` : `${cplDev}% Off`}
+                                      </span>
+                                    </div>
                                   </td>
                                   <td className="py-3 px-4 text-center font-mono">
                                     <div className="text-slate-800 dark:text-slate-200 text-[11px] font-bold">{item.surveys || 0} survei</div>
-                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold mt-1 inline-block ${
-                                      isCpsOk
-                                        ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400"
-                                        : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400"
-                                    }`}>
-                                      CPS: Rp {(item.cps || 0).toLocaleString("id-ID")}
-                                    </span>
+                                    <div className="flex flex-col items-center mt-1">
+                                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold inline-block ${
+                                        isCpsOk
+                                          ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400"
+                                          : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400"
+                                      }`}>
+                                        CPS: Rp {(item.cps || 0).toLocaleString("id-ID")}
+                                      </span>
+                                      <span className={`text-[8.5px] font-black mt-0.5 px-1 rounded ${
+                                        cpsDev > 0 
+                                          ? "text-rose-600 dark:text-rose-400 bg-rose-500/10" 
+                                          : "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                      }`}>
+                                        {cpsDev > 0 ? `+${cpsDev}% Over` : `${cpsDev}% Off`}
+                                      </span>
+                                    </div>
                                   </td>
                                   <td className="py-3 px-4 text-center font-mono">
                                     <div className="text-slate-800 dark:text-slate-200 text-[11px] font-bold">{item.closings || 0} closing</div>
-                                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold mt-1 inline-block ${
-                                      isCpaOk
-                                        ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-450"
-                                        : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-455"
-                                    }`}>
-                                      CPA: Rp {item.cpa.toLocaleString("id-ID")}
-                                    </span>
+                                    <div className="flex flex-col items-center mt-1">
+                                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold inline-block ${
+                                        isCpaOk
+                                          ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-450"
+                                          : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-455"
+                                      }`}>
+                                        CPA: Rp {item.cpa.toLocaleString("id-ID")}
+                                      </span>
+                                      <span className={`text-[8.5px] font-black mt-0.5 px-1 rounded ${
+                                        cpaDev > 0 
+                                          ? "text-rose-600 dark:text-rose-400 bg-rose-500/10" 
+                                          : "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                      }`}>
+                                        {cpaDev > 0 ? `+${cpaDev}% Over` : `${cpaDev}% Off`}
+                                      </span>
+                                    </div>
                                   </td>
                                   <td className="py-3 px-4 text-center text-[10px] text-slate-500 font-medium">
                                     {item.inputtedByName}
@@ -2031,29 +2137,146 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                           {leadSourceEfficiency.map((row, index) => {
                             const badgeBg = index === 0 ? "bg-yellow-500 text-white" : index === 1 ? "bg-slate-350 text-slate-800" : "bg-orange-600 text-white";
                             return (
-                              <tr key={row.sumber} className="hover:bg-slate-50 dark:hover:bg-slate-850/40 transition-colors">
-                                <td className="py-3 px-4">
-                                  <span className={`px-2 py-0.5 font-mono text-[9px] font-black rounded ${index < 3 ? badgeBg : "bg-slate-100 dark:bg-slate-800 text-slate-400"}`}>
-                                    RANK {index + 1}
-                                  </span>
-                                </td>
-                                <td className="py-3 px-4 font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: COLORS[index % COLORS.length] }}></span>
-                                  <span>{row.sumber}</span>
-                                </td>
-                                <td className="py-3 px-4 text-center font-mono">{row.leads} prospek</td>
-                                <td className="py-3 px-4 text-center font-mono font-bold text-slate-900 dark:text-slate-250">{row.dealWon} unit</td>
-                                <td className="py-3 px-4 text-center">
-                                  <div className="flex items-center justify-center gap-2">
-                                    <span className="font-mono font-black text-emerald-600 dark:text-emerald-400">{row.rate}%</span>
-                                    <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                                      <div className="h-full bg-emerald-500" style={{ width: `${row.rate}%` }} />
+                              <React.Fragment key={row.sumber}>
+                                <tr 
+                                  onClick={() => setDrillDownSource(drillDownSource === row.sumber ? null : row.sumber)}
+                                  className="hover:bg-slate-50 dark:hover:bg-slate-850/45 transition-colors cursor-pointer"
+                                >
+                                  <td className="py-3 px-4">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className={`px-2 py-0.5 font-mono text-[9px] font-black rounded ${index < 3 ? badgeBg : "bg-slate-100 dark:bg-slate-800 text-slate-400"}`}>
+                                        RANK {index + 1}
+                                      </span>
+                                      <span className="text-[10px] text-blue-500 font-extrabold">
+                                        {drillDownSource === row.sumber ? "▼ Detail" : "▶ Detail"}
+                                      </span>
                                     </div>
-                                  </div>
-                                </td>
-                                <td className="py-3 px-4 text-center font-mono text-slate-600 dark:text-slate-350">{formatIDR(row.spend)}</td>
-                                <td className="py-3 px-4 text-center font-mono font-black text-blue-600 dark:text-blue-400">{formatIDR(row.cpc)}</td>
-                              </tr>
+                                  </td>
+                                  <td className="py-3 px-4 font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: COLORS[index % COLORS.length] }}></span>
+                                    <span>{row.sumber}</span>
+                                  </td>
+                                  <td className="py-3 px-4 text-center font-mono">{row.leads} prospek</td>
+                                  <td className="py-3 px-4 text-center font-mono font-bold text-slate-900 dark:text-slate-250">{row.dealWon} unit</td>
+                                  <td className="py-3 px-4 text-center">
+                                    <div className="flex items-center justify-center gap-2">
+                                      <span className="font-mono font-black text-emerald-600 dark:text-emerald-400">{row.rate}%</span>
+                                      <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                                        <div className="h-full bg-emerald-500" style={{ width: `${row.rate}%` }} />
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-4 text-center font-mono text-slate-600 dark:text-slate-350">{formatIDR(row.spend)}</td>
+                                  <td className="py-3 px-4 text-center font-mono font-black text-blue-600 dark:text-blue-400">{formatIDR(row.cpc)}</td>
+                                </tr>
+
+                                {drillDownSource === row.sumber && (
+                                  <tr className="bg-slate-50/50 dark:bg-slate-950/10">
+                                    <td colSpan={7} className="p-4 border-l-2 border-blue-500">
+                                      <div className="space-y-4 animate-fade-in">
+                                        <div className="flex items-center justify-between">
+                                          <h6 className="text-[10px] font-black uppercase text-blue-600 dark:text-blue-400 tracking-wider">
+                                            Drill-down Performa Kampanye untuk Saluran: {row.sumber}
+                                          </h6>
+                                          <span className="text-[9px] text-slate-400 font-bold">Menampilkan Prospek Aktif & Kampanye Terkait</span>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                          {/* Section A: Leads & Project breakdown under this source */}
+                                          <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 rounded-xl p-3">
+                                            <span className="text-[10px] text-slate-400 font-extrabold uppercase tracking-wider block mb-2">Breakdown Minat Proyek</span>
+                                            {(() => {
+                                              const sourceLeads = filteredLeads.filter(l => (l.sumberLeads || "Lain-lain") === row.sumber);
+                                              const projectCounts: Record<string, number> = {};
+                                              sourceLeads.forEach(l => {
+                                                const proj = l.namaProyek || "Belum Ditentukan";
+                                                projectCounts[proj] = (projectCounts[proj] || 0) + 1;
+                                              });
+
+                                              const sortedProjects = Object.entries(projectCounts).sort((a, b) => b[1] - a[1]);
+
+                                              if (sortedProjects.length === 0) {
+                                                return <div className="text-[10px] text-slate-400 italic py-2">Tidak ada data minat proyek untuk saluran ini.</div>;
+                                              }
+
+                                              return (
+                                                <div className="space-y-1.5">
+                                                  {sortedProjects.map(([proj, count]) => {
+                                                    const pct = sourceLeads.length > 0 ? Math.round((count / sourceLeads.length) * 100) : 0;
+                                                    return (
+                                                      <div key={proj} className="flex items-center justify-between text-[11px]">
+                                                        <span className="text-slate-600 dark:text-slate-350 font-bold">{proj}</span>
+                                                        <div className="flex items-center gap-2">
+                                                          <span className="font-mono text-slate-400">{count} leads</span>
+                                                          <span className="font-mono text-slate-800 dark:text-slate-200 font-bold bg-slate-100 dark:bg-slate-800 px-1 rounded">{pct}%</span>
+                                                        </div>
+                                                      </div>
+                                                    );
+                                                  })}
+                                                </div>
+                                              );
+                                            })()}
+                                          </div>
+
+                                          {/* Section B: Campaign & AdMetrics breakdown for this platform */}
+                                          <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 rounded-xl p-3">
+                                            <span className="text-[10px] text-slate-400 font-extrabold uppercase tracking-wider block mb-2">Kampanye Iklan Terkait</span>
+                                            {(() => {
+                                              // Find marketing campaigns belonging to this platform source
+                                              const relatedMetrics = (adMetrics || []).filter(m => 
+                                                m.platform.toLowerCase().includes(row.sumber.toLowerCase()) || 
+                                                row.sumber.toLowerCase().includes(m.platform.toLowerCase())
+                                              );
+
+                                              if (relatedMetrics.length === 0) {
+                                                return (
+                                                  <div className="space-y-1">
+                                                    <div className="text-[10px] text-slate-450 font-semibold">Tipe: Non-Paid / Organik</div>
+                                                    <div className="text-[10px] text-slate-400 italic">Saluran ini beroperasi secara organik, tidak membutuhkan kampanye berbayar Meta/Hunter.</div>
+                                                  </div>
+                                                );
+                                              }
+
+                                              // Group related metrics by campaign name
+                                              const campaignGroups: Record<string, { spend: number, leads: number, closings: number }> = {};
+                                              relatedMetrics.forEach(m => {
+                                                const name = m.campaignName || "General Campaign";
+                                                if (!campaignGroups[name]) {
+                                                  campaignGroups[name] = { spend: 0, leads: 0, closings: 0 };
+                                                }
+                                                campaignGroups[name].spend += m.spend;
+                                                campaignGroups[name].leads += m.leads;
+                                                campaignGroups[name].closings += m.closings;
+                                              });
+
+                                              return (
+                                                <div className="space-y-2">
+                                                  {Object.entries(campaignGroups).map(([campName, stats]) => {
+                                                    const cpl = stats.leads > 0 ? Math.round(stats.spend / stats.leads) : 0;
+                                                    return (
+                                                      <div key={campName} className="border-b border-slate-100 dark:border-slate-800 pb-1.5 last:border-0 last:pb-0">
+                                                        <div className="text-[11px] font-bold text-slate-800 dark:text-slate-200 flex justify-between">
+                                                          <span className="line-clamp-1">{campName}</span>
+                                                          <span className="font-mono text-blue-650 dark:text-blue-400 font-black">{formatIDR(stats.spend)}</span>
+                                                        </div>
+                                                        <div className="flex items-center justify-between text-[9.5px] text-slate-400 mt-0.5">
+                                                          <span>Leads: <strong className="text-slate-600 dark:text-slate-350">{stats.leads}</strong></span>
+                                                          <span>CPL: <strong className="text-slate-600 dark:text-slate-350">{cpl > 0 ? formatIDR(cpl) : "-"}</strong></span>
+                                                          <span>Closing: <strong className="text-emerald-600 font-bold">{stats.closings} units</strong></span>
+                                                        </div>
+                                                      </div>
+                                                    );
+                                                  })}
+                                                </div>
+                                              );
+                                            })()}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
                             );
                           })}
                         </tbody>
@@ -2061,6 +2284,209 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     </div>
                     <div className="p-3 bg-slate-50/80 dark:bg-slate-950/20 border-t border-slate-100 dark:border-slate-800 text-[10.5px] text-slate-500 dark:text-slate-400 italic">
                       <strong>* Estimasi Biaya:</strong> Nominal pengeluaran di atas merupakan estimasi biaya operasional standar industri dan bukan tagihan iklan riil.
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {adSubTab === "roi-calculator" && (
+                <div className="space-y-6 animate-fade-in bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xs">
+                  <div className="flex items-center gap-2 pb-4 border-b border-slate-100 dark:border-slate-800">
+                    <Calculator className="w-5 h-5 text-blue-600" />
+                    <div>
+                      <h4 className="text-sm font-black uppercase text-slate-800 dark:text-slate-100 tracking-wider">Kalkulator ROI & Analisis Profitabilitas Saluran</h4>
+                      <p className="text-[10px] text-slate-450 mt-0.5">Simulasikan pengeluaran iklan, proyeksi harga jual, komisi, dan rasio konversi untuk melihat proyeksi ROI Pemasaran Real-Estate Anda.</p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-2">
+                    {/* Left Inputs Column */}
+                    <div className="lg:col-span-5 space-y-4">
+                      <span className="text-[10px] font-black uppercase text-slate-455 tracking-wider block">1. Variabel Pengeluaran & Harga Proyek</span>
+
+                      {/* Spend */}
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] text-slate-500 uppercase font-black tracking-wider block">Anggaran Iklan (Spend)</label>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                          <input
+                            type="number"
+                            value={calcSpend}
+                            onChange={(e) => setCalcSpend(Math.max(0, parseInt(e.target.value) || 0))}
+                            className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold focus:ring-1 focus:ring-blue-500 font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Property Price */}
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] text-slate-500 uppercase font-black tracking-wider block">Harga Unit Properti Rata-Rata</label>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                          <input
+                            type="number"
+                            value={calcPropertyPrice}
+                            onChange={(e) => setCalcPropertyPrice(Math.max(0, parseInt(e.target.value) || 0))}
+                            className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold focus:ring-1 focus:ring-blue-500 font-mono"
+                          />
+                        </div>
+                        <span className="text-[9px] text-slate-400 block">Digunakan untuk menghitung estimasi nilai Revenue Omset Penjualan</span>
+                      </div>
+
+                      <span className="text-[10px] font-black uppercase text-slate-455 tracking-wider block pt-2">2. Simulasi Target Biaya Akuisisi (CPL, CPS, CPA)</span>
+
+                      {/* CPL */}
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] text-slate-500 uppercase font-black tracking-wider block">Simulasi Cost Per Lead (CPL)</label>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                          <input
+                            type="number"
+                            value={calcCpl}
+                            onChange={(e) => setCalcCpl(Math.max(100, parseInt(e.target.value) || 0))}
+                            className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold focus:ring-1 focus:ring-blue-500 font-mono"
+                          />
+                        </div>
+                        <div className="flex justify-between text-[9px] text-slate-400">
+                          <span>Target KPI: {formatIDR(adKpiTargets?.cpl || 45000)}</span>
+                          <span>Proyeksi: {Math.round(calcSpend / calcCpl)} leads didapat</span>
+                        </div>
+                      </div>
+
+                      {/* CPS */}
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] text-slate-500 uppercase font-black tracking-wider block">Simulasi Cost Per Survey (CPS)</label>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                          <input
+                            type="number"
+                            value={calcCps}
+                            onChange={(e) => setCalcCps(Math.max(100, parseInt(e.target.value) || 0))}
+                            className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold focus:ring-1 focus:ring-blue-500 font-mono"
+                          />
+                        </div>
+                        <div className="flex justify-between text-[9px] text-slate-400">
+                          <span>Target KPI: {formatIDR(adKpiTargets?.cps || 300000)}</span>
+                          <span>Proyeksi: {Math.round(calcSpend / calcCps)} kunjungan survei</span>
+                        </div>
+                      </div>
+
+                      {/* CPA */}
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] text-slate-500 uppercase font-black tracking-wider block">Simulasi Cost Per Acquisition (CPA)</label>
+                        <div className="relative">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">Rp</span>
+                          <input
+                            type="number"
+                            value={calcCpa}
+                            onChange={(e) => setCalcCpa(Math.max(100, parseInt(e.target.value) || 0))}
+                            className="w-full pl-8 pr-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold focus:ring-1 focus:ring-blue-500 font-mono"
+                          />
+                        </div>
+                        <div className="flex justify-between text-[9px] text-slate-400">
+                          <span>Target KPI: {formatIDR(adKpiTargets?.cpa || 500000)}</span>
+                          <span>Proyeksi: {Math.round(calcSpend / calcCpa)} closing unit didapat</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right Results Column */}
+                    <div className="lg:col-span-7 bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-6">
+                      <span className="text-[10px] font-black uppercase text-slate-455 tracking-wider block">3. Laporan Hasil Simulasi & Proyeksi Finansial</span>
+
+                      {(() => {
+                        const estimatedLeads = Math.max(1, Math.round(calcSpend / calcCpl));
+                        const estimatedSurveys = Math.max(1, Math.round(calcSpend / calcCps));
+                        const estimatedClosings = Math.max(0, Math.round(calcSpend / calcCpa));
+
+                        // conversion rates
+                        const leadToSurveyRate = ((estimatedSurveys / estimatedLeads) * 100).toFixed(1);
+                        const surveyToClosingRate = estimatedSurveys > 0 ? ((estimatedClosings / estimatedSurveys) * 100).toFixed(1) : "0.0";
+                        const overallConversionRate = ((estimatedClosings / estimatedLeads) * 100).toFixed(1);
+
+                        // financial yield
+                        const grossOmset = estimatedClosings * calcPropertyPrice;
+                        const netYield = grossOmset - calcSpend;
+                        const marketingCostRatio = grossOmset > 0 ? ((calcSpend / grossOmset) * 100).toFixed(2) : "0.00";
+                        const roiPercent = calcSpend > 0 ? ((netYield / calcSpend) * 100).toFixed(0) : "0";
+
+                        const isRoiPositive = parseFloat(roiPercent) > 0;
+
+                        return (
+                          <div className="space-y-6">
+                            {/* ROI BIG BADGE */}
+                            <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-4 rounded-xl flex items-center justify-between shadow-xs">
+                              <div>
+                                <span className="text-[10px] text-slate-400 uppercase font-black tracking-wider block">Proyeksi Return on Investment (ROI)</span>
+                                <span className={`text-2xl font-black font-mono block mt-1 ${isRoiPositive ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600"}`}>
+                                  {isRoiPositive ? `+${parseFloat(roiPercent).toLocaleString("id-ID")}%` : `${parseFloat(roiPercent).toLocaleString("id-ID")}%`}
+                                </span>
+                              </div>
+                              <div className="text-right">
+                                <span className="text-[9px] text-slate-400 block">Proyeksi Bersih (Gross Yield - Spend)</span>
+                                <span className={`text-xs font-bold font-mono mt-0.5 inline-block px-2.5 py-1 rounded-lg ${
+                                  isRoiPositive 
+                                    ? "bg-emerald-500/10 text-emerald-600" 
+                                    : "bg-rose-500/10 text-rose-600"
+                                }`}>
+                                  {formatIDR(netYield)}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* FUNNEL RATIOS */}
+                            <div className="space-y-3">
+                              <span className="text-[9.5px] font-black uppercase text-slate-400 tracking-wider block">Konversi Funnel Simulasi</span>
+                              <div className="grid grid-cols-3 gap-2">
+                                <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-xl p-3 text-center">
+                                  <span className="text-[9px] text-slate-400 uppercase block font-bold">Lead ➜ Survey</span>
+                                  <span className="text-sm font-black font-mono text-blue-600 dark:text-blue-400 mt-1 block">{leadToSurveyRate}%</span>
+                                  <span className="text-[8px] text-slate-400 mt-0.5 block">{estimatedSurveys} dari {estimatedLeads} lead</span>
+                                </div>
+                                <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-xl p-3 text-center">
+                                  <span className="text-[9px] text-slate-400 uppercase block font-bold">Survey ➜ Closing</span>
+                                  <span className="text-sm font-black font-mono text-emerald-600 dark:text-emerald-400 mt-1 block">{surveyToClosingRate}%</span>
+                                  <span className="text-[8px] text-slate-400 mt-0.5 block">{estimatedClosings} closing dari {estimatedSurveys} survey</span>
+                                </div>
+                                <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-xl p-3 text-center">
+                                  <span className="text-[9px] text-slate-400 uppercase block font-bold">Overall Rate</span>
+                                  <span className="text-sm font-black font-mono text-purple-600 dark:text-purple-400 mt-1 block">{overallConversionRate}%</span>
+                                  <span className="text-[8px] text-slate-400 mt-0.5 block">Lead ➜ Closing</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* COST RATIO BREAKDOWNS */}
+                            <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-xl p-4 space-y-3 shadow-xs">
+                              <span className="text-[9.5px] font-black uppercase text-slate-400 tracking-wider block">Ringkasan Biaya & Omset</span>
+                              
+                              <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100 dark:border-slate-800">
+                                <span className="text-slate-500 font-medium">Total Estimasi Omset Kotor (Closing Unit)</span>
+                                <span className="font-mono font-black text-slate-900 dark:text-slate-100">{formatIDR(grossOmset)}</span>
+                              </div>
+                              <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100 dark:border-slate-800">
+                                <span className="text-slate-500 font-medium">Beban Biaya Iklan (Marketing Spend)</span>
+                                <span className="font-mono font-black text-rose-600">({formatIDR(calcSpend)})</span>
+                              </div>
+                              <div className="flex items-center justify-between text-xs pt-1">
+                                <span className="text-slate-500 font-medium">Rasio Biaya Iklan vs Omset Kotor (ACOS)</span>
+                                <span className={`font-mono font-bold px-1.5 py-0.5 rounded ${
+                                  parseFloat(marketingCostRatio) <= 5 
+                                    ? "bg-emerald-500/10 text-emerald-600" 
+                                    : "bg-amber-500/10 text-amber-600"
+                                }`}>
+                                  {marketingCostRatio}%
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* ANALYST ADVISORY NOTICE */}
+                            <div className="p-3 bg-blue-500/5 border border-blue-500/20 rounded-xl text-[10px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                              💡 <strong>Analisa PM & System Analyst:</strong> Dalam industri properti, rasio beban biaya iklan yang ideal adalah di bawah <strong>2.50%</strong> dari harga jual properti. Jika ACOS Anda melebihi <strong>5.00%</strong>, segeralah evaluasi performa follow-up Customer Service untuk meningkatkan rasio survei-ke-closing guna memaksimalkan hasil investasi anggaran iklan Anda.
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
