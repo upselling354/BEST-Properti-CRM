@@ -150,6 +150,76 @@ export const ActivityMonitoringView: React.FC = () => {
     handleValueChange(field, isCurrentlyAchieved ? 0 : targetVal);
   };
 
+  // 1. One-click fill all targets
+  const handleFillAllTargets = () => {
+    setFormData({
+      kontenHarian: dailyTargets.kontenHarian || 0,
+      listingAktif: dailyTargets.listingAktif || 0,
+      hunterIg: dailyTargets.hunterIg || 0,
+      hunterTiktok: dailyTargets.hunterTiktok || 0,
+      affiliateAgen: dailyTargets.affiliateAgen || 0,
+      referral: dailyTargets.referral || 0,
+      fuDatabaseLama: dailyTargets.fuDatabaseLama || 0,
+      postingSosmed: dailyTargets.postingSosmed || 0,
+      waBlast: dailyTargets.waBlast || 0,
+      liveTiktok: dailyTargets.liveTiktok || 0,
+      lokasiCanvas: dailyTargets.lokasiCanvas || 0,
+      leadsCanvas: dailyTargets.leadsCanvas || 0,
+    });
+    setSaveStatus("Semua target harian berhasil diisi lunas!");
+    setTimeout(() => setSaveStatus(null), 3000);
+  };
+
+  // 2. Copy yesterday's activity report
+  const handleCopyYesterdayActivity = () => {
+    const beforeRecords = activities
+      .filter((a) => a.salesId === selectedSales && a.tanggal < selectedDate)
+      .sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+
+    if (beforeRecords.length > 0) {
+      const lastRecord = beforeRecords[0];
+      setFormData({
+        kontenHarian: lastRecord.kontenHarian || 0,
+        listingAktif: lastRecord.listingAktif || 0,
+        hunterIg: lastRecord.hunterIg || 0,
+        hunterTiktok: lastRecord.hunterTiktok || 0,
+        affiliateAgen: lastRecord.affiliateAgen || 0,
+        referral: lastRecord.referral || 0,
+        fuDatabaseLama: lastRecord.fuDatabaseLama || 0,
+        postingSosmed: lastRecord.postingSosmed || 0,
+        waBlast: lastRecord.waBlast || 0,
+        liveTiktok: lastRecord.liveTiktok || 0,
+        lokasiCanvas: lastRecord.lokasiCanvas || 0,
+        leadsCanvas: lastRecord.leadsCanvas || 0,
+      });
+      setSaveStatus("Berhasil menyalin aktivitas dari tanggal " + lastRecord.tanggal);
+      setTimeout(() => setSaveStatus(null), 3000);
+    } else {
+      setSaveStatus("Tidak ditemukan laporan aktivitas sebelumnya untuk tim sales ini.");
+      setTimeout(() => setSaveStatus(null), 3000);
+    }
+  };
+
+  // 3. Reset all fields
+  const handleResetAllFields = () => {
+    setFormData({
+      kontenHarian: 0,
+      listingAktif: 0,
+      hunterIg: 0,
+      hunterTiktok: 0,
+      affiliateAgen: 0,
+      referral: 0,
+      fuDatabaseLama: 0,
+      postingSosmed: 0,
+      waBlast: 0,
+      liveTiktok: 0,
+      lokasiCanvas: 0,
+      leadsCanvas: 0,
+    });
+    setSaveStatus("Semua data checklist dikosongkan.");
+    setTimeout(() => setSaveStatus(null), 3000);
+  };
+
   const [localTargets, setLocalTargets] = useState({
     waBlast: dailyTargets.waBlast,
     hunterIg: dailyTargets.hunterIg,
@@ -560,10 +630,58 @@ export const ActivityMonitoringView: React.FC = () => {
 
           <form onSubmit={handleSaveActivity} className="space-y-4">
             
-            {/* INSTRUCTIONS ON EASY SYSTEM */}
-            <div className="text-[10px] text-slate-500 dark:text-slate-400 bg-blue-500/5 dark:bg-blue-400/5 p-3 rounded-xl border border-blue-500/10 flex items-center justify-between gap-3">
-              <span>💡 <strong>Sistem Auto-Fill:</strong> Klik tombol checkbox lunas target harian, atau beralih persentase untuk mengisi nilai otomatis tanpa mencerat dengan papan tombol.</span>
-              <span className="font-mono text-blue-600 dark:text-blue-400 shrink-0 font-bold uppercase hidden md:inline">Instant Mode</span>
+            {/* INTERACTIVE CONTROLS & LIVE KPI TRACKER (FEATURES 1, 3, & 4) */}
+            <div className="p-4 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex-1">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 font-mono">Progress Ketercapaian Form Hari Ini:</span>
+                    <span className={`text-xs font-black font-mono px-1.5 py-0.2 rounded ${
+                      todayProgressMetrics.percent >= 100 
+                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" 
+                        : "bg-orange-500/15 text-orange-600 dark:text-orange-400"
+                    }`}>{todayProgressMetrics.percent}%</span>
+                  </div>
+                  <div className="w-full bg-slate-200 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden p-0.5 border border-slate-200/40 dark:border-slate-850">
+                    <div 
+                      className={`h-full rounded-full bg-gradient-to-r ${todayProgressMetrics.colorClass} transition-all duration-500`} 
+                      style={{ width: `${Math.min(100, todayProgressMetrics.percent)}%` }}
+                    />
+                  </div>
+                </div>
+                
+                <div className="flex flex-wrap gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleFillAllTargets}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-[10px] px-3 py-1.5 rounded-lg shadow-sm cursor-pointer transition-all active:scale-95 flex items-center gap-1 uppercase tracking-wider"
+                    title="Isi otomatis semua metrik sesuai dengan target harian"
+                  >
+                    <Zap className="w-3 h-3 text-yellow-300 fill-yellow-300" /> Lunas Target
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyYesterdayActivity}
+                    className="bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[10px] px-3 py-1.5 rounded-lg shadow-sm cursor-pointer transition-all active:scale-95 flex items-center gap-1 uppercase tracking-wider"
+                    title="Salin semua nilai aktivitas terakhir yang pernah dilaporkan"
+                  >
+                    <History className="w-3 h-3" /> Salin Kemarin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetAllFields}
+                    className="bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold text-[10px] px-2.5 py-1.5 rounded-lg cursor-pointer transition-all active:scale-95"
+                    title="Kosongkan kembali semua isian formulir"
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+
+              {/* Live motivational feedback */}
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 italic bg-white/45 dark:bg-slate-900/35 p-2 rounded-lg border border-slate-200/50 dark:border-slate-800/40">
+                💡 <strong>Evaluasi:</strong> {todayProgressMetrics.message}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -617,6 +735,15 @@ export const ActivityMonitoringView: React.FC = () => {
                     <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast + 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+1</button>
                     <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast + 10)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+10</button>
                   </div>
+                </div>
+
+                {/* FEATURE 2: Quick Add Presets Row */}
+                <div className="flex items-center gap-1.5 mt-2 justify-center border-t border-slate-100 dark:border-slate-850/40 pt-2">
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider font-mono mr-1">Tap Cepat:</span>
+                  <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast + 10)} className="px-2 py-0.5 rounded text-[9px] font-black bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-all cursor-pointer">+10</button>
+                  <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast + 25)} className="px-2 py-0.5 rounded text-[9px] font-black bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-all cursor-pointer">+25</button>
+                  <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast + 50)} className="px-2 py-0.5 rounded text-[9px] font-black bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-all cursor-pointer">+50</button>
+                  <button type="button" onClick={() => applyPresetPercentage("waBlast", 100)} className="px-2 py-0.5 rounded text-[9px] font-black bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all cursor-pointer">Lunas</button>
                 </div>
               </div>
 
@@ -672,6 +799,15 @@ export const ActivityMonitoringView: React.FC = () => {
                     <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg + 5)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+5</button>
                   </div>
                 </div>
+
+                {/* FEATURE 2: Quick Add Presets Row */}
+                <div className="flex items-center gap-1.5 mt-2 justify-center border-t border-slate-100 dark:border-slate-850/40 pt-2">
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider font-mono mr-1">Tap Cepat:</span>
+                  <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg + 1)} className="px-2 py-0.5 rounded text-[9px] font-black bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-450 border border-pink-500/10 hover:bg-pink-100 dark:hover:bg-pink-900/35 transition-all cursor-pointer">+1</button>
+                  <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg + 3)} className="px-2 py-0.5 rounded text-[9px] font-black bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-450 border border-pink-500/10 hover:bg-pink-100 dark:hover:bg-pink-900/35 transition-all cursor-pointer">+3</button>
+                  <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg + 5)} className="px-2 py-0.5 rounded text-[9px] font-black bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-450 border border-pink-500/10 hover:bg-pink-100 dark:hover:bg-pink-900/35 transition-all cursor-pointer">+5</button>
+                  <button type="button" onClick={() => applyPresetPercentage("hunterIg", 100)} className="px-2 py-0.5 rounded text-[9px] font-black bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all cursor-pointer">Lunas</button>
+                </div>
               </div>
 
               {/* Core 3: SPECIAL CATEGORY - Hunter TikTok */}
@@ -726,6 +862,15 @@ export const ActivityMonitoringView: React.FC = () => {
                     <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok + 5)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+5</button>
                   </div>
                 </div>
+
+                {/* FEATURE 2: Quick Add Presets Row */}
+                <div className="flex items-center gap-1.5 mt-2 justify-center border-t border-slate-100 dark:border-slate-850/40 pt-2">
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider font-mono mr-1">Tap Cepat:</span>
+                  <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok + 1)} className="px-2 py-0.5 rounded text-[9px] font-black bg-cyan-50 dark:bg-cyan-950/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/10 hover:bg-cyan-100 dark:hover:bg-cyan-900/30 transition-all cursor-pointer">+1</button>
+                  <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok + 2)} className="px-2 py-0.5 rounded text-[9px] font-black bg-cyan-50 dark:bg-cyan-950/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/10 hover:bg-cyan-100 dark:hover:bg-cyan-900/30 transition-all cursor-pointer">+2</button>
+                  <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok + 5)} className="px-2 py-0.5 rounded text-[9px] font-black bg-cyan-50 dark:bg-cyan-950/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/10 hover:bg-cyan-100 dark:hover:bg-cyan-900/30 transition-all cursor-pointer">+5</button>
+                  <button type="button" onClick={() => applyPresetPercentage("hunterTiktok", 100)} className="px-2 py-0.5 rounded text-[9px] font-black bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all cursor-pointer">Lunas</button>
+                </div>
               </div>
 
               {/* Core 4: Follow Up Database Lama */}
@@ -776,6 +921,15 @@ export const ActivityMonitoringView: React.FC = () => {
                     <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama + 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+1</button>
                     <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama + 5)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+5</button>
                   </div>
+                </div>
+
+                {/* FEATURE 2: Quick Add Presets Row */}
+                <div className="flex items-center gap-1.5 mt-2 justify-center border-t border-slate-100 dark:border-slate-850/40 pt-2">
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider font-mono mr-1">Tap Cepat:</span>
+                  <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama + 1)} className="px-2 py-0.5 rounded text-[9px] font-black bg-orange-50 dark:bg-orange-950/25 text-orange-600 dark:text-orange-400 border border-orange-500/10 hover:bg-orange-100 dark:hover:bg-orange-900/30 transition-all cursor-pointer">+1</button>
+                  <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama + 3)} className="px-2 py-0.5 rounded text-[9px] font-black bg-orange-50 dark:bg-orange-950/25 text-orange-600 dark:text-orange-400 border border-orange-500/10 hover:bg-orange-100 dark:hover:bg-orange-900/30 transition-all cursor-pointer">+3</button>
+                  <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama + 5)} className="px-2 py-0.5 rounded text-[9px] font-black bg-orange-50 dark:bg-orange-950/25 text-orange-600 dark:text-orange-400 border border-orange-500/10 hover:bg-orange-100 dark:hover:bg-orange-900/30 transition-all cursor-pointer">+5</button>
+                  <button type="button" onClick={() => applyPresetPercentage("fuDatabaseLama", 100)} className="px-2 py-0.5 rounded text-[9px] font-black bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all cursor-pointer">Lunas</button>
                 </div>
               </div>
 
