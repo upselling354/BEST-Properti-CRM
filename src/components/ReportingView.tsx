@@ -126,6 +126,35 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
   // Lead Source Efficiency Table Drill-down selection
   const [drillDownSource, setDrillDownSource] = useState<string | null>(null);
+
+  // Campaign Activity & Filtering States
+  const [hideInactiveCampaigns, setHideInactiveCampaigns] = useState<boolean>(false);
+  const [aggregateCampaignTab, setAggregateCampaignTab] = useState<"all" | "active" | "inactive">("all");
+  const [campaignOverrides, setCampaignOverrides] = useState<Record<string, "active" | "inactive">>(() => {
+    const saved = localStorage.getItem("best_crm_campaign_overrides");
+    return saved ? JSON.parse(saved) : {};
+  });
+
+  const toggleCampaignOverride = (campaignName: string) => {
+    setCampaignOverrides(prev => {
+      const current = prev[campaignName];
+      let nextStatus: "active" | "inactive";
+      
+      if (!current) {
+        // Find default status first to flip it
+        const isDefaultActive = campaignStatusMapWithoutOverrides[campaignName];
+        nextStatus = isDefaultActive ? "inactive" : "active";
+      } else {
+        nextStatus = current === "inactive" ? "active" : "inactive";
+      }
+
+      const updated = { ...prev, [campaignName]: nextStatus };
+      localStorage.setItem("best_crm_campaign_overrides", JSON.stringify(updated));
+      return updated;
+    });
+  };
+  
+  const [campaignSearchQuery, setCampaignSearchQuery] = useState<string>("");
   
   const [formPlatform, setFormPlatform] = useState("Meta Ads");
   const [formDate, setFormDate] = useState(() => new Date().toISOString().split("T")[0]);
@@ -174,6 +203,84 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       setKpiCpa(adKpiTargets.cpa);
     }
   }, [adKpiTargets]);
+
+  // Base automatic active state based on recent 14-day metrics data
+  const campaignStatusMapWithoutOverrides = useMemo(() => {
+    const dates = (adMetrics || []).map(item => item.date).filter(Boolean);
+    const latestDateStr = dates.length > 0 ? dates.reduce((max, d) => d > max ? d : max, dates[0]) : "";
+    
+    const baseMap: Record<string, boolean> = {};
+    if (!latestDateStr) return baseMap;
+
+    const latestDateTime = new Date(latestDateStr).getTime();
+    const latestDateMap: Record<string, string> = {};
+
+    (adMetrics || []).forEach(item => {
+      const camp = item.campaignName;
+      if (!camp) return;
+      const itemDate = item.date || "";
+      if (!latestDateMap[camp] || itemDate > latestDateMap[camp]) {
+        latestDateMap[camp] = itemDate;
+      }
+    });
+
+    Object.keys(latestDateMap).forEach(camp => {
+      const campLatestStr = latestDateMap[camp];
+      if (!campLatestStr) {
+        baseMap[camp] = false;
+        return;
+      }
+      const diffTime = latestDateTime - new Date(campLatestStr).getTime();
+      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      baseMap[camp] = diffDays <= 14;
+    });
+
+    return baseMap;
+  }, [adMetrics]);
+
+  // Compute final campaign status including manual override selections
+  const campaignStatusMap = useMemo(() => {
+    const dates = (adMetrics || []).map(item => item.date).filter(Boolean);
+    const latestDateStr = dates.length > 0 ? dates.reduce((max, d) => d > max ? d : max, dates[0]) : "";
+    
+    const statusMap: Record<string, { latestDate: string; isActive: boolean }> = {};
+    if (!latestDateStr) return statusMap;
+
+    const latestDateTime = new Date(latestDateStr).getTime();
+
+    (adMetrics || []).forEach(item => {
+      const camp = item.campaignName;
+      if (!camp) return;
+      
+      const itemDate = item.date || "";
+      if (!statusMap[camp] || itemDate > statusMap[camp].latestDate) {
+        statusMap[camp] = {
+          latestDate: itemDate,
+          isActive: false
+        };
+      }
+    });
+
+    Object.keys(statusMap).forEach(camp => {
+      // If there is an explicit user override, honor it!
+      if (campaignOverrides[camp]) {
+        statusMap[camp].isActive = campaignOverrides[camp] === "active";
+        return;
+      }
+
+      const campLatestStr = statusMap[camp].latestDate;
+      if (!campLatestStr) {
+        statusMap[camp].isActive = false;
+        return;
+      }
+      const diffTime = latestDateTime - new Date(campLatestStr).getTime();
+      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      // Campaign considered active if its latest record is within 14 days of overall latest record
+      statusMap[camp].isActive = diffDays <= 14;
+    });
+
+    return statusMap;
+  }, [adMetrics, campaignOverrides]);
 
   // Filter leads based on selected global project
   const filteredLeads = useMemo(() => {
@@ -825,7 +932,20 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         {activeTab === "reporting-iklan" && (() => {
           // Extract unique accounts, campaigns and platforms
           const uniqueAccounts = Array.from(new Set((adMetrics || []).map(item => item.adAccount).filter(Boolean))) as string[];
-          const uniqueCampaigns = Array.from(new Set((adMetrics || []).map(item => item.campaignName).filter(Boolean))) as string[];
+          let uniqueCampaigns = Array.from(new Set((adMetrics || []).map(item => item.campaignName).filter(Boolean))) as string[];
+
+          // Sort campaign names: Active campaigns first, then alphabetical
+          uniqueCampaigns.sort((a, b) => {
+            const aActive = campaignStatusMap[a]?.isActive ? 1 : 0;
+            const bActive = campaignStatusMap[b]?.isActive ? 1 : 0;
+            if (aActive !== bActive) return bActive - aActive; // Active first
+            return a.localeCompare(b);
+          });
+
+          // Filter out inactive campaigns if the hide state is enabled
+          if (hideInactiveCampaigns) {
+            uniqueCampaigns = uniqueCampaigns.filter(camp => campaignStatusMap[camp]?.isActive);
+          }
           const uniquePlatforms = Array.from(new Set((adMetrics || []).map(item => item.platform).filter(Boolean))) as string[];
 
           // Generate filtered list based on selected filters
@@ -1040,11 +1160,28 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                           onChange={(e) => setFilterCampaignName(e.target.value)}
                           className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-blue-500"
                         >
-                          <option value="All">Semua Campaign</option>
-                          {uniqueCampaigns.map(camp => (
-                            <option key={camp} value={camp}>{camp}</option>
-                          ))}
+                          <option value="All">⚠️ Semua Campaign</option>
+                          {uniqueCampaigns.map(camp => {
+                            const isActive = campaignStatusMap[camp]?.isActive;
+                            return (
+                              <option key={camp} value={camp}>
+                                {isActive ? "🟢 " : "⚫ [Non-aktif] "} {camp}
+                              </option>
+                            );
+                          })}
                         </select>
+                        <div className="flex items-center gap-1.5 mt-1 select-none">
+                          <input
+                            type="checkbox"
+                            id="hideInactiveCamps"
+                            checked={hideInactiveCampaigns}
+                            onChange={(e) => setHideInactiveCampaigns(e.target.checked)}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 w-3 h-3 cursor-pointer"
+                          />
+                          <label htmlFor="hideInactiveCamps" className="text-[9px] text-slate-500 dark:text-slate-400 cursor-pointer font-bold uppercase tracking-wider">
+                            Sembunyikan Non-aktif
+                          </label>
+                        </div>
                       </div>
 
                       {/* Analisa Waktu Filter */}
@@ -1331,11 +1468,20 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
                     const groupedAnalyses = Object.values(groupMap);
 
+                    const activeAnalyses = groupedAnalyses.filter(group => campaignStatusMap[group.campaignName]?.isActive);
+                    const inactiveAnalyses = groupedAnalyses.filter(group => !campaignStatusMap[group.campaignName]?.isActive);
+
+                    const displayedAnalyses = (() => {
+                      if (aggregateCampaignTab === "active") return activeAnalyses;
+                      if (aggregateCampaignTab === "inactive") return inactiveAnalyses;
+                      return groupedAnalyses;
+                    })();
+
                     if (groupedAnalyses.length === 0) return null;
 
                     return (
                       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs space-y-4">
-                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800 gap-2">
                           <div className="flex items-center gap-2">
                             <span className="p-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 rounded-lg">
                               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1350,10 +1496,47 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               <p className="text-[10px] text-slate-450">Bandingkan efisiensi alokasi anggaran lintas akun iklan dan campaign aktif secara kumulatif.</p>
                             </div>
                           </div>
+
+                          {/* Quick tabs for filtering aggregate view */}
+                          <div className="flex bg-slate-100 dark:bg-slate-950 p-0.5 rounded-lg border border-slate-200/60 dark:border-slate-850 self-start sm:self-auto text-[10px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => setAggregateCampaignTab("all")}
+                              className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                                aggregateCampaignTab === "all"
+                                  ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs"
+                                  : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                              }`}
+                            >
+                              Semua ({groupedAnalyses.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAggregateCampaignTab("active")}
+                              className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                                aggregateCampaignTab === "active"
+                                  ? "bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-450 shadow-xs"
+                                  : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                              }`}
+                            >
+                              Aktif ({activeAnalyses.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAggregateCampaignTab("inactive")}
+                              className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                                aggregateCampaignTab === "inactive"
+                                  ? "bg-white dark:bg-slate-900 text-slate-650 dark:text-slate-400 shadow-xs"
+                                  : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                              }`}
+                            >
+                              Non-aktif ({inactiveAnalyses.length})
+                            </button>
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          {groupedAnalyses.map((group, index) => {
+                          {displayedAnalyses.map((group, index) => {
                             const ctr = group.impressions > 0 ? parseFloat(((group.clicks / group.impressions) * 100).toFixed(2)) : 0;
                             const cpc = group.clicks > 0 ? Math.round(group.spend / group.clicks) : 0;
                             const cpl = group.leads > 0 ? Math.round(group.spend / group.leads) : 0;
@@ -1362,24 +1545,43 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             const isCpcOk = cpc <= (adKpiTargets?.cpc || 3000);
                             const isCplOk = cpl <= (adKpiTargets?.cpl || 45000);
 
+                            const isCampActive = campaignStatusMap[group.campaignName]?.isActive;
+
                             return (
-                              <div key={index} className="bg-slate-50 dark:bg-slate-950/45 border border-slate-150 dark:border-slate-850 rounded-xl p-3.5 space-y-2.5 hover:shadow-xs transition-shadow">
+                              <div
+                                key={index}
+                                className={`rounded-xl p-3.5 space-y-2.5 hover:shadow-xs transition-all duration-200 border ${
+                                  isCampActive
+                                    ? "bg-slate-50 dark:bg-slate-950/45 border-slate-150 dark:border-slate-850"
+                                    : "bg-slate-100/50 dark:bg-slate-950/20 border-dashed border-slate-200 dark:border-slate-900 opacity-80"
+                                }`}
+                              >
                                 <div className="flex items-start justify-between gap-2">
                                   <div>
-                                    <h6 className="text-[11px] font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide line-clamp-1">
+                                    <h6 className={`text-[11px] font-black uppercase tracking-wide line-clamp-1 flex items-center gap-1 ${
+                                      isCampActive ? "text-slate-800 dark:text-slate-100" : "text-slate-500 dark:text-slate-450"
+                                    }`}>
+                                      {!isCampActive && <span className="text-[10px]">⚫</span>}
                                       {group.campaignName}
                                     </h6>
                                     <span className="text-[9px] text-slate-400 font-bold block mt-0.5 uppercase tracking-wider">
                                       {group.platform} • {group.adAccount}
                                     </span>
                                   </div>
-                                  <span className={`text-[8.5px] px-1.5 py-0.5 rounded-full font-black uppercase tracking-wider ${
-                                    isCplOk 
-                                      ? "bg-emerald-100 dark:bg-emerald-950/45 text-emerald-700 dark:text-emerald-450"
-                                      : "bg-rose-100 dark:bg-rose-950/45 text-rose-700 dark:text-rose-450"
-                                  }`}>
-                                    {isCplOk ? "Efektif (KPI OK)" : "Butuh Optimasi"}
-                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    {!isCampActive && (
+                                      <span className="text-[8px] px-1.5 py-0.5 rounded-full font-black uppercase tracking-wider bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                                        Non-aktif
+                                      </span>
+                                    )}
+                                    <span className={`text-[8.5px] px-1.5 py-0.5 rounded-full font-black uppercase tracking-wider ${
+                                      isCplOk 
+                                        ? "bg-emerald-100 dark:bg-emerald-950/45 text-emerald-700 dark:text-emerald-450"
+                                        : "bg-rose-100 dark:bg-rose-950/45 text-rose-700 dark:text-rose-450"
+                                    }`}>
+                                      {isCplOk ? "Efektif (KPI OK)" : "Butuh Optimasi"}
+                                    </span>
+                                  </div>
                                 </div>
 
                                 <div className="grid grid-cols-4 gap-2 border-t border-slate-200/50 dark:border-slate-800/50 pt-2 text-[10px]">
@@ -1677,7 +1879,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                           />
                         </div>
 
-                        <div className="space-y-1.5">
+                         <div className="space-y-1.5">
                           <label className="text-[10px] text-slate-450 uppercase font-black tracking-wider block">Nama Campaign (Campaign Name)</label>
                           <input
                             type="text"
@@ -1687,6 +1889,26 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             required
                             className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
                           />
+                          {/* Quick selection tags for active campaigns */}
+                          {Object.keys(campaignStatusMap).filter(name => campaignStatusMap[name]?.isActive).length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1.5 select-none">
+                              <span className="text-[8px] text-slate-400 font-extrabold self-center mr-1 uppercase tracking-wider">Pilih Cepat (Aktif):</span>
+                              {Object.keys(campaignStatusMap)
+                                .filter(name => campaignStatusMap[name]?.isActive)
+                                .slice(0, 5)
+                                .map(name => (
+                                  <button
+                                    key={name}
+                                    type="button"
+                                    onClick={() => setFormCampaignName(name)}
+                                    className="px-2 py-0.5 bg-blue-50 dark:bg-blue-950/30 hover:bg-blue-100 dark:hover:bg-blue-900/40 border border-blue-150 dark:border-blue-900 rounded text-[9px] font-extrabold text-blue-600 dark:text-blue-400 transition-colors cursor-pointer"
+                                  >
+                                    {name}
+                                  </button>
+                                ))
+                              }
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -1987,6 +2209,152 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         💾 Simpan Acuan Target KPI Iklan
                       </button>
                     </form>
+
+                    {/* CAMPAIGN STATUS MANAGER (SAKLAR STATUS MANUAL) */}
+                    <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800/80 p-4 rounded-xl space-y-3.5 mt-5">
+                      <div className="flex items-center gap-2 pb-2 border-b border-slate-200/50 dark:border-slate-800">
+                        <span className="p-1.5 bg-blue-50 dark:bg-blue-950/40 text-blue-600 rounded-lg">
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                          </svg>
+                        </span>
+                        <div>
+                          <h5 className="text-[11px] font-black text-slate-800 dark:text-slate-100 uppercase tracking-wider font-mono">
+                            Pengelola Status Campaign (Manual Switch)
+                          </h5>
+                          <p className="text-[9px] text-slate-400 mt-0.5">
+                            Ubah status campaign secara manual. Status ini akan langsung memengaruhi tab Filter, Ringkasan, dan Penilaian KPI.
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Search & Statistics */}
+                      <div className="flex gap-2 items-center">
+                        <input
+                          type="text"
+                          placeholder="Cari nama campaign..."
+                          value={campaignSearchQuery}
+                          onChange={(e) => setCampaignSearchQuery(e.target.value)}
+                          className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-[10.5px] font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                        />
+                        {campaignSearchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setCampaignSearchQuery("")}
+                            className="px-2 py-1.5 bg-slate-200 dark:bg-slate-800 text-[10px] font-bold rounded-lg hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors text-slate-600 dark:text-slate-300 cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Campaign list with switches */}
+                      <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                        {(() => {
+                          const allCampaignNames = Array.from(new Set((adMetrics || []).map(item => item.campaignName).filter(Boolean))) as string[];
+                          
+                          // Filter list based on search query
+                          const filteredNames = allCampaignNames.filter(name => 
+                            name.toLowerCase().includes(campaignSearchQuery.toLowerCase())
+                          );
+
+                          if (filteredNames.length === 0) {
+                            return (
+                              <div className="py-6 text-center text-slate-400 text-[10px] italic">
+                                {allCampaignNames.length === 0 
+                                  ? "Belum ada campaign terdaftar di database."
+                                  : "Tidak ada campaign yang cocok."}
+                              </div>
+                            );
+                          }
+
+                          // Sort: manual override ones first, then dynamic active first, then alphabet
+                          filteredNames.sort((a, b) => {
+                            const aOverriden = !!campaignOverrides[a] ? 1 : 0;
+                            const bOverriden = !!campaignOverrides[b] ? 1 : 0;
+                            if (aOverriden !== bOverriden) return bOverriden - aOverriden;
+                            
+                            const aActive = campaignStatusMap[a]?.isActive ? 1 : 0;
+                            const bActive = campaignStatusMap[b]?.isActive ? 1 : 0;
+                            if (aActive !== bActive) return bActive - aActive;
+                            
+                            return a.localeCompare(b);
+                          });
+
+                          return filteredNames.map(camp => {
+                            const isCampActive = campaignStatusMap[camp]?.isActive;
+                            const isOverriden = !!campaignOverrides[camp];
+                            const defaultActive = campaignStatusMapWithoutOverrides[camp];
+
+                            return (
+                              <div 
+                                key={camp} 
+                                className="flex items-center justify-between p-2 bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-850 rounded-lg hover:border-slate-300 dark:hover:border-slate-750 transition-colors"
+                              >
+                                <div className="space-y-0.5 max-w-[70%]">
+                                  <span className="text-[10px] font-black text-slate-700 dark:text-slate-200 block truncate" title={camp}>
+                                    {camp}
+                                  </span>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className={`text-[8px] font-extrabold uppercase px-1 rounded ${
+                                      isCampActive 
+                                        ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400"
+                                        : "bg-slate-100 dark:bg-slate-800 text-slate-450"
+                                    }`}>
+                                      {isCampActive ? "🟢 Aktif" : "⚫ Non-aktif"}
+                                    </span>
+                                    {isOverriden ? (
+                                      <span className="text-[8px] font-extrabold bg-blue-50 dark:bg-blue-950/30 text-blue-600 dark:text-blue-400 px-1 rounded border border-blue-200/55 dark:border-blue-900/30">
+                                        Manual Override
+                                      </span>
+                                    ) : (
+                                      <span className="text-[8px] font-bold text-slate-400 dark:text-slate-500">
+                                        Otomatis (14 Hari)
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  {isOverriden && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCampaignOverrides(prev => {
+                                          const updated = { ...prev };
+                                          delete updated[camp];
+                                          localStorage.setItem("best_crm_campaign_overrides", JSON.stringify(updated));
+                                          return updated;
+                                        });
+                                      }}
+                                      className="text-[8px] font-extrabold text-slate-400 hover:text-rose-500 dark:text-slate-500 dark:hover:text-rose-400 uppercase transition-colors mr-1 cursor-pointer"
+                                      title="Kembalikan ke Deteksi Otomatis"
+                                    >
+                                      Reset
+                                    </button>
+                                  )}
+
+                                  {/* Beautiful Switch Button */}
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleCampaignOverride(camp)}
+                                    className={`relative inline-flex h-4.5 w-8 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                                      isCampActive ? "bg-emerald-500" : "bg-slate-200 dark:bg-slate-800"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`pointer-events-none inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs ring-0 transition duration-200 ease-in-out ${
+                                        isCampActive ? "translate-x-3.5" : "translate-x-0"
+                                      }`}
+                                    />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          });
+                        })()}
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
