@@ -135,6 +135,12 @@ export interface Attendance {
   leadsFollowUp?: number;
   surveyCount?: number;
   bookingCount?: number;
+
+  // Option B: Canvassing Tracking fields
+  canvassingLocation?: string;
+  canvassingFlyers?: number;
+  canvassingLeads?: number;
+  canvassingPotential?: "Tinggi" | "Sedang" | "Rendah" | "";
 }
 
 export interface AdMetric {

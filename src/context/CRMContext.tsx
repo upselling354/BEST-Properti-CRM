@@ -65,7 +65,11 @@ interface CRMContextType {
     accuracy?: number,
     address?: string,
     googleMaps?: string,
-    radiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A"
+    radiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A",
+    canvassingLocation?: string,
+    canvassingFlyers?: number,
+    canvassingLeads?: number,
+    canvassingPotential?: "Tinggi" | "Sedang" | "Rendah" | ""
   ) => void;
   submitLeaveRecord: (salesId: string, salesName: string, date: string, type: "Sakit" | "Izin", note: string) => void;
   dailyTargets: {
@@ -1913,7 +1917,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     accuracy?: number,
     address?: string,
     googleMaps?: string,
-    radiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A"
+    radiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A",
+    canvassingLocation?: string,
+    canvassingFlyers?: number,
+    canvassingLeads?: number,
+    canvassingPotential?: "Tinggi" | "Sedang" | "Rendah" | ""
   ) => {
     if (!currentUser) return;
     const now = new Date();
@@ -1933,7 +1941,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           leadsFollowUp,
           surveyCount,
           bookingCount,
-          catatanAktivitas
+          catatanAktivitas,
+          ...(canvassingLocation !== undefined && { canvassingLocation }),
+          ...(canvassingFlyers !== undefined && { canvassingFlyers }),
+          ...(canvassingLeads !== undefined && { canvassingLeads }),
+          ...(canvassingPotential !== undefined && { canvassingPotential }),
         };
         setDoc(doc(db, "attendances", att.id), updated).catch(e => console.error(e));
         return updated;
@@ -1945,7 +1957,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentUser.id,
       currentUser.name,
       "Absen Pulang (Check-Out)",
-      `Melakukan rekap akhir hari: follow-up<sup>${leadsFollowUp}</sup>, survey<sup>${surveyCount}</sup>, booking<sup>${bookingCount}</sup>`
+      `Melakukan rekap akhir hari: follow-up<sup>${leadsFollowUp}</sup>, survey<sup>${surveyCount}</sup>, booking<sup>${bookingCount}</sup>` +
+      (canvassingLocation ? ` | Canvassing: ${canvassingLocation} (${canvassingFlyers} flyer, ${canvassingLeads} leads)` : "")
     );
 
     // Dispatch real-time notification

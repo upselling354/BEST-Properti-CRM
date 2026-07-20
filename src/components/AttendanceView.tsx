@@ -79,7 +79,7 @@ export const AttendanceView: React.FC = () => {
   }, []);
 
   // --- Navigation & Filter states ---
-  const [activeTab, setActiveTab] = useState<"presensi" | "riwayat" | "rekap">("presensi");
+  const [activeTab, setActiveTab] = useState<"presensi" | "riwayat" | "rekap" | "canvassing">("presensi");
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("Semua");
   const [startDate, setStartDate] = useState("");
@@ -251,6 +251,13 @@ export const AttendanceView: React.FC = () => {
   const [bookingCount, setBookingCount] = useState<number>(0);
   const [catatanAktivitas, setCatatanAktivitas] = useState<string>("");
 
+  // Option B: Canvassing Tracking states
+  const [isCanvassingActive, setIsCanvassingActive] = useState<boolean>(false);
+  const [canvassingLocation, setCanvassingLocation] = useState<string>("");
+  const [canvassingFlyers, setCanvassingFlyers] = useState<number>(0);
+  const [canvassingLeads, setCanvassingLeads] = useState<number>(0);
+  const [canvassingPotential, setCanvassingPotential] = useState<"Tinggi" | "Sedang" | "Rendah" | "">("");
+
   // Easy Quick narrative templates
   const quickNotes = [
     "Selesai follow up leads baru, mengawal 1 survey prospek hot di kavling Best Pro.",
@@ -394,7 +401,21 @@ export const AttendanceView: React.FC = () => {
       const gpsString = `📍 ${lat.toFixed(5)}, ${lng.toFixed(5)} (${selectedSite})`;
       const googleMapsLink = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 
-      checkOut(gpsString, leadsFollowUp, surveyCount, bookingCount, catatanAktivitas, acc, resolvedAddress, googleMapsLink, "N/A");
+      checkOut(
+        gpsString, 
+        leadsFollowUp, 
+        surveyCount, 
+        bookingCount, 
+        catatanAktivitas, 
+        acc, 
+        resolvedAddress, 
+        googleMapsLink, 
+        "N/A",
+        isCanvassingActive ? canvassingLocation : "",
+        isCanvassingActive ? canvassingFlyers : 0,
+        isCanvassingActive ? canvassingLeads : 0,
+        isCanvassingActive ? canvassingPotential : ""
+      );
       setCheckOutSuccess(true);
       setGpsLoading(false);
       
@@ -403,6 +424,11 @@ export const AttendanceView: React.FC = () => {
       setSurveyCount(0);
       setBookingCount(0);
       setCatatanAktivitas("");
+      setCanvassingLocation("");
+      setCanvassingFlyers(0);
+      setCanvassingLeads(0);
+      setCanvassingPotential("");
+      setIsCanvassingActive(false);
       setTimeout(() => {
         setCheckOutSuccess(false);
       }, 4000);
@@ -456,6 +482,70 @@ export const AttendanceView: React.FC = () => {
     };
   });
 
+  // Aggregate Canvassing Location data for analysis (Option B)
+  const canvassingLocations = React.useMemo(() => {
+    const locationsMap: Record<string, {
+      location: string;
+      totalFlyers: number;
+      totalLeads: number;
+      visitsCount: number;
+      potentialScores: number[];
+    }> = {};
+
+    attendances.forEach(att => {
+      if (att.checkOutTime && att.canvassingLocation) {
+        const loc = att.canvassingLocation.trim();
+        if (!loc) return;
+        
+        if (!locationsMap[loc]) {
+          locationsMap[loc] = {
+            location: loc,
+            totalFlyers: 0,
+            totalLeads: 0,
+            visitsCount: 0,
+            potentialScores: []
+          };
+        }
+
+        locationsMap[loc].totalFlyers += att.canvassingFlyers || 0;
+        locationsMap[loc].totalLeads += att.canvassingLeads || 0;
+        locationsMap[loc].visitsCount += 1;
+        
+        if (att.canvassingPotential) {
+          const score = att.canvassingPotential === "Tinggi" ? 3 : att.canvassingPotential === "Sedang" ? 2 : 1;
+          locationsMap[loc].potentialScores.push(score);
+        }
+      }
+    });
+
+    return Object.values(locationsMap).map(item => {
+      const conversionRate = item.totalFlyers > 0 ? (item.totalLeads / item.totalFlyers) * 100 : 0;
+      
+      // Calculate average potential rating
+      let avgPotential: "Tinggi" | "Sedang" | "Rendah" = "Sedang";
+      if (item.potentialScores.length > 0) {
+        const avgScore = item.potentialScores.reduce((sum, s) => sum + s, 0) / item.potentialScores.length;
+        if (avgScore >= 2.5) avgPotential = "Tinggi";
+        else if (avgScore <= 1.5) avgPotential = "Rendah";
+      }
+
+      // Determine overall location potency status
+      let potencyStatus: "SANGAT POTENSIAL" | "POTENSIAL" | "KURANG POTENSIAL" = "POTENSIAL";
+      if (conversionRate >= 15 || (item.totalLeads >= 5 && avgPotential === "Tinggi")) {
+        potencyStatus = "SANGAT POTENSIAL";
+      } else if (conversionRate < 5 || avgPotential === "Rendah") {
+        potencyStatus = "KURANG POTENSIAL";
+      }
+
+      return {
+        ...item,
+        conversionRate,
+        avgPotential,
+        potencyStatus
+      };
+    }).sort((a, b) => b.totalLeads - a.totalLeads || b.conversionRate - a.conversionRate);
+  }, [attendances]);
+
   // Filter attendance logs
   const filteredAttendances = attendances.filter(att => {
     const matchesSearch = att.salesName.toLowerCase().includes(searchTerm.toLowerCase()) || 
@@ -485,6 +575,10 @@ export const AttendanceView: React.FC = () => {
       "Metrik Leads Follow Up",
       "Metrik Survey",
       "Metrik UTJ Booking",
+      "Lokasi Canvasing",
+      "Flyer Canvasing",
+      "Leads Canvasing",
+      "Potensi Lokasi",
       "Catatan Aktivitas"
     ];
 
@@ -502,6 +596,10 @@ export const AttendanceView: React.FC = () => {
           att.leadsFollowUp || 0,
           att.surveyCount || 0,
           att.bookingCount || 0,
+          `"${(att.canvassingLocation || "-").replace(/"/g, '""')}"`,
+          att.canvassingFlyers || 0,
+          att.canvassingLeads || 0,
+          `"${att.canvassingPotential || "-"}"`,
           `"${(att.catatanAktivitas || "-").replace(/\n/g, " ").replace(/"/g, '""')}"`
         ];
         return row.join(",");
@@ -661,6 +759,17 @@ export const AttendanceView: React.FC = () => {
         >
           <Award className="w-3.5 h-3.5" />
           <span>Rekap Bulanan</span>
+        </button>
+        <button
+          onClick={() => setActiveTab("canvassing")}
+          className={`flex-1 py-2 sm:py-2.5 text-xs font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+            activeTab === "canvassing" 
+              ? "bg-white dark:bg-slate-900 text-orange-600 dark:text-orange-500 shadow-xs" 
+              : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+          }`}
+        >
+          <MapPin className="w-3.5 h-3.5" />
+          <span>Analisis Canvassing</span>
         </button>
       </div>
 
@@ -994,6 +1103,160 @@ export const AttendanceView: React.FC = () => {
                       </div>
 
                     </div>
+                  </div>
+
+                  {/* OPTION B: SALES CANVASSING INTEGRATION TRACKER */}
+                  <div className="p-3.5 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="w-7 h-7 rounded-lg bg-orange-100 dark:bg-orange-950/30 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0">
+                          <MapPin className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block font-mono">AKTIVITAS SALES CANVASSING</span>
+                          <span className="text-xs font-black text-slate-800 dark:text-slate-200">Apakah Anda melakukan canvassing hari ini?</span>
+                        </div>
+                      </div>
+                      
+                      {/* Interactive Switch */}
+                      <button
+                        type="button"
+                        onClick={() => setIsCanvassingActive(!isCanvassingActive)}
+                        className={`w-12 h-6 rounded-full p-1 transition-colors duration-200 ease-in-out focus:outline-none cursor-pointer ${
+                          isCanvassingActive ? "bg-orange-500" : "bg-slate-200 dark:bg-slate-800"
+                        }`}
+                      >
+                        <div
+                          className={`w-4 h-4 rounded-full bg-white shadow-md transform transition-transform duration-200 ease-in-out ${
+                            isCanvassingActive ? "translate-x-6" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {isCanvassingActive && (
+                      <div className="pt-2.5 border-t border-slate-200/50 dark:border-slate-800/50 space-y-3">
+                        {/* Canvassing Location Input */}
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block font-mono">
+                            📍 NAMA TEMPAT / LOKASI CANVASSING
+                          </label>
+                          <input
+                            type="text"
+                            required={isCanvassingActive}
+                            value={canvassingLocation}
+                            onChange={(e) => setCanvassingLocation(e.target.value)}
+                            placeholder="Contoh: Perumahan Godean Indah, CFD Slamet Riyadi, Mall, dsb..."
+                            className="w-full text-xs px-3 py-2 border border-slate-200 dark:border-slate-850 rounded-lg focus:outline-none bg-white dark:bg-slate-900 font-sans text-slate-800 dark:text-slate-100 placeholder-slate-400"
+                          />
+                        </div>
+
+                        {/* Quantitative Counters */}
+                        <div className="grid grid-cols-2 gap-3">
+                          {/* Flyer counter */}
+                          <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-150 dark:border-slate-850 flex items-center justify-between">
+                            <div className="text-left">
+                              <span className="text-[8px] font-bold text-slate-400 uppercase font-mono block">📄 JML FLYER</span>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">Flyer dibagikan</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button 
+                                type="button" 
+                                onClick={() => setCanvassingFlyers(Math.max(0, canvassingFlyers - 10))}
+                                className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-650 dark:text-slate-400 text-xs font-bold flex items-center justify-center cursor-pointer select-none active:scale-90"
+                              >
+                                -10
+                              </button>
+                              <input 
+                                type="number" 
+                                required={isCanvassingActive}
+                                min={0}
+                                value={canvassingFlyers}
+                                onChange={(e) => setCanvassingFlyers(Math.max(0, parseInt(e.target.value) || 0))}
+                                className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-bold font-mono text-center w-12 py-1 rounded focus:outline-none" 
+                              />
+                              <button 
+                                type="button" 
+                                onClick={() => setCanvassingFlyers(canvassingFlyers + 10)}
+                                className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-650 dark:text-slate-400 text-xs font-bold flex items-center justify-center cursor-pointer select-none active:scale-90"
+                              >
+                                +10
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Leads counter */}
+                          <div className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-150 dark:border-slate-850 flex items-center justify-between">
+                            <div className="text-left">
+                              <span className="text-[8px] font-bold text-slate-400 uppercase font-mono block">🎯 JML LEADS</span>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400">Leads didapat</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button 
+                                type="button" 
+                                onClick={() => setCanvassingLeads(Math.max(0, canvassingLeads - 1))}
+                                className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-650 dark:text-slate-400 text-xs font-bold flex items-center justify-center cursor-pointer select-none active:scale-90"
+                              >
+                                -
+                              </button>
+                              <input 
+                                type="number" 
+                                required={isCanvassingActive}
+                                min={0}
+                                value={canvassingLeads}
+                                onChange={(e) => setCanvassingLeads(Math.max(0, parseInt(e.target.value) || 0))}
+                                className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-bold font-mono text-center w-10 py-1 rounded focus:outline-none" 
+                              />
+                              <button 
+                                type="button" 
+                                onClick={() => setCanvassingLeads(canvassingLeads + 1)}
+                                className="w-6 h-6 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-650 dark:text-slate-400 text-xs font-bold flex items-center justify-center cursor-pointer select-none active:scale-90"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Location Potential Rating */}
+                        <div className="space-y-1">
+                          <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block font-mono">
+                            ⭐ TINGKAT POTENSI LOKASI (PENILAIAN SALES)
+                          </label>
+                          <div className="grid grid-cols-3 gap-2">
+                            {(["Tinggi", "Sedang", "Rendah"] as const).map((level) => {
+                              const colors = {
+                                Tinggi: "bg-emerald-500/10 text-emerald-650 dark:text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20",
+                                Sedang: "bg-amber-500/10 text-amber-650 dark:text-amber-400 border-amber-500/20 hover:bg-amber-500/20",
+                                Rendah: "bg-red-500/10 text-red-650 dark:text-red-400 border-red-500/20 hover:bg-red-500/20"
+                              };
+                              const selectedColors = {
+                                Tinggi: "bg-emerald-600 text-white border-emerald-600",
+                                Sedang: "bg-amber-500 text-white border-amber-500",
+                                Rendah: "bg-red-500 text-white border-red-500"
+                              };
+                              return (
+                                <button
+                                  key={level}
+                                  type="button"
+                                  onClick={() => setCanvassingPotential(level)}
+                                  className={`py-2 px-3 border text-[10px] font-black rounded-lg transition-all flex items-center justify-center gap-1 cursor-pointer ${
+                                    canvassingPotential === level 
+                                      ? selectedColors[level] 
+                                      : colors[level]
+                                  }`}
+                                >
+                                  {level === "Tinggi" && "🔥🔥 "}
+                                  {level === "Sedang" && "👍 "}
+                                  {level === "Rendah" && "👎 "}
+                                  {level}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* NARRATIVE NOTES AREA (with super simple instant-tap quick note buttons!) */}
@@ -1508,12 +1771,27 @@ export const AttendanceView: React.FC = () => {
                   </div>
 
                   {/* Work Results and narrative */}
-                  <div className="space-y-1 text-[10px]">
+                  <div className="space-y-2 text-[10px]">
                     {att.checkOutTime ? (
-                      <div className="flex gap-4 border-b border-slate-200/40 pb-1.5 font-mono text-[9px] text-slate-500">
-                        <div>Leads: <span className="font-bold text-orange-500">{att.leadsFollowUp || 0}</span></div>
-                        <div>Survey: <span className="font-bold text-orange-500">{att.surveyCount || 0}</span></div>
-                        <div>UTJ/Closing: <span className="font-bold text-orange-500">{att.bookingCount || 0}</span></div>
+                      <div className="space-y-1.5 border-b border-slate-200/40 pb-2">
+                        <div className="flex gap-4 font-mono text-[9px] text-slate-500">
+                          <div>Leads: <span className="font-bold text-orange-500">{att.leadsFollowUp || 0}</span></div>
+                          <div>Survey: <span className="font-bold text-orange-500">{att.surveyCount || 0}</span></div>
+                          <div>UTJ/Closing: <span className="font-bold text-orange-500">{att.bookingCount || 0}</span></div>
+                        </div>
+                        {att.canvassingLocation && (
+                          <div className="bg-orange-500/5 dark:bg-orange-950/20 border border-orange-200/40 dark:border-orange-900/40 rounded-lg p-2 text-[9px] leading-relaxed space-y-0.5 font-sans text-slate-650 dark:text-slate-350">
+                            <div className="font-black text-orange-600 dark:text-orange-400 flex items-center gap-1">
+                              <MapPin className="w-3 h-3 shrink-0 text-orange-500" />
+                              <span>Canvassing: {att.canvassingLocation}</span>
+                            </div>
+                            <div className="flex gap-3 text-[8.5px] font-mono">
+                              <div>Bagi: <span className="font-black">{att.canvassingFlyers || 0} pcs</span></div>
+                              <div>Dapat: <span className="font-black text-emerald-650 dark:text-emerald-400">+{att.canvassingLeads || 0} Leads</span></div>
+                              <div>Potensi: <span className="font-black">{att.canvassingPotential || "-"}</span></div>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ) : null}
 
@@ -1695,6 +1973,16 @@ export const AttendanceView: React.FC = () => {
                             <div>FollowUp: <span className="font-bold text-orange-500">{att.leadsFollowUp || 0}</span></div>
                             <div>Survey: <span className="font-bold text-orange-400">{att.surveyCount || 0}</span></div>
                             <div>UTJ UTJ: <span className="font-bold text-orange-500">{att.bookingCount || 0}</span></div>
+                            {att.canvassingLocation && (
+                              <div className="mt-1.5 pt-1 border-t border-slate-200/50 dark:border-slate-800/50 text-[8.5px] font-sans leading-normal">
+                                <span className="font-black text-orange-600 dark:text-orange-400 block truncate max-w-[120px]" title={att.canvassingLocation}>📍 {att.canvassingLocation}</span>
+                                <div className="text-slate-500 mt-0.5">
+                                  Bagi: <span className="font-mono font-bold text-slate-700 dark:text-slate-300">{att.canvassingFlyers || 0}</span> | 
+                                  Dapat: <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">+{att.canvassingLeads || 0}</span>
+                                </div>
+                                <div className="mt-0.5 text-slate-400 text-[8px]">Potensi: <span className="font-bold text-slate-600 dark:text-slate-300">{att.canvassingPotential || "-"}</span></div>
+                              </div>
+                            )}
                           </div>
                         ) : (
                           <span className="text-slate-400 text-[10px] italic">Wajib log</span>
@@ -1868,6 +2156,232 @@ export const AttendanceView: React.FC = () => {
             </p>
           </div>
 
+        </div>
+      )}
+
+      {/* TAB 4: ANALISIS CANVASSING */}
+      {activeTab === "canvassing" && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 rounded-2xl shadow-xs space-y-5" id="dashboard-analisis-canvassing">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm sm:text-base font-black text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-orange-500" />
+                Analisis Lokasi & Efektivitas Canvassing
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                Mengidentifikasi area potensial berdasarkan data real-time flyer yang dibagikan, leads yang didapat, dan rating potensi lapangan.
+              </p>
+            </div>
+            
+            <div className="bg-orange-50 dark:bg-orange-950/20 px-3 py-1.5 rounded-lg border border-orange-100 dark:border-orange-900 text-[10px] text-orange-750 dark:text-orange-400 font-bold flex items-center gap-1 shrink-0">
+              <Info className="w-3.5 h-3.5 shrink-0" />
+              <span>Diperbarui otomatis dari formulir Check-Out</span>
+            </div>
+          </div>
+
+          {canvassingLocations.length === 0 ? (
+            <div className="space-y-4">
+              {/* Empty state card */}
+              <div className="border border-dashed border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center bg-slate-50/50 dark:bg-slate-950/20">
+                <MapPin className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto mb-3" />
+                <h4 className="text-xs font-black text-slate-750 dark:text-slate-200">Belum Ada Data Canvassing</h4>
+                <p className="text-[11px] text-slate-400 max-w-sm mx-auto mt-1 leading-normal">
+                  Data analisis masih kosong karena belum ada personal sales yang mengunggah laporan canvassing saat Check-Out hari ini.
+                </p>
+                <div className="mt-4 inline-flex items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-left text-[10px] text-slate-500 dark:text-slate-400 max-w-xs shadow-xs">
+                  <span className="w-2.5 h-2.5 bg-orange-500 rounded-full shrink-0 animate-pulse" />
+                  <span><strong>Instruksi Tim</strong>: Aktifkan saklar canvassing saat Check-Out untuk mulai merekam data lokasi potensial!</span>
+                </div>
+              </div>
+
+              {/* Recommended Locations Guide */}
+              <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-850 space-y-3">
+                <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block font-mono">📍 Rekomendasi Titik Strategis Canvassing</span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-150 dark:border-slate-850 space-y-1">
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Car Free Day (CFD)</span>
+                    <p className="text-[10px] text-slate-400 leading-tight">Interaksi masif di akhir pekan dengan target keluarga kelas menengah.</p>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-150 dark:border-slate-850 space-y-1">
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Pusat Perbelanjaan / Mall</span>
+                    <p className="text-[10px] text-slate-400 leading-tight">Canvassing sore hari dengan pembagian brosur promo eksklusif.</p>
+                  </div>
+                  <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-150 dark:border-slate-850 space-y-1">
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Perumahan / Residensial Sekitar</span>
+                    <p className="text-[10px] text-slate-400 leading-tight">Fokus door-to-door mengincar prospek upgrade hunian.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Summary Stats Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-150 dark:border-slate-850 p-3.5 rounded-xl flex items-center justify-between">
+                  <div>
+                    <span className="text-[9px] font-black text-slate-400 uppercase font-mono block leading-none">LOKASI AKTIF</span>
+                    <span className="text-lg font-black text-slate-800 dark:text-slate-100">{canvassingLocations.length} Area</span>
+                  </div>
+                  <div className="w-8 h-8 rounded-lg bg-orange-100 dark:bg-orange-950/30 text-orange-600 dark:text-orange-400 flex items-center justify-center">
+                    <MapPin className="w-4.5 h-4.5" />
+                  </div>
+                </div>
+                
+                <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-150 dark:border-slate-850 p-3.5 rounded-xl flex items-center justify-between">
+                  <div>
+                    <span className="text-[9px] font-black text-slate-400 uppercase font-mono block leading-none">TOTAL FLYER DISTRIBUSI</span>
+                    <span className="text-lg font-black text-slate-800 dark:text-slate-100">
+                      {canvassingLocations.reduce((sum, item) => sum + item.totalFlyers, 0)} Lembar
+                    </span>
+                  </div>
+                  <div className="w-8 h-8 rounded-lg bg-blue-100 dark:bg-blue-950/30 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                    <Award className="w-4.5 h-4.5" />
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-150 dark:border-slate-850 p-3.5 rounded-xl flex items-center justify-between">
+                  <div>
+                    <span className="text-[9px] font-black text-slate-400 uppercase font-mono block leading-none">AKUMULASI LEADS BARU</span>
+                    <span className="text-lg font-black text-emerald-600 dark:text-emerald-400">
+                      +{canvassingLocations.reduce((sum, item) => sum + item.totalLeads, 0)} Prospek
+                    </span>
+                  </div>
+                  <div className="w-8 h-8 rounded-lg bg-emerald-100 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                    <CheckCircle className="w-4.5 h-4.5" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Dynamic Analysis Table / Cards */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+                {/* Desktop View */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-150 dark:border-slate-800 text-[10px] uppercase text-slate-400 font-mono tracking-wider font-bold">
+                        <th className="py-2.5 px-3">Nama Lokasi Canvassing</th>
+                        <th className="py-2.5 px-3 text-center">Flyer Dibagi</th>
+                        <th className="py-2.5 px-3 text-center">Leads Didapat</th>
+                        <th className="py-2.5 px-3 text-center">Konversi Leads</th>
+                        <th className="py-2.5 px-3 text-center">Rating Potensi</th>
+                        <th className="py-2.5 px-3 text-center">Frekuensi Kunjungan</th>
+                        <th className="py-2.5 px-3 text-right">Rekomendasi / Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                      {canvassingLocations.map((loc, idx) => {
+                        const badges = {
+                          "SANGAT POTENSIAL": "bg-emerald-500/10 text-emerald-650 dark:text-emerald-400 border-emerald-500/20",
+                          "POTENSIAL": "bg-amber-500/10 text-amber-650 dark:text-amber-400 border-amber-500/20",
+                          "KURANG POTENSIAL": "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-800"
+                        };
+                        return (
+                          <tr key={idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-950/15">
+                            <td className="py-3 px-3 font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                              <MapPin className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                              <span>{loc.location}</span>
+                            </td>
+                            <td className="py-3 px-3 text-center font-mono font-bold text-slate-700 dark:text-slate-350">{loc.totalFlyers} pcs</td>
+                            <td className="py-3 px-3 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400 font-black">+{loc.totalLeads} Leads</td>
+                            <td className="py-3 px-3">
+                              <div className="flex flex-col items-center justify-center space-y-0.5">
+                                <span className="font-mono font-bold text-slate-800 dark:text-slate-100">{loc.conversionRate.toFixed(1)}%</span>
+                                <div className="w-12 bg-slate-200 dark:bg-slate-800 h-1 rounded-full overflow-hidden">
+                                  <div 
+                                    className={`h-full ${loc.conversionRate >= 15 ? "bg-emerald-500" : loc.conversionRate >= 5 ? "bg-amber-500" : "bg-slate-400"}`} 
+                                    style={{ width: `${Math.min(100, loc.conversionRate * 4)}%` }}
+                                  />
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-center">
+                              <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                                loc.avgPotential === "Tinggi" ? "bg-emerald-100/40 text-emerald-600 border-emerald-200/50 dark:bg-emerald-950/20" :
+                                loc.avgPotential === "Sedang" ? "bg-amber-100/40 text-amber-600 border-amber-200/50 dark:bg-amber-950/20" :
+                                "bg-red-100/40 text-red-650 border-red-200/50 dark:bg-red-950/20"
+                              }`}>
+                                {loc.avgPotential === "Tinggi" ? "🔥🔥 Tinggi" : loc.avgPotential === "Sedang" ? "👍 Sedang" : "👎 Rendah"}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-center font-mono text-slate-500 dark:text-slate-400">{loc.visitsCount}x Diuji</td>
+                            <td className="py-3 px-3 text-right">
+                              <span className={`text-[8.5px] font-black uppercase px-2 py-0.5 rounded-full border ${badges[loc.potencyStatus]}`}>
+                                {loc.potencyStatus}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile view cards */}
+                <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                  {canvassingLocations.map((loc, idx) => {
+                    const badges = {
+                      "SANGAT POTENSIAL": "bg-emerald-500/10 text-emerald-650 dark:text-emerald-400 border-emerald-500/20",
+                      "POTENSIAL": "bg-amber-500/10 text-amber-650 dark:text-amber-400 border-amber-500/20",
+                      "KURANG POTENSIAL": "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-800"
+                    };
+                    return (
+                      <div key={idx} className="p-3.5 bg-slate-50/50 dark:bg-slate-950/10 space-y-3">
+                        <div className="flex justify-between items-start">
+                          <div className="flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                            <span className="font-bold text-slate-800 dark:text-slate-150 text-xs">{loc.location}</span>
+                          </div>
+                          <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded-full border ${badges[loc.potencyStatus]}`}>
+                            {loc.potencyStatus}
+                          </span>
+                        </div>
+
+                        {/* Quantitative progress */}
+                        <div className="grid grid-cols-3 gap-1.5 text-center bg-white dark:bg-slate-900 p-2 rounded-lg text-[9px] font-mono border border-slate-150 dark:border-slate-850">
+                          <div>
+                            <span className="text-slate-400 block uppercase text-[7px] font-mono">Flyer Bagi</span>
+                            <span className="font-black text-slate-700 dark:text-slate-300 text-[11px]">{loc.totalFlyers} pcs</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block uppercase text-[7px] font-mono">Leads Baru</span>
+                            <span className="font-black text-emerald-600 dark:text-emerald-400 text-[11px]">+{loc.totalLeads}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block uppercase text-[7px] font-mono">Konversi</span>
+                            <span className="font-black text-orange-500 text-[11px]">{loc.conversionRate.toFixed(1)}%</span>
+                          </div>
+                        </div>
+
+                        {/* Footer indicators */}
+                        <div className="flex justify-between items-center text-[10px]">
+                          <span className="text-slate-400 font-medium">Rating Potensi:</span>
+                          <span className={`px-2 py-0.5 rounded-full text-[8.5px] font-bold border ${
+                            loc.avgPotential === "Tinggi" ? "bg-emerald-100/40 text-emerald-650 border-emerald-200/50 dark:bg-emerald-950/20" :
+                            loc.avgPotential === "Sedang" ? "bg-amber-100/40 text-amber-650 border-amber-200/50 dark:bg-amber-950/20" :
+                            "bg-red-100/40 text-red-650 border-red-200/50 dark:bg-red-950/20"
+                          }`}>
+                            {loc.avgPotential === "Tinggi" ? "🔥🔥 Tinggi" : loc.avgPotential === "Sedang" ? "👍 Sedang" : "👎 Rendah"}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Strategic Insights */}
+              <div className="p-3.5 bg-orange-50/50 dark:bg-orange-950/10 rounded-xl border border-orange-100 dark:border-orange-900/40 flex items-start gap-2.5">
+                <TrendingUp className="w-4 h-4 text-orange-500 shrink-0 mt-0.5" />
+                <div className="text-[10.5px] text-slate-650 dark:text-slate-350 leading-relaxed space-y-1">
+                  <p><strong>💡 INSIGHT POTENSI AREA</strong>:</p>
+                  <ul className="list-disc list-inside space-y-0.5 pl-1.5 text-[10px]">
+                    <li>Lokasi dengan status <strong>SANGAT POTENSIAL</strong> patut dialokasikan tambahan tim canvassing pendamping.</li>
+                    <li>Rasio konversi flyer yang ideal berkisar di atas <strong>10%</strong>. Periksa teknik komunikasi personel jika rasio rendah pada titik ramai.</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
