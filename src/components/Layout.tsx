@@ -69,6 +69,7 @@ export const Layout: React.FC = () => {
       case "reporting-bulanan":
       case "reporting-sales":
       case "reporting-export":
+      case "reporting-rewards":
         return <ReportingView initialSubView={currentView} setView={setView} />;
       case "ai-assistant":
         return <AiAssistantView />;

@@ -22,7 +22,8 @@ import {
   TrendingDown,
   FolderDown,
   Film,
-  CheckSquare
+  CheckSquare,
+  Coins
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 
@@ -75,6 +76,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: "reporting-iklan", name: "Efektivitas Iklan", icon: Target },
     { id: "reporting-bulanan", name: "Laporan Mingguan/Bulanan", icon: CalendarDays },
     { id: "reporting-sales", name: "Laporan Per Sales", icon: UserCheck },
+    { id: "reporting-rewards", name: "Reward & Insentif", icon: Coins },
     { id: "reporting-export", name: "Kemudahan Export", icon: FolderDown },
   ];
 

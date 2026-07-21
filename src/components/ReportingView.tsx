@@ -204,6 +204,77 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     }
   }, [adKpiTargets]);
 
+  // ==========================================
+  // REWARD SYSTEM STATES & MEMO CALCULATIONS
+  // ==========================================
+  const [claims, setClaims] = useState<any[]>(() => {
+    const saved = localStorage.getItem("best_crm_reward_claims");
+    if (saved) return JSON.parse(saved);
+    return [
+      {
+        id: "claim-1",
+        salesId: "sales-1",
+        salesName: "Budi Santoso",
+        rewardId: "r6",
+        rewardTitle: "Jaket Bomber Eksklusif Best Pro",
+        pointsCost: 1500,
+        dateClaimed: "2026-06-20",
+        status: "Approved"
+      },
+      {
+        id: "claim-2",
+        salesId: "sales-2",
+        salesName: "Siti Rahma",
+        rewardId: "r5",
+        rewardTitle: "Saldo E-Wallet Rp 250.000",
+        pointsCost: 2500,
+        dateClaimed: "2026-06-21",
+        status: "Pending"
+      }
+    ];
+  });
+
+  const [pointsConfig, setPointsConfig] = useState(() => {
+    const saved = localStorage.getItem("best_crm_points_config");
+    if (saved) return JSON.parse(saved);
+    return {
+      closing: 2000,
+      booking: 500,
+      activityMultiplier: 1,
+      followUp: 10
+    };
+  });
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_reward_claims", JSON.stringify(claims));
+  }, [claims]);
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_points_config", JSON.stringify(pointsConfig));
+  }, [pointsConfig]);
+
+  const [rewardCatalog, setRewardCatalog] = useState<any[]>(() => {
+    const saved = localStorage.getItem("best_crm_reward_catalog");
+    if (saved) return JSON.parse(saved);
+    return [
+      { id: "r1", title: "Logam Mulia Emas Antam 1 Gram", points: 15000, desc: "Emas fisik bersertifikat LM Antam asli.", icon: "🥇" },
+      { id: "r2", title: "Insentif Cash Rp 1.000.000", points: 10000, desc: "Bonus langsung ditransfer ke rekening payroll.", icon: "💵" },
+      { id: "r3", title: "Voucher Belanja MAP Rp 500.000", points: 5000, desc: "Dapat digunakan di ratusan merchant terkemuka.", icon: "🎟️" },
+      { id: "r4", title: "Dinner Mewah Berdua di Hotel Bintang 5", points: 4000, desc: "Paket makan malam romantis eksklusif.", icon: "🍽️" },
+      { id: "r5", title: "Saldo E-Wallet Rp 250.000", points: 2500, desc: "Pilihan saldo ShopeePay, GoPay, OVO, atau Dana.", icon: "📱" },
+      { id: "r6", title: "Jaket Bomber Eksklusif Best Pro", points: 1500, desc: "Jaket kualitas premium dengan logo bordir perusahaan.", icon: "🧥" },
+    ];
+  });
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_reward_catalog", JSON.stringify(rewardCatalog));
+  }, [rewardCatalog]);
+
+  const [newRewardTitle, setNewRewardTitle] = useState("");
+  const [newRewardPoints, setNewRewardPoints] = useState(1000);
+  const [newRewardDesc, setNewRewardDesc] = useState("");
+  const [newRewardIcon, setNewRewardIcon] = useState("🎁");
+
   // Base automatic active state based on recent 14-day metrics data
   const campaignStatusMapWithoutOverrides = useMemo(() => {
     const dates = (adMetrics || []).map(item => item.date).filter(Boolean);
@@ -288,6 +359,90 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       ? leads
       : leads.filter(l => l.namaProyek === currentFilterProject);
   }, [currentFilterProject, leads]);
+
+  const salesPointsData = useMemo(() => {
+    return teamMembers
+      .filter(member => member.role === "Sales" || member.role === "Manager")
+      .map(member => {
+        // 1. Points from Deals
+        const salesLeads = filteredLeads.filter(l => l.assignedSalesId === member.id);
+        const closingsCount = salesLeads.filter(l => l.status === "Closing").length;
+        const bookingsCount = salesLeads.filter(l => l.status === "Booking").length;
+        const dealPoints = (closingsCount * pointsConfig.closing) + (bookingsCount * pointsConfig.booking);
+
+        // 2. Points from Daily Activities (sum of activity scores)
+        const memberActivities = activities.filter(a => a.salesId === member.id);
+        const activityPoints = memberActivities.reduce((sum, act) => {
+          const waBlast = act.waBlast || 0;
+          const sosmedPost = act.postingSosmed || 0;
+          const liveShow = act.liveTiktok || 0;
+          const phoneCalls = act.kontenHarian || 0;
+          const dbOldFollowups = act.fuDatabaseLama || 0;
+          
+          const score = (waBlast * (kpiWeights?.waBlast ?? 0.1)) + 
+                        (sosmedPost * (kpiWeights?.postingSosmed ?? 5)) + 
+                        (liveShow * (kpiWeights?.liveTiktok ?? 15)) + 
+                        (phoneCalls * (kpiWeights?.calls ?? 2)) + 
+                        (dbOldFollowups * (kpiWeights?.fuDatabaseLama ?? 1));
+          return sum + Math.round(score * pointsConfig.activityMultiplier);
+        }, 0);
+
+        // 3. Points from Lead Follow-ups
+        let followUpCount = 0;
+        filteredLeads.forEach(l => {
+          const matchLogs = (l.followUpHistory || []).filter(h => h.performedBy === member.name);
+          followUpCount += matchLogs.length;
+        });
+        const followUpPoints = followUpCount * pointsConfig.followUp;
+
+        const totalPoints = dealPoints + activityPoints + followUpPoints;
+
+        // Points spent on approved claims
+        const approvedSpent = claims
+          .filter(c => c.salesId === member.id && c.status === "Approved")
+          .reduce((sum, c) => sum + c.pointsCost, 0);
+
+        // Points reserved for pending claims
+        const pendingReserved = claims
+          .filter(c => c.salesId === member.id && c.status === "Pending")
+          .reduce((sum, c) => sum + c.pointsCost, 0);
+
+        const availablePoints = totalPoints - approvedSpent;
+
+        let tierName = "Bronze Producer";
+        let tierColor = "bg-amber-600/10 text-amber-700 border-amber-600/20";
+        if (totalPoints >= 10000) {
+          tierName = "Platinum Legend";
+          tierColor = "bg-indigo-600/10 text-indigo-700 border-indigo-600/20";
+        } else if (totalPoints >= 5000) {
+          tierName = "Gold Elite";
+          tierColor = "bg-yellow-600/10 text-yellow-700 border-yellow-600/20";
+        } else if (totalPoints >= 2000) {
+          tierName = "Silver Achiever";
+          tierColor = "bg-slate-400/10 text-slate-700 border-slate-400/20";
+        }
+
+        return {
+          id: member.id,
+          nama: member.name,
+          email: member.email,
+          avatar: member.avatar || "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=100&h=100&fit=crop&crop=faces",
+          dealPoints,
+          activityPoints,
+          followUpPoints,
+          totalPoints,
+          approvedSpent,
+          pendingReserved,
+          availablePoints,
+          closingsCount,
+          bookingsCount,
+          followUpCount,
+          tierName,
+          tierColor
+        };
+      })
+      .sort((a, b) => b.totalPoints - a.totalPoints);
+  }, [teamMembers, filteredLeads, activities, kpiWeights, claims, pointsConfig]);
 
   // Stats calculation
   const metrics = useMemo(() => {
@@ -797,6 +952,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
             { id: "reporting-iklan", name: "Efektivitas Iklan", icon: Target },
             { id: "reporting-bulanan", name: "Laporan Mingguan/Bulanan", icon: CalendarDays },
             { id: "reporting-sales", name: "Laporan Per Sales", icon: UserCheck },
+            { id: "reporting-rewards", name: "Reward & Insentif", icon: Coins },
             { id: "reporting-export", name: "Kemudahan Export", icon: FolderDown }
           ].map((tab) => {
             const IconComp = tab.icon;
@@ -3160,6 +3316,642 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
             </div>
           </div>
         )}
+
+        {/* VIEW: REWARD & INSENTIF */}
+        {activeTab === "reporting-rewards" && (() => {
+          // Identify currently logged in sales points details
+          const loggedSalesPoints = salesPointsData.find(s => s.id === currentUser?.id) || {
+            nama: currentUser?.name || "Nama Sales",
+            totalPoints: 0,
+            availablePoints: 0,
+            approvedSpent: 0,
+            pendingReserved: 0,
+            tierName: "Bronze Producer",
+            tierColor: "bg-amber-600/10 text-amber-700 border-amber-600/20"
+          };
+
+          const isManagerial = ["Admin", "Owner", "Manager"].includes(currentUser?.role || "");
+
+          const handleClaimReward = (reward: any) => {
+            if (loggedSalesPoints.availablePoints < reward.points) {
+              alert("Poin Anda tidak mencukupi untuk mengklaim reward ini!");
+              return;
+            }
+            
+            const newClaim = {
+              id: `claim-${Date.now()}`,
+              salesId: currentUser?.id || "unknown",
+              salesName: currentUser?.name || "Anonymous",
+              rewardId: reward.id,
+              rewardTitle: reward.title,
+              pointsCost: reward.points,
+              dateClaimed: new Date().toISOString().split("T")[0],
+              status: "Pending"
+            };
+
+            setClaims(prev => [newClaim, ...prev]);
+            alert(`Berhasil mengajukan klaim untuk "${reward.title}"! Menunggu persetujuan manajemen.`);
+            
+            // Add activity log
+            addActivityLog(
+              currentUser?.id || "system",
+              currentUser?.name || "System",
+              "Klaim Reward",
+              `Mengajukan klaim reward ${reward.title} senilai ${reward.points} poin`
+            );
+          };
+
+          const handleUpdateClaimStatus = (claimId: string, newStatus: "Approved" | "Rejected") => {
+            setClaims(prev => prev.map(c => c.id === claimId ? { ...c, status: newStatus } : c));
+            alert(`Klaim reward telah ${newStatus === "Approved" ? "DISETUJUI" : "DITOLAK"}!`);
+            
+            const claimItem = claims.find(c => c.id === claimId);
+            addActivityLog(
+              currentUser?.id || "system",
+              currentUser?.name || "System",
+              "Update Status Klaim",
+              `${newStatus === "Approved" ? "Menyetujui" : "Menolak"} klaim reward "${claimItem?.rewardTitle}" dari ${claimItem?.salesName}`
+            );
+          };
+
+          const REWARD_CATALOG = rewardCatalog;
+
+          return (
+            <div className="space-y-6 animate-fade-in">
+              {/* Top Summary Stats Cards */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Points Balance Card */}
+                <div className="p-5 bg-gradient-to-br from-indigo-500/5 to-blue-500/5 dark:from-indigo-950/20 dark:to-blue-950/20 rounded-2xl border border-indigo-200/50 dark:border-indigo-900/30 shadow-xs relative overflow-hidden">
+                  <div className="absolute right-0 top-0 w-32 h-32 bg-indigo-500/5 rounded-full -mr-5 -mt-5" />
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-600/10 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold">
+                      <Coins className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-extrabold uppercase text-slate-450 tracking-wider">
+                        {isManagerial ? "Poin Terdistribusi" : "Sisa Poin Tersedia"}
+                      </h4>
+                      <p className="text-2xl font-black font-mono text-indigo-600 dark:text-indigo-400 mt-1">
+                        {isManagerial 
+                          ? salesPointsData.reduce((sum, s) => sum + s.totalPoints, 0).toLocaleString("id-ID")
+                          : loggedSalesPoints.availablePoints.toLocaleString("id-ID")
+                        } <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Poin</span>
+                      </p>
+                    </div>
+                  </div>
+                  {!isManagerial && (
+                    <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex justify-between text-[10px] font-semibold text-slate-450 uppercase tracking-wider">
+                      <span>Total Diperoleh: {loggedSalesPoints.totalPoints}</span>
+                      <span>Terpakai: {loggedSalesPoints.approvedSpent}</span>
+                    </div>
+                  )}
+                  {isManagerial && (
+                    <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex justify-between text-[10px] font-semibold text-slate-450 uppercase tracking-wider">
+                      <span>Total Sales: {salesPointsData.length} Orang</span>
+                      <span>Total Klaim Pending: {claims.filter(c => c.status === "Pending").length}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Performance Rank Tier / Pending Claim Status Card */}
+                <div className="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-orange-600/10 text-orange-600 dark:text-orange-400 flex items-center justify-center font-bold text-lg">
+                      🏆
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-extrabold uppercase text-slate-450 tracking-wider">
+                        {isManagerial ? "Penghargaan Disetujui" : "Badge Produktivitas"}
+                      </h4>
+                      {isManagerial ? (
+                        <p className="text-2xl font-black font-mono text-slate-800 dark:text-slate-100 mt-1">
+                          {claims.filter(c => c.status === "Approved").length} <span className="text-xs font-semibold text-slate-500">Klaim</span>
+                        </p>
+                      ) : (
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className={`px-2.5 py-1 rounded-full text-xs font-black border uppercase tracking-wider ${loggedSalesPoints.tierColor}`}>
+                            {loggedSalesPoints.tierName}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-slate-400 mt-3.5">
+                    {isManagerial 
+                      ? "Jumlah total pengajuan penukaran poin reward yang telah disetujui direksi."
+                      : "Peringkat didasarkan pada total akumulasi perolehan poin aktivitas & closing properti Anda."
+                    }
+                  </p>
+                </div>
+
+                {/* Point Allocation Card */}
+                <div className="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-600/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold text-lg">
+                      ⚡
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-extrabold uppercase text-slate-450 tracking-wider">
+                        {isManagerial ? "Rata-rata Poin Per Sales" : "Target Reward Terdekat"}
+                      </h4>
+                      <p className="text-lg font-black font-sans text-slate-800 dark:text-slate-100 mt-1">
+                        {isManagerial ? (
+                          <span>
+                            {salesPointsData.length > 0 
+                              ? Math.round(salesPointsData.reduce((sum, s) => sum + s.totalPoints, 0) / salesPointsData.length).toLocaleString("id-ID")
+                              : 0
+                            } Poin
+                          </span>
+                        ) : (
+                          (() => {
+                            const nextUnlocks = REWARD_CATALOG
+                              .filter(r => r.points > loggedSalesPoints.availablePoints)
+                              .sort((a, b) => a.points - b.points);
+                            return nextUnlocks.length > 0 
+                              ? `${nextUnlocks[0].title}`
+                              : "Semua Terbuka! 🎉";
+                          })()
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-slate-400 mt-3.5">
+                    {isManagerial 
+                      ? "Rata-rata poin produktivitas harian dan closing yang dikumpulkan per agen."
+                      : (() => {
+                          const nextUnlocks = REWARD_CATALOG
+                            .filter(r => r.points > loggedSalesPoints.availablePoints)
+                            .sort((a, b) => a.points - b.points);
+                          return nextUnlocks.length > 0 
+                            ? `Kurang ${(nextUnlocks[0].points - loggedSalesPoints.availablePoints).toLocaleString("id-ID")} poin lagi untuk klaim.`
+                            : "Anda adalah sales superstar dengan poin tertinggi!"
+                        })()
+                    }
+                  </p>
+                </div>
+              </div>
+
+              {/* Main Content Split: Store Catalog & Configurations */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                
+                {/* Reward Store Catalog Grid (2/3 width) */}
+                <div className="lg:col-span-2 space-y-4">
+                  <div className="p-4 bg-slate-50 dark:bg-slate-950/20 border border-slate-200 dark:border-slate-800 rounded-xl flex items-center justify-between">
+                    <div>
+                      <h4 className="text-xs font-extrabold uppercase text-slate-800 dark:text-slate-200 tracking-wider">
+                        Katalog Reward & Insentif Kinerja
+                      </h4>
+                      <p className="text-[10px] text-slate-550 mt-0.5">
+                        Tukarkan poin produktivitas Anda langsung dengan berbagai reward prestisius di bawah ini.
+                      </p>
+                    </div>
+                    <span className="text-[10px] bg-blue-500/10 text-blue-600 dark:text-blue-400 py-1 px-2 rounded-lg font-mono font-bold uppercase tracking-wider">
+                      Tukar Poin
+                    </span>
+                  </div>
+
+                  {/* Catalog Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {REWARD_CATALOG.map((reward) => {
+                      const isClaimable = loggedSalesPoints.availablePoints >= reward.points;
+                      const pct = Math.min(100, Math.round((loggedSalesPoints.availablePoints / reward.points) * 100));
+                      
+                      return (
+                        <div 
+                          key={reward.id} 
+                          className={`p-4 bg-white dark:bg-slate-900 border rounded-xl flex flex-col justify-between transition-all hover:shadow-xs relative overflow-hidden ${
+                            isClaimable 
+                              ? "border-indigo-200 dark:border-indigo-950 hover:border-indigo-400" 
+                              : "border-slate-200 dark:border-slate-800 opacity-90"
+                          }`}
+                        >
+                          <div className="space-y-2">
+                            <div className="flex justify-between items-start">
+                              <span className="text-2xl" role="img" aria-label="reward icon">{reward.icon}</span>
+                              <span className="px-2 py-0.5 bg-slate-100 dark:bg-slate-850 text-slate-600 dark:text-slate-350 font-mono font-bold text-[10px] rounded">
+                                {reward.points.toLocaleString("id-ID")} Poin
+                              </span>
+                            </div>
+                            <div>
+                              <h5 className="text-xs font-bold text-slate-900 dark:text-slate-100">{reward.title}</h5>
+                              <p className="text-[10.5px] text-slate-500 mt-1 leading-relaxed">{reward.desc}</p>
+                            </div>
+                          </div>
+
+                          {/* Progress indicators for non-managers */}
+                          {!isManagerial && (
+                            <div className="mt-4 pt-2 border-t border-slate-50 dark:border-slate-850/50 space-y-1.5">
+                              <div className="flex justify-between text-[9px] font-bold text-slate-400">
+                                <span>Progress</span>
+                                <span>{pct}% ({loggedSalesPoints.availablePoints.toLocaleString("id-ID")} / {reward.points.toLocaleString("id-ID")})</span>
+                              </div>
+                              <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                                <div 
+                                  className={`h-full rounded-full ${pct >= 100 ? "bg-emerald-500" : "bg-indigo-600"}`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+
+                              <button
+                                onClick={() => handleClaimReward(reward)}
+                                disabled={!isClaimable}
+                                className={`w-full py-1.5 mt-2 rounded font-extrabold text-[10px] uppercase text-center transition-all cursor-pointer ${
+                                  isClaimable 
+                                    ? "bg-indigo-600 hover:bg-indigo-700 text-white active:scale-95 shadow-xs" 
+                                    : "bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-not-allowed"
+                                }`}
+                              >
+                                {isClaimable ? "Klaim Reward Sekarang" : `Kurang ${(reward.points - loggedSalesPoints.availablePoints).toLocaleString("id-ID")} Poin`}
+                              </button>
+                            </div>
+                          )}
+
+                          {isManagerial && (
+                            <div className="mt-4 pt-2 border-t border-slate-50 dark:border-slate-850/50 flex justify-between items-center">
+                              <span className="text-[10px] text-slate-400">Claims: {claims.filter(c => c.rewardId === reward.id).length} kali</span>
+                              <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                                isClaimable ? "bg-emerald-500/10 text-emerald-600" : "bg-slate-500/10 text-slate-400"
+                              }`}>
+                                {isClaimable ? "Ready for Budi/Siti" : "Points locked"}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Rules & Points Config Card (1/3 width) */}
+                <div className="space-y-4">
+                  <div className="p-4 bg-slate-50 dark:bg-slate-950/20 border border-slate-200 dark:border-slate-800 rounded-xl">
+                    <h4 className="text-xs font-extrabold uppercase text-slate-850 dark:text-slate-100 tracking-wider">
+                      Aturan Perolehan Poin
+                    </h4>
+                    <p className="text-[10px] text-slate-550 mt-0.5">
+                      Poin reward diukur dan dihitung secara objektif dari aktivitas real-time Anda di dalam CRM.
+                    </p>
+                  </div>
+
+                  {/* Calculations breakdown list */}
+                  <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3.5">
+                    
+                    <div className="flex items-start gap-3">
+                      <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-bold text-sm shrink-0">
+                        🤝
+                      </div>
+                      <div className="text-xs">
+                        <strong className="block text-slate-800 dark:text-slate-200 font-bold">Closing Deal Akad</strong>
+                        <p className="text-[10px] text-slate-400">Penjualan unit dikonfirmasi sukses.</p>
+                        <span className="text-[10px] font-extrabold text-emerald-600 font-mono mt-1 block">+{pointsConfig.closing} Poin</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3 border-t border-slate-50 dark:border-slate-850 pt-3.5">
+                      <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold text-sm shrink-0">
+                        🏠
+                      </div>
+                      <div className="text-xs">
+                        <strong className="block text-slate-800 dark:text-slate-200 font-bold">Booking UTJ Unit</strong>
+                        <p className="text-[10px] text-slate-400">Konsumen membayar tanda jadi booking.</p>
+                        <span className="text-[10px] font-extrabold text-blue-600 font-mono mt-1 block">+{pointsConfig.booking} Poin</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3 border-t border-slate-50 dark:border-slate-850 pt-3.5">
+                      <div className="w-8 h-8 rounded-lg bg-purple-500/10 text-purple-600 flex items-center justify-center font-bold text-sm shrink-0">
+                        📞
+                      </div>
+                      <div className="text-xs">
+                        <strong className="block text-slate-800 dark:text-slate-200 font-bold">Aktivitas KPI Harian</strong>
+                        <p className="text-[10px] text-slate-400">Skor tertimbang dari Laporan Harian.</p>
+                        <span className="text-[10px] font-extrabold text-purple-600 font-mono mt-1 block">1 Poin per Skor Aktivitas</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-3 border-t border-slate-50 dark:border-slate-850 pt-3.5">
+                      <div className="w-8 h-8 rounded-lg bg-orange-500/10 text-orange-600 flex items-center justify-center font-bold text-sm shrink-0">
+                        🖊️
+                      </div>
+                      <div className="text-xs">
+                        <strong className="block text-slate-800 dark:text-slate-200 font-bold">Follow-Up Prospek</strong>
+                        <p className="text-[10px] text-slate-400">Melakukan log follow-up pada kartu prospek.</p>
+                        <span className="text-[10px] font-extrabold text-orange-600 font-mono mt-1 block">+{pointsConfig.followUp} Poin</span>
+                      </div>
+                    </div>
+
+                  </div>
+
+                  {/* Point allocation config manager (for Admin/Owner/Manager role only) */}
+                  {isManagerial && (
+                    <div className="p-4 bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
+                      <h4 className="text-xs font-extrabold text-slate-850 dark:text-slate-100 uppercase tracking-wider">
+                        Atur Bobot Reward (Manager)
+                      </h4>
+                      <p className="text-[10px] text-slate-450 leading-normal">
+                        Sebagai Manajer/Owner, Anda memiliki otorisasi penuh untuk menyesuaikan bobot poin setiap pencapaian sales.
+                      </p>
+
+                      <div className="space-y-2.5 pt-2">
+                        <div>
+                          <label className="text-[9px] uppercase font-bold text-slate-450 block mb-1">Poin Closing Akad</label>
+                          <input 
+                            type="number"
+                            value={pointsConfig.closing}
+                            onChange={(e) => setPointsConfig((p: any) => ({ ...p, closing: Math.max(0, parseInt(e.target.value) || 0) }))}
+                            className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded outline-none font-bold font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[9px] uppercase font-bold text-slate-450 block mb-1">Poin Booking UTJ</label>
+                          <input 
+                            type="number"
+                            value={pointsConfig.booking}
+                            onChange={(e) => setPointsConfig((p: any) => ({ ...p, booking: Math.max(0, parseInt(e.target.value) || 0) }))}
+                            className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded outline-none font-bold font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[9px] uppercase font-bold text-slate-450 block mb-1">Poin Follow-up Leads</label>
+                          <input 
+                            type="number"
+                            value={pointsConfig.followUp}
+                            onChange={(e) => setPointsConfig((p: any) => ({ ...p, followUp: Math.max(0, parseInt(e.target.value) || 0) }))}
+                            className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded outline-none font-bold font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        onClick={() => alert("Sistem poin kriteria reward berhasil diperbarui secara permanen!")}
+                        className="w-full py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-[10px] rounded uppercase cursor-pointer"
+                      >
+                        Simpan Bobot Baru
+                      </button>
+                    </div>
+                  )}
+
+                  {isManagerial && (
+                    <div className="p-4 bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl space-y-4">
+                      <div>
+                        <h4 className="text-xs font-extrabold text-slate-850 dark:text-slate-100 uppercase tracking-wider">
+                          Kelola Katalog Reward (Manager)
+                        </h4>
+                        <p className="text-[10px] text-slate-450 leading-normal mt-0.5">
+                          Tambah atau hapus item hadiah penukaran poin dalam sistem.
+                        </p>
+                      </div>
+
+                      {/* Current Items Mini-list with Delete action */}
+                      <div className="space-y-2 border-b border-slate-200/50 dark:border-slate-800/50 pb-3">
+                        <label className="text-[9px] uppercase font-bold text-slate-450 block">Daftar Hadiah Saat Ini</label>
+                        <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
+                          {rewardCatalog.map(reward => (
+                            <div key={reward.id} className="flex items-center justify-between p-1.5 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-850 rounded text-[11px]">
+                              <span className="truncate max-w-[150px] font-semibold text-slate-800 dark:text-slate-200" title={reward.title}>
+                                {reward.icon} {reward.title} ({reward.points} pts)
+                              </span>
+                              <button
+                                onClick={() => {
+                                  if (confirm(`Apakah Anda yakin ingin menghapus "${reward.title}" dari katalog?`)) {
+                                    setRewardCatalog(prev => prev.filter(r => r.id !== reward.id));
+                                    alert(`"${reward.title}" berhasil dihapus dari katalog.`);
+                                  }
+                                }}
+                                className="text-rose-600 hover:text-rose-700 font-bold px-1 rounded hover:bg-rose-50 dark:hover:bg-rose-950/30 text-[10px] cursor-pointer"
+                              >
+                                Hapus
+                              </button>
+                            </div>
+                          ))}
+                          {rewardCatalog.length === 0 && (
+                            <p className="text-[10px] text-slate-400 italic">Katalog kosong.</p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Add New Reward Form */}
+                      <div className="space-y-2.5">
+                        <label className="text-[9px] uppercase font-bold text-slate-450 block">Tambah Hadiah Baru</label>
+                        
+                        <div className="grid grid-cols-4 gap-1.5">
+                          <div className="col-span-1">
+                            <label className="text-[8px] uppercase text-slate-400 block mb-0.5">Icon</label>
+                            <input 
+                              type="text"
+                              value={newRewardIcon}
+                              onChange={(e) => setNewRewardIcon(e.target.value)}
+                              className="w-full px-1.5 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded outline-none text-center font-bold"
+                              placeholder="🎁"
+                            />
+                          </div>
+                          <div className="col-span-3">
+                            <label className="text-[8px] uppercase text-slate-400 block mb-0.5">Nama Hadiah</label>
+                            <input 
+                              type="text"
+                              value={newRewardTitle}
+                              onChange={(e) => setNewRewardTitle(e.target.value)}
+                              className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded outline-none font-semibold text-slate-800 dark:text-slate-100"
+                              placeholder="Contoh: Logam Mulia 2 Gram"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="text-[8px] uppercase text-slate-400 block mb-0.5">Jumlah Poin Penukaran</label>
+                          <input 
+                            type="number"
+                            value={newRewardPoints}
+                            onChange={(e) => setNewRewardPoints(Math.max(1, parseInt(e.target.value) || 0))}
+                            className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded outline-none font-mono font-bold text-indigo-600 dark:text-indigo-400"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[8px] uppercase text-slate-400 block mb-0.5">Deskripsi Singkat</label>
+                          <input 
+                            type="text"
+                            value={newRewardDesc}
+                            onChange={(e) => setNewRewardDesc(e.target.value)}
+                            className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded outline-none text-slate-700 dark:text-slate-300"
+                            placeholder="Emas murni bersertifikat..."
+                          />
+                        </div>
+
+                        <button
+                          onClick={() => {
+                            if (!newRewardTitle.trim()) {
+                              alert("Nama hadiah tidak boleh kosong!");
+                              return;
+                            }
+                            const newReward = {
+                              id: `r-${Date.now()}`,
+                              title: newRewardTitle,
+                              points: newRewardPoints,
+                              desc: newRewardDesc,
+                              icon: newRewardIcon || "🎁"
+                            };
+                            setRewardCatalog(prev => [...prev, newReward]);
+                            alert(`"${newRewardTitle}" berhasil ditambahkan ke katalog reward!`);
+                            // Reset form
+                            setNewRewardTitle("");
+                            setNewRewardPoints(1000);
+                            setNewRewardDesc("");
+                            setNewRewardIcon("🎁");
+                          }}
+                          className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[10px] rounded uppercase cursor-pointer"
+                        >
+                          + Tambah Hadiah Ke Katalog
+                        </button>
+                      </div>
+
+                    </div>
+                  )}
+                </div>
+
+              </div>
+
+              {/* Leaderboard & Claims history Section (Full width at bottom) */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                
+                {/* Leaderboard Table (1/3 width) */}
+                <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs space-y-4">
+                  <div>
+                    <h4 className="text-xs font-extrabold uppercase text-slate-800 dark:text-slate-200 tracking-wider">
+                      Klasemen Poin Reward Sales
+                    </h4>
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      Papan peringkat perolehan total poin terbanyak.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 max-h-[350px] overflow-y-auto">
+                    {salesPointsData.map((row, index) => {
+                      const medal = index === 0 ? "🥇" : index === 1 ? "🥈" : index === 2 ? "🥉" : `${index + 1}`;
+                      return (
+                        <div key={row.id} className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-850/40 transition-colors">
+                          <div className="flex items-center gap-2.5">
+                            <span className="text-xs font-bold font-mono w-5 text-center">{medal}</span>
+                            <img 
+                              src={row.avatar} 
+                              alt={row.nama} 
+                              className="w-8 h-8 rounded-full object-cover border border-slate-100"
+                              referrerPolicy="no-referrer"
+                            />
+                            <div>
+                              <span className="text-xs font-extrabold text-slate-900 dark:text-slate-100 block">{row.nama}</span>
+                              <span className="text-[9px] text-slate-400 block font-mono">{row.tierName}</span>
+                            </div>
+                          </div>
+                          <span className="text-xs font-extrabold font-mono text-indigo-600 dark:text-indigo-400">
+                            {row.availablePoints.toLocaleString("id-ID")} pts
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Claims History Table (2/3 width) */}
+                <div className="lg:col-span-2 p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs space-y-4">
+                  <div className="flex justify-between items-center">
+                    <div>
+                      <h4 className="text-xs font-extrabold uppercase text-slate-800 dark:text-slate-200 tracking-wider">
+                        {isManagerial ? "Persetujuan Klaim Insentif / Reward" : "Riwayat Klaim Pribadi Anda"}
+                      </h4>
+                      <p className="text-[10px] text-slate-400 mt-0.5">
+                        {isManagerial 
+                          ? "Otorisasi pengajuan klaim penukaran reward milik seluruh tim sales di Best Pro."
+                          : "Status verifikasi hadiah dan bonus yang telah Anda klaim."
+                        }
+                      </p>
+                    </div>
+                    <span className="text-[10px] font-bold font-mono px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded">
+                      Total: {claims.length} Pengajuan
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-[9px] text-slate-400 font-bold uppercase bg-slate-50 dark:bg-slate-950/20">
+                          <th className="py-2.5 px-3">Sales Agent</th>
+                          <th className="py-2.5 px-3">Barang/Reward</th>
+                          <th className="py-2.5 px-3 text-center">Poin Potong</th>
+                          <th className="py-2.5 px-3 text-center">Tanggal Klaim</th>
+                          <th className="py-2.5 px-3 text-center">Status</th>
+                          {isManagerial && <th className="py-2.5 px-3 text-right">Aksi</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {claims
+                          .filter(c => isManagerial ? true : c.salesId === currentUser?.id)
+                          .map((claim) => (
+                            <tr key={claim.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/40">
+                              <td className="py-3 px-3">
+                                <span className="font-extrabold text-slate-900 dark:text-slate-100 block">{claim.salesName}</span>
+                                <span className="text-[8.5px] text-slate-400 block font-mono">ID: {claim.salesId}</span>
+                              </td>
+                              <td className="py-3 px-3 font-semibold text-slate-700 dark:text-slate-300">
+                                {claim.rewardTitle}
+                              </td>
+                              <td className="py-3 px-3 text-center font-mono font-bold text-slate-800 dark:text-slate-200">
+                                {claim.pointsCost.toLocaleString("id-ID")} pts
+                              </td>
+                              <td className="py-3 px-3 text-center font-mono text-slate-500">
+                                {claim.dateClaimed}
+                              </td>
+                              <td className="py-3 px-3 text-center">
+                                <span className={`px-2 py-0.5 text-[9px] font-bold rounded ${
+                                  claim.status === "Approved" ? "bg-emerald-500/15 text-emerald-600" :
+                                  claim.status === "Rejected" ? "bg-rose-500/15 text-rose-600" : "bg-amber-500/15 text-amber-600"
+                                }`}>
+                                  {claim.status === "Approved" ? "DISETUJUI" :
+                                   claim.status === "Rejected" ? "DITOLAK" : "MENUNGGU"}
+                                </span>
+                              </td>
+                              {isManagerial && (
+                                <td className="py-3 px-3 text-right">
+                                  {claim.status === "Pending" ? (
+                                    <div className="flex justify-end gap-1.5">
+                                      <button
+                                        onClick={() => handleUpdateClaimStatus(claim.id, "Approved")}
+                                        className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[9px] rounded uppercase cursor-pointer"
+                                      >
+                                        Setujui
+                                      </button>
+                                      <button
+                                        onClick={() => handleUpdateClaimStatus(claim.id, "Rejected")}
+                                        className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold text-[9px] rounded uppercase cursor-pointer"
+                                      >
+                                        Tolak
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[9px] text-slate-400 font-mono">Diselesaikan</span>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          ))
+                        }
+                        {claims.filter(c => isManagerial ? true : c.salesId === currentUser?.id).length === 0 && (
+                          <tr>
+                            <td colSpan={isManagerial ? 6 : 5} className="py-6 text-center text-slate-400 italic">
+                              Belum ada riwayat pengajuan klaim reward.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+              </div>
+
+            </div>
+          );
+        })()}
 
       </div>
 
