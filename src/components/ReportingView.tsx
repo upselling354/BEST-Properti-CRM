@@ -270,6 +270,14 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     localStorage.setItem("best_crm_reward_catalog", JSON.stringify(rewardCatalog));
   }, [rewardCatalog]);
 
+  const [pointsPeriod, setPointsPeriod] = useState(() => {
+    return localStorage.getItem("best_crm_points_period") || "current-month";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("best_crm_points_period", pointsPeriod);
+  }, [pointsPeriod]);
+
   const [newRewardTitle, setNewRewardTitle] = useState("");
   const [newRewardPoints, setNewRewardPoints] = useState(1000);
   const [newRewardDesc, setNewRewardDesc] = useState("");
@@ -361,18 +369,23 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   }, [currentFilterProject, leads]);
 
   const salesPointsData = useMemo(() => {
+    // Current year-month for default period
+    const now = new Date();
+    const curMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const activePeriod = pointsPeriod === "current-month" ? curMonth : pointsPeriod;
+
     return teamMembers
       .filter(member => member.role === "Sales" || member.role === "Manager")
       .map(member => {
-        // 1. Points from Deals
         const salesLeads = filteredLeads.filter(l => l.assignedSalesId === member.id);
-        const closingsCount = salesLeads.filter(l => l.status === "Closing").length;
-        const bookingsCount = salesLeads.filter(l => l.status === "Booking").length;
-        const dealPoints = (closingsCount * pointsConfig.closing) + (bookingsCount * pointsConfig.booking);
 
-        // 2. Points from Daily Activities (sum of activity scores)
+        // --- ALL-TIME CALCULATIONS (for redemption balance) ---
+        const allTimeClosings = salesLeads.filter(l => l.status === "Closing").length;
+        const allTimeBookings = salesLeads.filter(l => l.status === "Booking").length;
+        const allTimeDealPoints = (allTimeClosings * pointsConfig.closing) + (allTimeBookings * pointsConfig.booking);
+
         const memberActivities = activities.filter(a => a.salesId === member.id);
-        const activityPoints = memberActivities.reduce((sum, act) => {
+        const allTimeActivityPoints = memberActivities.reduce((sum, act) => {
           const waBlast = act.waBlast || 0;
           const sosmedPost = act.postingSosmed || 0;
           const liveShow = act.liveTiktok || 0;
@@ -387,27 +400,66 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           return sum + Math.round(score * pointsConfig.activityMultiplier);
         }, 0);
 
-        // 3. Points from Lead Follow-ups
-        let followUpCount = 0;
+        let allTimeFollowUpCount = 0;
         filteredLeads.forEach(l => {
           const matchLogs = (l.followUpHistory || []).filter(h => h.performedBy === member.name);
+          allTimeFollowUpCount += matchLogs.length;
+        });
+        const allTimeFollowUpPoints = allTimeFollowUpCount * pointsConfig.followUp;
+        const allTimeTotalPoints = allTimeDealPoints + allTimeActivityPoints + allTimeFollowUpPoints;
+
+        // Points spent on approved claims (all-time)
+        const approvedSpent = claims
+          .filter(c => c.salesId === member.id && c.status === "Approved")
+          .reduce((sum, c) => sum + c.pointsCost, 0);
+
+        // Points reserved for pending claims (all-time)
+        const pendingReserved = claims
+          .filter(c => c.salesId === member.id && c.status === "Pending")
+          .reduce((sum, c) => sum + c.pointsCost, 0);
+
+        const availablePoints = allTimeTotalPoints - approvedSpent;
+
+        // --- PERIOD-SPECIFIC CALCULATIONS (for leaderboards/ranks/tiers) ---
+        const periodLeads = salesLeads.filter(l => {
+          if (activePeriod === "all-time") return true;
+          return l.createdAt && l.createdAt.startsWith(activePeriod);
+        });
+        const closingsCount = periodLeads.filter(l => l.status === "Closing").length;
+        const bookingsCount = periodLeads.filter(l => l.status === "Booking").length;
+        const dealPoints = (closingsCount * pointsConfig.closing) + (bookingsCount * pointsConfig.booking);
+
+        const periodActivities = memberActivities.filter(a => {
+          if (activePeriod === "all-time") return true;
+          return a.tanggal && a.tanggal.startsWith(activePeriod);
+        });
+        const activityPoints = periodActivities.reduce((sum, act) => {
+          const waBlast = act.waBlast || 0;
+          const sosmedPost = act.postingSosmed || 0;
+          const liveShow = act.liveTiktok || 0;
+          const phoneCalls = act.kontenHarian || 0;
+          const dbOldFollowups = act.fuDatabaseLama || 0;
+          
+          const score = (waBlast * (kpiWeights?.waBlast ?? 0.1)) + 
+                        (sosmedPost * (kpiWeights?.postingSosmed ?? 5)) + 
+                        (liveShow * (kpiWeights?.liveTiktok ?? 15)) + 
+                        (phoneCalls * (kpiWeights?.calls ?? 2)) + 
+                        (dbOldFollowups * (kpiWeights?.fuDatabaseLama ?? 1));
+          return sum + Math.round(score * pointsConfig.activityMultiplier);
+        }, 0);
+
+        let followUpCount = 0;
+        filteredLeads.forEach(l => {
+          const matchLogs = (l.followUpHistory || []).filter(h => {
+            if (h.performedBy !== member.name) return false;
+            if (activePeriod === "all-time") return true;
+            return h.date && h.date.startsWith(activePeriod);
+          });
           followUpCount += matchLogs.length;
         });
         const followUpPoints = followUpCount * pointsConfig.followUp;
 
         const totalPoints = dealPoints + activityPoints + followUpPoints;
-
-        // Points spent on approved claims
-        const approvedSpent = claims
-          .filter(c => c.salesId === member.id && c.status === "Approved")
-          .reduce((sum, c) => sum + c.pointsCost, 0);
-
-        // Points reserved for pending claims
-        const pendingReserved = claims
-          .filter(c => c.salesId === member.id && c.status === "Pending")
-          .reduce((sum, c) => sum + c.pointsCost, 0);
-
-        const availablePoints = totalPoints - approvedSpent;
 
         let tierName = "Bronze Producer";
         let tierColor = "bg-amber-600/10 text-amber-700 border-amber-600/20";
@@ -431,6 +483,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           activityPoints,
           followUpPoints,
           totalPoints,
+          allTimeTotalPoints,
           approvedSpent,
           pendingReserved,
           availablePoints,
@@ -442,7 +495,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         };
       })
       .sort((a, b) => b.totalPoints - a.totalPoints);
-  }, [teamMembers, filteredLeads, activities, kpiWeights, claims, pointsConfig]);
+  }, [teamMembers, filteredLeads, activities, kpiWeights, claims, pointsConfig, pointsPeriod]);
 
   // Stats calculation
   const metrics = useMemo(() => {
@@ -3319,6 +3372,41 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
         {/* VIEW: REWARD & INSENTIF */}
         {activeTab === "reporting-rewards" && (() => {
+          const availableMonths = (() => {
+            const months = new Set<string>();
+            const now = new Date();
+            const curMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+            months.add(curMonth);
+
+            activities.forEach(a => {
+              if (a.tanggal && a.tanggal.length >= 7) {
+                months.add(a.tanggal.slice(0, 7));
+              }
+            });
+
+            leads.forEach(l => {
+              if (l.createdAt && l.createdAt.length >= 7) {
+                months.add(l.createdAt.slice(0, 7));
+              }
+            });
+
+            return Array.from(months).sort().reverse();
+          })();
+
+          const formatMonthYearIndo = (ym: string) => {
+            if (!ym || ym.length < 7) return ym;
+            const [year, month] = ym.split("-");
+            const monthNames = [
+              "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+              "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+            ];
+            const idx = parseInt(month, 10) - 1;
+            if (idx >= 0 && idx < 12) {
+              return `${monthNames[idx]} ${year}`;
+            }
+            return ym;
+          };
+
           // Identify currently logged in sales points details
           const loggedSalesPoints = salesPointsData.find(s => s.id === currentUser?.id) || {
             nama: currentUser?.name || "Nama Sales",
@@ -3378,6 +3466,38 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
           return (
             <div className="space-y-6 animate-fade-in">
+              {/* Period Selector Header Card */}
+              <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-850 dark:text-slate-100 flex items-center gap-2">
+                    📅 Periode Perhitungan Poin Leaderboard & Rank
+                  </h3>
+                  <p className="text-[11px] text-slate-450 leading-normal mt-1">
+                    Atur periode untuk menghitung poin aktivitas, closing, dan follow-up. 
+                    <span className="font-bold text-indigo-600 dark:text-indigo-400"> Saldo penukaran reward (Sisa Poin) Anda tetap diakumulasikan sepanjang waktu (tidak hangus).</span>
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <label className="text-xs font-bold text-slate-500 uppercase tracking-wider">Periode:</label>
+                  <select
+                    value={pointsPeriod}
+                    onChange={(e) => setPointsPeriod(e.target.value)}
+                    className="px-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-100 outline-none cursor-pointer focus:border-indigo-500"
+                  >
+                    <option value="current-month">Bulan Berjalan ({formatMonthYearIndo(new Date().toISOString().slice(0, 7))})</option>
+                    <option value="all-time">Seluruh Waktu (All-Time)</option>
+                    {availableMonths
+                      .filter(m => m !== new Date().toISOString().slice(0, 7))
+                      .map(monthY => (
+                        <option key={monthY} value={monthY}>
+                          {formatMonthYearIndo(monthY)}
+                        </option>
+                      ))
+                    }
+                  </select>
+                </div>
+              </div>
+
               {/* Top Summary Stats Cards */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {/* Points Balance Card */}
