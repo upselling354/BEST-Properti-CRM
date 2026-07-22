@@ -100,7 +100,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [simulatingEmailSend, setSimulatingEmailSend] = useState(false);
   const [showEmailPreview, setShowEmailPreview] = useState(false);
   const [showPrintModal, setShowPrintModal] = useState(false);
-  const [selectedDailyDate, setSelectedDailyDate] = useState("2026-06-22");
+  const [selectedDailyDate, setSelectedDailyDate] = useState(() => new Date().toISOString().split("T")[0]);
 
   // Marketing budget cost settings (adjustable by user)
   const [costMetaAds, setCostMetaAds] = useState<number>(45000);

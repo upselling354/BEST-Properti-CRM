@@ -409,6 +409,11 @@ export const ActivityMonitoringView: React.FC = () => {
     })).sort((a, b) => b.count - a.count);
   }, [followUpActivityLogs, teamMembers]);
 
+  // Dynamic current month formatting for header badge
+  const currentMonthYearFormatted = useMemo(() => {
+    return new Date().toLocaleDateString("id-ID", { month: "long", year: "numeric" });
+  }, []);
+
   return (
     <div className="space-y-6">
       
@@ -428,7 +433,7 @@ export const ActivityMonitoringView: React.FC = () => {
         </div>
         <div className="flex items-center gap-2 bg-slate-800/80 backdrop-blur-sm p-2 rounded-xl border border-slate-700/50 self-start sm:self-auto">
           <Calendar className="w-4 h-4 text-orange-400" />
-          <span className="text-xs font-mono font-bold text-slate-200">Juni 2026</span>
+          <span className="text-xs font-mono font-bold text-slate-200 capitalize">{currentMonthYearFormatted}</span>
         </div>
       </div>
 
