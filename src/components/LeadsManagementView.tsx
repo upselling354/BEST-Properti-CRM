@@ -163,25 +163,34 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       "Skema Pembayaran",
       "Status",
       "Kategori",
+      "Penginput Database",
+      "Sales Assigned",
       "Follow Up Stage",
       "Catatan",
       "Tanggal Masuk"
     ];
 
-    const rows = filteredList.map(lead => [
-      lead.nama,
-      `+${lead.nomorWa}`,
-      lead.pekerjaan || "-",
-      lead.domisili || "-",
-      lead.namaProyek,
-      lead.typeMinat,
-      lead.pembayaran,
-      lead.status,
-      lead.kategoriLeads,
-      `Tahap ${lead.followUpStage}`,
-      (lead.catatan || "-").replace(/"/g, '""'),
-      lead.createdAt ? lead.createdAt.split("T")[0] : "-"
-    ]);
+    const rows = filteredList.map(lead => {
+      const inputterName = lead.inputtedBySalesName || teamMembers.find(m => m.id === lead.inputtedBySalesId)?.name || "System";
+      const assignedSalesName = teamMembers.find(m => m.id === lead.assignedSalesId)?.name || "Unassigned";
+
+      return [
+        lead.nama,
+        `+${lead.nomorWa}`,
+        lead.pekerjaan || "-",
+        lead.domisili || "-",
+        lead.namaProyek,
+        lead.typeMinat,
+        lead.pembayaran,
+        lead.status,
+        lead.kategoriLeads,
+        inputterName,
+        assignedSalesName,
+        `Tahap ${lead.followUpStage}`,
+        (lead.catatan || "-").replace(/"/g, '""'),
+        lead.createdAt ? lead.createdAt.split("T")[0] : "-"
+      ];
+    });
 
     const csvContent = "data:text/csv;charset=utf-8," 
       + [headers.join(","), ...rows.map(e => e.map(val => `"${val}"`).join(","))].join("\n");
@@ -207,25 +216,34 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       "Skema Pembayaran",
       "Status",
       "Kategori",
+      "Penginput Database",
+      "Sales Assigned",
       "Tahapan Follow Up",
       "Catatan",
       "Tanggal Masuk"
     ];
 
-    const rows = filteredList.map(lead => [
-      lead.nama,
-      `+${lead.nomorWa}`,
-      lead.pekerjaan || "-",
-      lead.domisili || "-",
-      lead.namaProyek,
-      lead.typeMinat,
-      lead.pembayaran,
-      lead.status,
-      lead.kategoriLeads,
-      `Tahap ${lead.followUpStage}`,
-      lead.catatan || "-",
-      lead.createdAt ? lead.createdAt.split("T")[0] : "-"
-    ]);
+    const rows = filteredList.map(lead => {
+      const inputterName = lead.inputtedBySalesName || teamMembers.find(m => m.id === lead.inputtedBySalesId)?.name || "System";
+      const assignedSalesName = teamMembers.find(m => m.id === lead.assignedSalesId)?.name || "Unassigned";
+
+      return [
+        lead.nama,
+        `+${lead.nomorWa}`,
+        lead.pekerjaan || "-",
+        lead.domisili || "-",
+        lead.namaProyek,
+        lead.typeMinat,
+        lead.pembayaran,
+        lead.status,
+        lead.kategoriLeads,
+        inputterName,
+        assignedSalesName,
+        `Tahap ${lead.followUpStage}`,
+        lead.catatan || "-",
+        lead.createdAt ? lead.createdAt.split("T")[0] : "-"
+      ];
+    });
 
     const contentLines = [headers.join("\t"), ...rows.map(row => row.join("\t"))].join("\n");
     const blob = new Blob(["\ufeff" + contentLines], { type: 'application/vnd.ms-excel;charset=utf-8' });
@@ -312,12 +330,16 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 <th>Proyek / Tipe</th>
                 <th>Skema</th>
                 <th>Status</th>
-                <th>Sumber Data</th>
+                <th>Penginput Database</th>
+                <th>Sales Assigned</th>
                 <th>Terdaftar</th>
               </tr>
             </thead>
             <tbody>
-              ${filteredList.map(lead => `
+              ${filteredList.map(lead => {
+                const inputterName = lead.inputtedBySalesName || teamMembers.find(m => m.id === lead.inputtedBySalesId)?.name || "System";
+                const assignedSalesName = teamMembers.find(m => m.id === lead.assignedSalesId)?.name || "Unassigned";
+                return `
                 <tr>
                   <td style="font-weight: bold; color: #0f172a;">${lead.nama}</td>
                   <td>+${lead.nomorWa}</td>
@@ -331,10 +353,12 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                       lead.status === 'Survey' ? 'badge-survey' : 'badge-cold'
                     }">${lead.status}</span>
                   </td>
-                  <td>${lead.sumberLeads}</td>
+                  <td>${inputterName}</td>
+                  <td>${assignedSalesName}</td>
                   <td>${lead.createdAt ? lead.createdAt.split("T")[0] : "-"}</td>
                 </tr>
-              `).join('')}
+              `;
+              }).join('')}
             </tbody>
           </table>
 
