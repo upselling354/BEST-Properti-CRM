@@ -23,7 +23,10 @@ import {
   ChevronRight,
   ChevronDown,
   Sparkles,
-  Award
+  Award,
+  FileSpreadsheet,
+  Printer,
+  Download
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -314,6 +317,225 @@ export const KPRMonitoringView: React.FC = () => {
     return Math.round((completed / values.length) * 100);
   };
 
+  // Export Excel KPR Report
+  const handleExportExcel = () => {
+    if (filteredKprs.length === 0) {
+      alert("Tidak ada data KPR yang dapat diexport berdasarkan filter saat ini.");
+      return;
+    }
+
+    const headers = [
+      "Nama Konsumen",
+      "Proyek",
+      "Tipe Unit",
+      "Harga Unit",
+      "Bank",
+      "Tgl Masuk Berkas",
+      "Progres Berkas",
+      "Status Coaching",
+      "Tgl Coaching",
+      "Status Wawancara",
+      "Tgl Wawancara",
+      "Status Bank",
+      "Plafon Disetujui (Rp)",
+      "Lama Proses (Hari)",
+      "Target Akad",
+      "Catatan"
+    ];
+
+    const rows = filteredKprs.map(kpr => {
+      const startDate = kpr.documentCompleteDate || (kpr.createdAt ? kpr.createdAt.split("T")[0] : "");
+      const processDays = getProcessDurationDays(
+        startDate || undefined,
+        kpr.targetAkadDate && kpr.creditApprovalStatus === "Disetujui" ? kpr.targetAkadDate : undefined
+      );
+      const docsCount = getCompletedChecklistCount(kpr.documentChecklist);
+      const docsPct = getChecklistPercentage(kpr.documentChecklist);
+
+      return [
+        kpr.leadName,
+        kpr.projectName,
+        kpr.unitType,
+        kpr.unitPrice ? `Rp ${kpr.unitPrice.toLocaleString("id-ID")}` : "0",
+        kpr.bankName,
+        startDate || "-",
+        `${docsCount}/7 (${docsPct}%)`,
+        kpr.coachingStatus || "-",
+        kpr.coachingCompleteDate || "-",
+        kpr.interviewStatus || "-",
+        kpr.interviewDate || "-",
+        kpr.creditApprovalStatus || "-",
+        kpr.approvedPlafon ? `Rp ${kpr.approvedPlafon.toLocaleString("id-ID")}` : "0",
+        processDays !== null ? `${processDays} Hari` : "-",
+        kpr.targetAkadDate || "-",
+        (kpr.notes || "-").replace(/\n/g, " ")
+      ];
+    });
+
+    const contentLines = [headers.join("\t"), ...rows.map(row => row.join("\t"))].join("\n");
+    const blob = new Blob(["\ufeff" + contentLines], { type: 'application/vnd.ms-excel;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", `Laporan_Monitoring_KPR_${new Date().toISOString().split("T")[0]}.xls`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Print PDF / Print Window
+  const handlePrintPDF = () => {
+    if (filteredKprs.length === 0) {
+      alert("Tidak ada data KPR untuk dicetak.");
+      return;
+    }
+
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert("Gagal membuka jendela cetak. Mohon izinkan popup di browser Anda.");
+      return;
+    }
+
+    const printDate = new Date().toLocaleDateString("id-ID", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric"
+    });
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>Laporan Monitoring KPR & Financing - ${new Date().toISOString().split("T")[0]}</title>
+        <style>
+          @page { size: A4 landscape; margin: 10mm; }
+          body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 11px; color: #0f172a; margin: 0; padding: 15px; }
+          .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 15px; }
+          .title { font-size: 18px; font-weight: 900; color: #047857; margin: 0; text-transform: uppercase; letter-spacing: 0.5px; }
+          .subtitle { font-size: 11px; color: #64748b; margin-top: 3px; font-weight: 600; }
+          .meta { text-align: right; font-size: 10px; color: #475569; }
+          
+          .summary-box { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 15px; }
+          .stat-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; }
+          .stat-title { font-size: 8px; font-weight: 800; text-transform: uppercase; color: #64748b; }
+          .stat-value { font-size: 14px; font-weight: 900; color: #0f172a; margin-top: 2px; }
+
+          table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+          th { background: #047857; color: white; text-align: left; padding: 7px 8px; font-size: 9px; font-weight: 800; text-transform: uppercase; border: 1px solid #047857; }
+          td { padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 10px; vertical-align: middle; }
+          tr:nth-child(even) { background-color: #f8fafc; }
+          
+          .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: 800; }
+          .badge-disetujui { background: #d1fae5; color: #065f46; }
+          .badge-menunggu { background: #fef3c7; color: #92400e; }
+          .badge-ditolak { background: #fee2e2; color: #991b1b; }
+          
+          .footer { margin-top: 25px; display: flex; justify-content: space-between; align-items: flex-end; font-size: 10px; color: #64748b; }
+          .signature-box { text-align: center; width: 180px; }
+          .signature-line { border-bottom: 1px solid #0f172a; height: 50px; margin-bottom: 5px; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div>
+            <h1 class="title">Laporan Monitoring KPR & Financing</h1>
+            <div class="subtitle">Sistem Informasi CRM Properti & Pemantauan Berkas Bank</div>
+          </div>
+          <div class="meta">
+            <div><strong>Dicetak Pada:</strong> ${printDate}</div>
+            <div><strong>Total Data:</strong> ${filteredKprs.length} Konsumen</div>
+            <div><strong>Filter Proyek:</strong> ${filterProject} | <strong>Bank:</strong> ${filterBank}</div>
+          </div>
+        </div>
+
+        <div class="summary-box">
+          <div class="stat-card">
+            <div class="stat-title">Total Konsumen KPR</div>
+            <div class="stat-value">${stats.total} Orang</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-title">Total Plafon Disetujui</div>
+            <div class="stat-value">Rp ${stats.totalPlafon.toLocaleString("id-ID")}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-title">Rerata Kelengkapan Berkas</div>
+            <div class="stat-value">${stats.avgDocs}%</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-title">Rerata Lama Proses</div>
+            <div class="stat-value">${stats.avgDuration} Hari</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 3%;">No</th>
+              <th style="width: 14%;">Nama Konsumen</th>
+              <th style="width: 13%;">Proyek & Unit</th>
+              <th style="width: 10%;">Bank</th>
+              <th style="width: 8%;">Tgl Masuk</th>
+              <th style="width: 9%;">Kelengkapan</th>
+              <th style="width: 9%;">Coaching</th>
+              <th style="width: 9%;">Wawancara</th>
+              <th style="width: 9%;">Status Bank</th>
+              <th style="width: 10%;">Plafon Disetujui</th>
+              <th style="width: 6%;">Durasi</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filteredKprs.map((kpr, idx) => {
+              const startDate = kpr.documentCompleteDate || (kpr.createdAt ? kpr.createdAt.split("T")[0] : "-");
+              const processDays = getProcessDurationDays(
+                startDate !== "-" ? startDate : undefined,
+                kpr.targetAkadDate && kpr.creditApprovalStatus === "Disetujui" ? kpr.targetAkadDate : undefined
+              );
+              const docsCount = getCompletedChecklistCount(kpr.documentChecklist);
+              const docsPct = getChecklistPercentage(kpr.documentChecklist);
+              const badgeClass = kpr.creditApprovalStatus === "Disetujui" ? "badge-disetujui" : kpr.creditApprovalStatus === "Ditolak" ? "badge-ditolak" : "badge-menunggu";
+
+              return `
+                <tr>
+                  <td style="text-align: center;">${idx + 1}</td>
+                  <td style="font-weight: 800; color: #0f172a;">${kpr.leadName}</td>
+                  <td>${kpr.projectName}<br><small style="color:#64748b;">${kpr.unitType}</small></td>
+                  <td><strong>${kpr.bankName}</strong></td>
+                  <td>${startDate}</td>
+                  <td style="text-align: center;">${docsCount}/7 (${docsPct}%)</td>
+                  <td>${kpr.coachingStatus}</td>
+                  <td>${kpr.interviewStatus}</td>
+                  <td><span class="badge ${badgeClass}">${kpr.creditApprovalStatus}</span></td>
+                  <td style="font-weight: 800; color: #047857;">Rp ${(kpr.approvedPlafon || 0).toLocaleString("id-ID")}</td>
+                  <td style="text-align: center; font-weight: 800;">${processDays !== null ? processDays + " hr" : "-"}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+
+        <div class="footer">
+          <div>* Dokumen resmi hasil export Sistem Informasi Monitoring KPR.</div>
+          <div class="signature-box">
+            <div>Mengetahui,</div>
+            <div class="signature-line"></div>
+            <div><strong>Manager KPR & Marketing</strong></div>
+          </div>
+        </div>
+
+        <script>
+          window.onload = function() {
+            window.print();
+          };
+        </script>
+      </body>
+      </html>
+    `;
+
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+  };
+
   return (
     <div className="space-y-6 animate-fade-in text-left" id="kpr-monitoring-view-panel">
       {/* HEADER SECTION */}
@@ -330,13 +552,33 @@ export const KPRMonitoringView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={handleOpenAddModal}
-          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md shadow-emerald-200 dark:shadow-none transition-all cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Mulai Monitoring KPR
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={handleExportExcel}
+            className="px-3.5 py-2 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+            title="Export data KPR ke file Excel (.xls)"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <span>Export Excel</span>
+          </button>
+
+          <button
+            onClick={handlePrintPDF}
+            className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+            title="Cetak Laporan KPR ke Format PDF / Print"
+          >
+            <Printer className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+            <span>Cetak PDF</span>
+          </button>
+
+          <button
+            onClick={handleOpenAddModal}
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md shadow-emerald-200 dark:shadow-none transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Mulai Monitoring KPR
+          </button>
+        </div>
       </div>
 
       {/* STATS BENTO ROW */}
@@ -504,13 +746,36 @@ export const KPRMonitoringView: React.FC = () => {
 
       {/* CORE TIMELINE & LISTING CARD */}
       <div className="bg-white dark:bg-slate-900 border border-slate-150 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
-        <div className="p-4 border-b border-slate-150 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/20 flex items-center justify-between">
+        <div className="p-4 border-b border-slate-150 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/20 flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wide">
             Progress Financing & KPR Nasabah
           </span>
-          <span className="text-[10px] font-mono text-slate-400 font-extrabold uppercase">
-            {filteredKprs.length} Database Terdaftar
-          </span>
+
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5 border-r border-slate-200 dark:border-slate-800 pr-3">
+              <button
+                onClick={handleExportExcel}
+                className="px-2.5 py-1 bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-300 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-2xs"
+                title="Export data KPR ke Excel"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Excel</span>
+              </button>
+
+              <button
+                onClick={handlePrintPDF}
+                className="px-2.5 py-1 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer shadow-2xs"
+                title="Cetak Laporan KPR (PDF)"
+              >
+                <Printer className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+                <span>Cetak / PDF</span>
+              </button>
+            </div>
+
+            <span className="text-[10px] font-mono text-slate-400 font-extrabold uppercase">
+              {filteredKprs.length} Database Terdaftar
+            </span>
+          </div>
         </div>
 
         <div className="divide-y divide-slate-100 dark:divide-slate-850">
