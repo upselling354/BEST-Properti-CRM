@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from "react";
+import * as XLSX from "xlsx";
 import { useCRM } from "../context/CRMContext";
 import { KPRMonitoring, KPRDocumentChecklist, Lead } from "../types";
 import { 
@@ -317,70 +318,103 @@ export const KPRMonitoringView: React.FC = () => {
     return Math.round((completed / values.length) * 100);
   };
 
-  // Export Excel KPR Report
+  // Export Excel KPR Report using XLSX
   const handleExportExcel = () => {
     if (filteredKprs.length === 0) {
       alert("Tidak ada data KPR yang dapat diexport berdasarkan filter saat ini.");
       return;
     }
 
-    const headers = [
-      "Nama Konsumen",
-      "Proyek",
-      "Tipe Unit",
-      "Harga Unit",
-      "Bank",
-      "Tgl Masuk Berkas",
-      "Progres Berkas",
-      "Status Coaching",
-      "Tgl Coaching",
-      "Status Wawancara",
-      "Tgl Wawancara",
-      "Status Bank",
-      "Plafon Disetujui (Rp)",
-      "Lama Proses (Hari)",
-      "Target Akad",
-      "Catatan"
-    ];
-
-    const rows = filteredKprs.map(kpr => {
-      const startDate = kpr.documentCompleteDate || (kpr.createdAt ? kpr.createdAt.split("T")[0] : "");
+    // 1. Prepare Main Detail Data Array of Objects
+    const detailRows = filteredKprs.map((kpr, idx) => {
+      const startDate = kpr.documentCompleteDate || (kpr.createdAt ? kpr.createdAt.split("T")[0] : "-");
       const processDays = getProcessDurationDays(
-        startDate || undefined,
+        startDate !== "-" ? startDate : undefined,
         kpr.targetAkadDate && kpr.creditApprovalStatus === "Disetujui" ? kpr.targetAkadDate : undefined
       );
       const docsCount = getCompletedChecklistCount(kpr.documentChecklist);
       const docsPct = getChecklistPercentage(kpr.documentChecklist);
 
-      return [
-        kpr.leadName,
-        kpr.projectName,
-        kpr.unitType,
-        kpr.unitPrice ? `Rp ${kpr.unitPrice.toLocaleString("id-ID")}` : "0",
-        kpr.bankName,
-        startDate || "-",
-        `${docsCount}/7 (${docsPct}%)`,
-        kpr.coachingStatus || "-",
-        kpr.coachingCompleteDate || "-",
-        kpr.interviewStatus || "-",
-        kpr.interviewDate || "-",
-        kpr.creditApprovalStatus || "-",
-        kpr.approvedPlafon ? `Rp ${kpr.approvedPlafon.toLocaleString("id-ID")}` : "0",
-        processDays !== null ? `${processDays} Hari` : "-",
-        kpr.targetAkadDate || "-",
-        (kpr.notes || "-").replace(/\n/g, " ")
-      ];
+      return {
+        "No": idx + 1,
+        "Nama Nasabah / Konsumen": kpr.leadName || "-",
+        "Proyek": kpr.projectName || "-",
+        "Tipe Unit": kpr.unitType || "-",
+        "Harga Unit (Rp)": kpr.unitPrice || 0,
+        "Bank Bank / Lembaga": kpr.bankName || "-",
+        "Tanggal Masuk Berkas": startDate,
+        "Kelengkapan Berkas": `${docsCount}/7 (${docsPct}%)`,
+        "Status Coaching": kpr.coachingStatus || "-",
+        "Tanggal Coaching": kpr.coachingCompleteDate || "-",
+        "Status Wawancara": kpr.interviewStatus || "-",
+        "Tanggal Wawancara": kpr.interviewDate || "-",
+        "Status Keputusan Bank": kpr.creditApprovalStatus || "-",
+        "Plafon Disetujui (Rp)": kpr.approvedPlafon || 0,
+        "Durasi Proses (Hari)": processDays !== null ? processDays : 0,
+        "Target / Tanggal Akad": kpr.targetAkadDate || "-",
+        "Catatan Tambahan": (kpr.notes || "-").replace(/\n/g, " ")
+      };
     });
 
-    const contentLines = [headers.join("\t"), ...rows.map(row => row.join("\t"))].join("\n");
-    const blob = new Blob(["\ufeff" + contentLines], { type: 'application/vnd.ms-excel;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", `Laporan_Monitoring_KPR_${new Date().toISOString().split("T")[0]}.xls`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    // 2. Prepare Executive Summary Data
+    const approvedCount = filteredKprs.filter(k => k.creditApprovalStatus === "Disetujui").length;
+    const pendingCount = filteredKprs.filter(k => k.creditApprovalStatus === "Menunggu" || k.creditApprovalStatus === "Proses Bank").length;
+    const rejectedCount = filteredKprs.filter(k => k.creditApprovalStatus === "Ditolak").length;
+
+    const summaryRows = [
+      { "METRIK MONITORING KPR": "Laporan Dibuat Pada", "NILAI / KETERANGAN": new Date().toLocaleDateString("id-ID", { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) },
+      { "METRIK MONITORING KPR": "Filter Proyek Aktif", "NILAI / KETERANGAN": filterProject },
+      { "METRIK MONITORING KPR": "Filter Bank Partner", "NILAI / KETERANGAN": filterBank },
+      { "METRIK MONITORING KPR": "Total Nasabah Diproses", "NILAI / KETERANGAN": `${stats.total} Orang` },
+      { "METRIK MONITORING KPR": "Total Plafon Disetujui (Rp)", "NILAI / KETERANGAN": `Rp ${stats.totalPlafon.toLocaleString("id-ID")}` },
+      { "METRIK MONITORING KPR": "Rerata Kelengkapan Berkas", "NILAI / KETERANGAN": `${stats.avgDocs}%` },
+      { "METRIK MONITORING KPR": "Rerata Durasi Proses KPR", "NILAI / KETERANGAN": `${stats.avgDuration} Hari` },
+      { "METRIK MONITORING KPR": "Status Disetujui (SP3K)", "NILAI / KETERANGAN": `${approvedCount} Nasabah` },
+      { "METRIK MONITORING KPR": "Status Menunggu / On-Progress", "NILAI / KETERANGAN": `${pendingCount} Nasabah` },
+      { "METRIK MONITORING KPR": "Status Ditolak / Cancel", "NILAI / KETERANGAN": `${rejectedCount} Nasabah` }
+    ];
+
+    // Create workbook
+    const wb = XLSX.utils.book_new();
+
+    // Create Worksheets
+    const wsDetail = XLSX.utils.json_to_sheet(detailRows);
+    const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+
+    // Column widths for Detail Sheet
+    wsDetail['!cols'] = [
+      { wch: 5 },  // No
+      { wch: 24 }, // Nama
+      { wch: 26 }, // Proyek
+      { wch: 12 }, // Tipe
+      { wch: 18 }, // Harga Unit
+      { wch: 22 }, // Bank
+      { wch: 18 }, // Tgl Masuk
+      { wch: 18 }, // Kelengkapan
+      { wch: 18 }, // Status Coaching
+      { wch: 16 }, // Tgl Coaching
+      { wch: 20 }, // Status Wawancara
+      { wch: 16 }, // Tgl Wawancara
+      { wch: 20 }, // Status Bank
+      { wch: 20 }, // Plafon
+      { wch: 18 }, // Durasi
+      { wch: 18 }, // Target Akad
+      { wch: 35 }  // Catatan
+    ];
+
+    // Column widths for Summary Sheet
+    wsSummary['!cols'] = [
+      { wch: 32 }, // Metrik
+      { wch: 36 }  // Nilai
+    ];
+
+    // Append sheets to workbook
+    XLSX.utils.book_append_sheet(wb, wsDetail, "Data Detail KPR");
+    XLSX.utils.book_append_sheet(wb, wsSummary, "Ringkasan Eksekutif");
+
+    // Write file
+    const dateStr = new Date().toISOString().split("T")[0];
+    XLSX.writeFile(wb, `Laporan_Monitoring_KPR_${dateStr}.xlsx`);
   };
 
   // Print PDF / Print Window
