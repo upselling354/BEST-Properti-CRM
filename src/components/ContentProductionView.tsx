@@ -58,7 +58,8 @@ export const ContentProductionView: React.FC = () => {
   } = useCRM();
 
   // Component states
-  const [activeTab, setActiveTab] = useState<"board" | "list" | "calendar">("board");
+  const [activeTab, setActiveTab] = useState<"board" | "list" | "calendar" | "kpi">("board");
+  const [selectedWeekOffset, setSelectedWeekOffset] = useState(0);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showKpiModal, setShowKpiModal] = useState(false);
@@ -258,6 +259,90 @@ export const ContentProductionView: React.FC = () => {
       adsStatus: adsPosted >= adsTarget ? "Excellent" : "Needs Production"
     };
   }, [contentProductions, currentWeekRange, contentKpiTargets]);
+
+  // Active Week Range based on selectedWeekOffset
+  const activeWeekRange = useMemo(() => {
+    const today = new Date();
+    today.setDate(today.getDate() - selectedWeekOffset * 7);
+    const day = today.getDay();
+    const diff = today.getDate() - day + (day === 0 ? -6 : 1);
+    const monday = new Date(today.setDate(diff));
+    monday.setHours(0, 0, 0, 0);
+
+    const sunday = new Date(monday);
+    sunday.setDate(monday.getDate() + 6);
+    sunday.setHours(23, 59, 59, 999);
+
+    return {
+      start: monday,
+      end: sunday,
+      mondayStr: getLocalDateString(monday),
+      sundayStr: getLocalDateString(sunday),
+      label: selectedWeekOffset === 0 ? "Minggu Ini" : selectedWeekOffset === 1 ? "Minggu Lalu" : `${selectedWeekOffset} Minggu Lalu`
+    };
+  }, [selectedWeekOffset]);
+
+  // Comprehensive Active Week Statistics for KPI Analysis
+  const activeWeekStats = useMemo(() => {
+    const startMs = activeWeekRange.start.getTime();
+    const endMs = activeWeekRange.end.getTime();
+
+    const weekItems = contentProductions.filter(item => {
+      const dateToUse = (item.status === "Posted" && item.publishDate) ? item.publishDate : item.targetDate;
+      if (!dateToUse) return false;
+      const itemMs = new Date(dateToUse).getTime();
+      return itemMs >= startMs && itemMs <= endMs;
+    });
+
+    const reelsPosted = weekItems.filter(item => item.type === "Reels" && item.status === "Posted").length;
+    const adsPosted = weekItems.filter(item => item.type === "Ads" && item.status === "Posted").length;
+
+    const reelsTarget = contentKpiTargets?.weeklyReelsTarget || 4;
+    const adsTarget = contentKpiTargets?.weeklyAdsTarget || 3;
+
+    // Editor statistics map
+    const editorStatsMap: Record<string, { editorName: string; reelsCount: number; adsCount: number; totalPosted: number }> = {};
+    
+    teamMembers.forEach(m => {
+      editorStatsMap[m.id] = { editorName: m.name, reelsCount: 0, adsCount: 0, totalPosted: 0 };
+    });
+
+    weekItems.forEach(item => {
+      if (item.status === "Posted" && item.editorId) {
+        if (!editorStatsMap[item.editorId]) {
+          editorStatsMap[item.editorId] = { editorName: item.editorName || "Unknown", reelsCount: 0, adsCount: 0, totalPosted: 0 };
+        }
+        if (item.type === "Reels") {
+          editorStatsMap[item.editorId].reelsCount += 1;
+        } else if (item.type === "Ads") {
+          editorStatsMap[item.editorId].adsCount += 1;
+        }
+        editorStatsMap[item.editorId].totalPosted += 1;
+      }
+    });
+
+    // Platform statistics map
+    const platformStatsMap: Record<string, number> = {};
+    weekItems.forEach(item => {
+      if (item.status === "Posted" && item.platforms) {
+        item.platforms.forEach(p => {
+          platformStatsMap[p] = (platformStatsMap[p] || 0) + 1;
+        });
+      }
+    });
+
+    return {
+      weekItems,
+      reelsPosted,
+      adsPosted,
+      reelsTarget,
+      adsTarget,
+      reelsPct: Math.min(100, Math.round((reelsPosted / reelsTarget) * 100)),
+      adsPct: Math.min(100, Math.round((adsPosted / adsTarget) * 100)),
+      editorStats: Object.values(editorStatsMap),
+      platformStats: platformStatsMap
+    };
+  }, [contentProductions, activeWeekRange, contentKpiTargets, teamMembers]);
 
   // Kanban column definition
   const columns: { id: ContentProduction["status"]; label: string; color: string; bg: string; dot: string }[] = [
@@ -681,6 +766,340 @@ export const ContentProductionView: React.FC = () => {
     );
   };
 
+  // Render KPI Performance View
+  const renderKpiView = () => {
+    return (
+      <div className="space-y-6 text-left">
+        {/* KPI HEADER & WEEK SELECTOR BAR */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-xs space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+            <div className="flex items-center gap-3">
+              <span className="p-2.5 bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-400 rounded-2xl border border-pink-100 dark:border-pink-900/40">
+                <Target className="w-5 h-5" />
+              </span>
+              <div>
+                <h3 className="text-sm font-black text-slate-850 dark:text-slate-100 uppercase tracking-wider">
+                  Matriks Evaluasi Pencapaian KPI Konten
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5 font-medium">
+                  Monitoring rasio ketercapaian target mingguan tim kreatif, performa per editor, dan distribusi platform.
+                </p>
+              </div>
+            </div>
+
+            {/* Week Offset Selector */}
+            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-950 p-1 rounded-2xl border border-slate-200 dark:border-slate-800 self-start md:self-auto">
+              {[
+                { offset: 0, label: "Minggu Ini" },
+                { offset: 1, label: "1 Mgg Lalu" },
+                { offset: 2, label: "2 Mgg Lalu" },
+                { offset: 3, label: "3 Mgg Lalu" }
+              ].map((item) => (
+                <button
+                  key={item.offset}
+                  onClick={() => setSelectedWeekOffset(item.offset)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                    selectedWeekOffset === item.offset
+                      ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs border border-slate-200/60 dark:border-slate-700"
+                      : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-500">
+            <div className="flex items-center gap-2">
+              <span className="text-slate-400 uppercase tracking-wider text-[10px]">Periode Evaluasi:</span>
+              <span className="font-mono text-indigo-600 dark:text-indigo-400 font-extrabold bg-indigo-50 dark:bg-indigo-950/40 px-2.5 py-1 rounded-lg border border-indigo-100 dark:border-indigo-900/40">
+                {activeWeekRange.mondayStr} s/d {activeWeekRange.sundayStr}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {currentUser && ["Admin", "Manager", "Owner"].includes(currentUser.role) && (
+                <button
+                  onClick={() => setShowKpiModal(true)}
+                  className="px-3 py-1 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1 transition-all cursor-pointer"
+                >
+                  <Settings2 className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Ubah Target KPI</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 3 BENTO SUMMARY KPI CARDS */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {/* REELS KPI METRIC */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-xs space-y-3 relative overflow-hidden">
+            <div className="flex justify-between items-center">
+              <span className="text-[10px] font-black uppercase tracking-widest text-pink-600 dark:text-pink-400 bg-pink-50 dark:bg-pink-950/40 px-2.5 py-1 rounded-lg">
+                Reels (Organik)
+              </span>
+              <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                activeWeekStats.reelsPosted >= activeWeekStats.reelsTarget 
+                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                  : activeWeekStats.reelsPosted >= 3
+                  ? "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300"
+                  : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+              }`}>
+                {activeWeekStats.reelsPosted >= activeWeekStats.reelsTarget ? "Tercapai 100%" : activeWeekStats.reelsPosted >= 3 ? "On Track" : "Perlu Output"}
+              </span>
+            </div>
+
+            <div className="flex items-baseline justify-between pt-1">
+              <div>
+                <div className="text-3xl font-black text-slate-850 dark:text-slate-100">
+                  {activeWeekStats.reelsPosted} <span className="text-sm font-bold text-slate-400">/ {activeWeekStats.reelsTarget} video</span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-medium mt-0.5">Target mingguan: 3-5 Reels</p>
+              </div>
+              <div className="text-right">
+                <span className="text-2xl font-black font-mono text-pink-600 dark:text-pink-400">
+                  {activeWeekStats.reelsPct}%
+                </span>
+                <span className="text-[9px] text-slate-400 block uppercase font-bold">Pencapaian</span>
+              </div>
+            </div>
+
+            <div className="w-full bg-slate-100 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden">
+              <div 
+                className="bg-gradient-to-r from-pink-500 to-indigo-600 h-full rounded-full transition-all duration-500" 
+                style={{ width: `${activeWeekStats.reelsPct}%` }}
+              />
+            </div>
+          </div>
+
+          {/* ADS KPI METRIC */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-xs space-y-3 relative overflow-hidden">
+            <div className="flex justify-between items-center">
+              <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-2.5 py-1 rounded-lg">
+                Video Ads (Iklan)
+              </span>
+              <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                activeWeekStats.adsPosted >= activeWeekStats.adsTarget 
+                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                  : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+              }`}>
+                {activeWeekStats.adsPosted >= activeWeekStats.adsTarget ? "Tercapai 100%" : "Perlu Output"}
+              </span>
+            </div>
+
+            <div className="flex items-baseline justify-between pt-1">
+              <div>
+                <div className="text-3xl font-black text-slate-850 dark:text-slate-100">
+                  {activeWeekStats.adsPosted} <span className="text-sm font-bold text-slate-400">/ {activeWeekStats.adsTarget} video</span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-medium mt-0.5">Target mingguan: min {activeWeekStats.adsTarget} Ads</p>
+              </div>
+              <div className="text-right">
+                <span className="text-2xl font-black font-mono text-indigo-600 dark:text-indigo-400">
+                  {activeWeekStats.adsPct}%
+                </span>
+                <span className="text-[9px] text-slate-400 block uppercase font-bold">Pencapaian</span>
+              </div>
+            </div>
+
+            <div className="w-full bg-slate-100 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden">
+              <div 
+                className="bg-indigo-600 h-full rounded-full transition-all duration-500" 
+                style={{ width: `${activeWeekStats.adsPct}%` }}
+              />
+            </div>
+          </div>
+
+          {/* TOTAL CONTENT METRIC */}
+          <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-md space-y-3 relative overflow-hidden flex flex-col justify-between">
+            <div className="flex justify-between items-center">
+              <span className="text-[10px] font-black uppercase tracking-widest text-indigo-300 bg-slate-800 px-2.5 py-1 rounded-lg">
+                Total Konten Dipublikasi
+              </span>
+              <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
+            </div>
+
+            <div className="pt-1">
+              <div className="text-3xl font-black font-mono text-slate-100">
+                {activeWeekStats.reelsPosted + activeWeekStats.adsPosted} <span className="text-xs font-sans text-slate-400">Video Finished</span>
+              </div>
+              <p className="text-[11px] text-slate-400 font-medium mt-1">
+                Dari total {activeWeekStats.weekItems.length} draf tugas yang dijadwalkan pada periode {activeWeekRange.label}.
+              </p>
+            </div>
+
+            <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] font-bold text-slate-300">
+              <span>Status Produksi Tim:</span>
+              <span className="text-emerald-400 font-black">
+                {activeWeekStats.reelsPosted + activeWeekStats.adsPosted >= 5 ? "🔥 Produktivitas Tinggi" : "⚡ Berjalan Normal"}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* TEAM MEMBER KPI BREAKDOWN TABLE */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-xs">
+          <div className="p-4 border-b border-slate-150 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/20 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <span className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wide">
+                Pencapaian KPI Konten Per Kreator / Editor Tim ({activeWeekRange.label})
+              </span>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-[9.5px] text-slate-400 font-black uppercase tracking-wider bg-slate-50/50 dark:bg-slate-950/10">
+                  <th className="py-3 px-4">Nama Editor / Kreator</th>
+                  <th className="py-3 px-4 text-center">Reels Uploaded</th>
+                  <th className="py-3 px-4 text-center">Ads Uploaded</th>
+                  <th className="py-3 px-4 text-center">Total Output Video</th>
+                  <th className="py-3 px-4">Status Kontribusi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-850">
+                {activeWeekStats.editorStats.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
+                      Belum ada data tim editor.
+                    </td>
+                  </tr>
+                ) : (
+                  activeWeekStats.editorStats.map((editor, idx) => {
+                    return (
+                      <tr key={idx} className="hover:bg-slate-50/60 dark:hover:bg-slate-850/40 transition-colors">
+                        <td className="py-3 px-4 font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                          <span className="w-6 h-6 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 text-[10px] font-black flex items-center justify-center border border-indigo-100 dark:border-indigo-900/40">
+                            {editor.editorName.substring(0, 2).toUpperCase()}
+                          </span>
+                          <span>{editor.editorName}</span>
+                        </td>
+                        <td className="py-3 px-4 text-center font-bold font-mono text-pink-600 dark:text-pink-400">
+                          {editor.reelsCount} Reels
+                        </td>
+                        <td className="py-3 px-4 text-center font-bold font-mono text-indigo-600 dark:text-indigo-400">
+                          {editor.adsCount} Ads
+                        </td>
+                        <td className="py-3 px-4 text-center font-black font-mono text-slate-800 dark:text-slate-100">
+                          {editor.totalPosted} Video
+                        </td>
+                        <td className="py-3 px-4">
+                          {editor.totalPosted >= 3 ? (
+                            <span className="text-[9.5px] font-extrabold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 px-2 py-0.5 rounded-md border border-emerald-200/50">
+                              ✓ Kontributor Aktif (Sangat Baik)
+                            </span>
+                          ) : editor.totalPosted > 0 ? (
+                            <span className="text-[9.5px] font-extrabold text-blue-700 bg-blue-50 dark:bg-blue-950/40 dark:text-blue-300 px-2 py-0.5 rounded-md border border-blue-200/50">
+                              On-Progress ({editor.totalPosted} Video)
+                            </span>
+                          ) : (
+                            <span className="text-[9.5px] font-extrabold text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md">
+                              Belum Ada Upload Minggu Ini
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* PLATFORM DISTRIBUTION & PUBLISHED CONTENT LIST */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {/* PLATFORM BREAKDOWN CARD */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-xs space-y-3">
+            <h4 className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center gap-2">
+              <Share2 className="w-4 h-4 text-indigo-500" />
+              <span>Distribusi Channel Platform</span>
+            </h4>
+            
+            <div className="space-y-2 pt-1">
+              {platformOptions.map((plat) => {
+                const count = activeWeekStats.platformStats[plat] || 0;
+                const style = getPlatformIconStyle(plat);
+
+                return (
+                  <div key={plat} className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-950/40 border border-slate-100 dark:border-slate-850">
+                    <span className={`text-[9px] font-bold px-2 py-0.5 rounded uppercase font-mono ${style.bg}`}>
+                      {plat}
+                    </span>
+                    <span className="text-xs font-black font-mono text-slate-800 dark:text-slate-200">
+                      {count} Video
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* LIST OF PUBLISHED CONTENT THIS WEEK */}
+          <div className="md:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 shadow-xs space-y-3">
+            <h4 className="text-xs font-black text-slate-800 dark:text-slate-200 uppercase tracking-wider flex items-center justify-between">
+              <span className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                <span>Rincian Konten Berhasil Diupload ({activeWeekRange.label})</span>
+              </span>
+              <span className="text-[10px] font-mono text-slate-400">
+                {activeWeekStats.weekItems.filter(i => i.status === "Posted").length} Uploaded
+              </span>
+            </h4>
+
+            <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
+              {activeWeekStats.weekItems.filter(i => i.status === "Posted").length === 0 ? (
+                <div className="py-8 text-center text-slate-400 text-xs italic bg-slate-50 dark:bg-slate-950/30 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800">
+                  Belum ada konten yang berstatus "Posted" pada {activeWeekRange.label}.
+                </div>
+              ) : (
+                activeWeekStats.weekItems.filter(i => i.status === "Posted").map((item) => (
+                  <div key={item.id} className="p-3 bg-slate-50 dark:bg-slate-950/40 border border-slate-100 dark:border-slate-850 rounded-2xl flex items-center justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className={`text-[8px] font-black uppercase px-2 py-0.5 rounded ${
+                          item.type === "Reels" ? "bg-pink-50 text-pink-600 dark:bg-pink-950/40 dark:text-pink-400" : "bg-indigo-50 text-indigo-600 dark:bg-indigo-950/40 dark:text-indigo-400"
+                        }`}>
+                          {item.type}
+                        </span>
+                        <h5 className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                          {item.title}
+                        </h5>
+                      </div>
+                      <div className="flex items-center gap-3 text-[10px] text-slate-400 font-medium">
+                        <span>Editor: <strong>{item.editorName}</strong></span>
+                        <span>•</span>
+                        <span>Tgl Posting: {item.publishDate || item.targetDate}</span>
+                      </div>
+                    </div>
+
+                    {item.videoUrl ? (
+                      <a
+                        href={item.videoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-600 dark:text-indigo-400 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-all shrink-0"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Link Video</span>
+                      </a>
+                    ) : (
+                      <span className="text-[10px] text-slate-400 italic shrink-0">Tidak ada URL</span>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6" id="content-production-management-view">
       {/* HEADER SECTION */}
@@ -748,7 +1167,15 @@ export const ContentProductionView: React.FC = () => {
                 style={{ width: `${Math.min(100, (weeklyStats.reelsPosted / weeklyStats.reelsTarget) * 100)}%` }}
               />
             </div>
-            <p className="text-[9px] text-slate-450 font-medium italic text-left">Target output: 3-5 video Reels per minggu untuk organik branding.</p>
+            <div className="flex items-center justify-between pt-1">
+              <p className="text-[9px] text-slate-450 font-medium italic text-left">Target output: 3-5 video Reels per minggu untuk organik branding.</p>
+              <button
+                onClick={() => setActiveTab("kpi")}
+                className="text-[9.5px] font-extrabold text-pink-600 dark:text-pink-400 hover:underline cursor-pointer shrink-0 ml-1"
+              >
+                Detail KPI →
+              </button>
+            </div>
           </div>
         </div>
 
@@ -780,7 +1207,15 @@ export const ContentProductionView: React.FC = () => {
                 style={{ width: `${Math.min(100, (weeklyStats.adsPosted / weeklyStats.adsTarget) * 100)}%` }}
               />
             </div>
-            <p className="text-[9px] text-slate-450 font-medium italic text-left">Target output: minimal 3 video iklan berbayar diposting per minggu.</p>
+            <div className="flex items-center justify-between pt-1">
+              <p className="text-[9px] text-slate-450 font-medium italic text-left">Target output: minimal 3 video iklan berbayar diposting per minggu.</p>
+              <button
+                onClick={() => setActiveTab("kpi")}
+                className="text-[9.5px] font-extrabold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer shrink-0 ml-1"
+              >
+                Detail KPI →
+              </button>
+            </div>
           </div>
         </div>
 
@@ -857,6 +1292,17 @@ export const ContentProductionView: React.FC = () => {
             >
               <Calendar className="w-3.5 h-3.5" />
               <span>Kalender Posting</span>
+            </button>
+            <button
+              onClick={() => setActiveTab("kpi")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1 ${
+                activeTab === "kpi"
+                  ? "bg-white dark:bg-slate-900 text-pink-600 dark:text-pink-400 shadow-xs"
+                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
+              }`}
+            >
+              <Target className="w-3.5 h-3.5 text-pink-500" />
+              <span>Target & KPI Mingguan</span>
             </button>
           </div>
 
@@ -1226,6 +1672,9 @@ export const ContentProductionView: React.FC = () => {
 
       {/* CALENDAR VIEW */}
       {activeTab === "calendar" && renderCalendarView()}
+
+      {/* KPI PERFORMANCE VIEW */}
+      {activeTab === "kpi" && renderKpiView()}
         </div>
       </div>
 
