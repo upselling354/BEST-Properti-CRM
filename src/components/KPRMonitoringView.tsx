@@ -103,6 +103,20 @@ export const KPRMonitoringView: React.FC = () => {
   // Helper lists
   const availableBanks = ["Bank Syariah Indonesia (BSI)", "Bank Mandiri", "BRI", "BTN", "BTN Syariah", "BCA", "BBNI (BNI)", "CIMB Niaga"];
 
+  // Helper to calculate days elapsed since document submission date
+  const getProcessDurationDays = (startDateStr?: string, endDateStr?: string) => {
+    if (!startDateStr) return null;
+    const start = new Date(startDateStr);
+    if (isNaN(start.getTime())) return null;
+    const end = endDateStr ? new Date(endDateStr) : new Date();
+    if (isNaN(end.getTime())) return null;
+    start.setHours(0, 0, 0, 0);
+    end.setHours(0, 0, 0, 0);
+    const diffTime = end.getTime() - start.getTime();
+    const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+    return diffDays < 0 ? 0 : diffDays;
+  };
+
   // Filter KPRs based on queries
   const filteredKprs = useMemo(() => {
     return kprs.filter(item => {
@@ -135,12 +149,22 @@ export const KPRMonitoringView: React.FC = () => {
       ? Math.round(documentCompletionRates.reduce((a, b) => a + b, 0) / documentCompletionRates.length) 
       : 0;
 
+    // Calculate average duration in days
+    const durations = filteredKprs
+      .map(item => getProcessDurationDays(item.documentCompleteDate || (item.createdAt ? item.createdAt.split("T")[0] : undefined)))
+      .filter((d): d is number => d !== null);
+
+    const avgDuration = durations.length 
+      ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) 
+      : 0;
+
     return {
       total,
       totalPlafon,
       approvedCount,
       pendingCount,
-      avgDocs
+      avgDocs,
+      avgDuration
     };
   }, [filteredKprs]);
 
@@ -169,7 +193,7 @@ export const KPRMonitoringView: React.FC = () => {
     setNewBankName("Bank Mandiri");
     setNewCoaching("Belum Mulai");
     setNewCoachingCompleteDate("");
-    setNewDocumentCompleteDate("");
+    setNewDocumentCompleteDate(new Date().toISOString().split("T")[0]);
     setNewInterview("Belum Dijadwalkan");
     setNewInterviewDate("");
     setNewApproval("Menunggu");
@@ -400,10 +424,10 @@ export const KPRMonitoringView: React.FC = () => {
 
           <div className="mt-4 border-t border-slate-800 pt-3 flex items-center justify-between">
             <div>
-              <span className="text-[8px] text-slate-400 uppercase font-bold block">Status Financing</span>
-              <span className="text-xs font-black text-emerald-400 flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5" />
-                Coaching Aktif
+              <span className="text-[8px] text-slate-400 uppercase font-bold block">Rerata Lama Proses</span>
+              <span className="text-xs font-black text-amber-400 flex items-center gap-1 font-mono">
+                <Clock className="w-3.5 h-3.5 text-amber-400" />
+                {stats.avgDuration} Hari
               </span>
             </div>
             <div className="text-right">
@@ -501,6 +525,12 @@ export const KPRMonitoringView: React.FC = () => {
               const checklistPct = getChecklistPercentage(kpr.documentChecklist);
               const checklistCompleted = getCompletedChecklistCount(kpr.documentChecklist);
               
+              const startDate = kpr.documentCompleteDate || (kpr.createdAt ? kpr.createdAt.split("T")[0] : undefined);
+              const processDays = getProcessDurationDays(
+                startDate, 
+                kpr.targetAkadDate && kpr.creditApprovalStatus === "Disetujui" ? kpr.targetAkadDate : undefined
+              );
+
               return (
                 <div key={kpr.id} className="p-4 sm:p-5 hover:bg-slate-50 dark:hover:bg-slate-900/40 transition-all space-y-4">
                   {/* Row 1: Customer info and high level tags */}
@@ -525,6 +555,13 @@ export const KPRMonitoringView: React.FC = () => {
                         }`}>
                           {kpr.creditApprovalStatus}
                         </span>
+
+                        {processDays !== null && (
+                          <span className="text-[8.5px] font-mono font-extrabold px-2 py-0.5 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 border border-amber-200/60 dark:border-amber-800/60 rounded-md flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-amber-500" />
+                            Lama Proses: <span className="font-black">{processDays} Hari</span>
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-4 text-[11px] text-slate-400 font-bold flex-wrap">
@@ -577,11 +614,19 @@ export const KPRMonitoringView: React.FC = () => {
                           style={{ width: `${checklistPct}%` }}
                         />
                       </div>
-                      {kpr.documentCompleteDate && (
-                        <span className="text-[9px] font-mono text-emerald-600 dark:text-emerald-400 font-bold block mt-0.5">
-                          Masuk: {kpr.documentCompleteDate}
+                      <div className="mt-1.5 pt-1 border-t border-slate-200/60 dark:border-slate-800/80 flex flex-col gap-0.5 text-[9px] font-mono">
+                        <span className="text-emerald-600 dark:text-emerald-400 font-bold block">
+                          Masuk: {startDate || "-"}
                         </span>
-                      )}
+                        {processDays !== null && (
+                          <span className="text-amber-700 dark:text-amber-300 font-black bg-amber-100/80 dark:bg-amber-950/80 px-1.5 py-0.5 rounded text-[8.5px] flex items-center justify-between mt-0.5">
+                            <span>Lama Berkas:</span>
+                            <span className="flex items-center gap-1 font-mono text-amber-800 dark:text-amber-200">
+                              <Clock className="w-2.5 h-2.5 text-amber-500 inline" /> {processDays} Hari
+                            </span>
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Stage 2: Coaching */}
