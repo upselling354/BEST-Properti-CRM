@@ -23,7 +23,8 @@ import {
   FolderDown,
   Film,
   CheckSquare,
-  Coins
+  Coins,
+  FileCheck
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 
@@ -57,6 +58,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: "absensi", name: "Absensi & Presensi", icon: CalendarCheck, roles: ["Owner", "Manager", "Admin", "Sales", "CS", "Marketing"] },
     { id: "content", name: "Produksi Konten", icon: Film, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "kpr", name: "Monitoring KPR", icon: CheckSquare, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
+    { id: "doc-automation", name: "Otomatisasi Dokumen", icon: FileCheck, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "activity", name: "Aktivitas Sales", icon: History, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "projects", name: "Project & Stocks", icon: Building2, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "reporting", name: "Laporan & Analitik", icon: FileSpreadsheet, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },

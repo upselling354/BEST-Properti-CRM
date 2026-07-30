@@ -13,6 +13,7 @@ import { UserManagementView } from "./UserManagementView";
 import { AttendanceView } from "./AttendanceView";
 import { ContentProductionView } from "./ContentProductionView";
 import { KPRMonitoringView } from "./KPRMonitoringView";
+import { DocumentAutomationView } from "./DocumentAutomation/DocumentAutomationView";
 import { LoginPage } from "./LoginPage";
 import { useCRM } from "../context/CRMContext";
 
@@ -59,6 +60,8 @@ export const Layout: React.FC = () => {
         return <ContentProductionView />;
       case "kpr":
         return <KPRMonitoringView />;
+      case "doc-automation":
+        return <DocumentAutomationView />;
       case "activity":
         return <ActivityMonitoringView />;
       case "projects":
