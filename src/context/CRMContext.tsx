@@ -1473,17 +1473,30 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }),
       });
 
-      const data = await response.json();
+      const responseText = await response.text();
+      let data: any = {};
+      try {
+        data = responseText ? JSON.parse(responseText) : {};
+      } catch (parseErr) {
+        data = { message: `Gagal membaca respon JSON dari server (${response.status}): ${responseText || 'Kosong'}` };
+      }
+
+      const isSuccess = response.ok && data.success !== false;
+      const extractedReason = data.reason || 
+        data.response?.error?.message || 
+        data.error || 
+        data.message || 
+        (isSuccess ? null : `Status HTTP Error: ${response.status}`);
       
       const newLog = {
         id: "capilog-" + Date.now() + "-" + Math.floor(Math.random() * 1000),
         timestamp: new Date().toISOString(),
         eventName,
         leadName: lead.nama,
-        status: data.mode === "simulation" ? "simulated" : (response.ok ? "success" : "failed"),
-        payload: data.payload,
+        status: data.mode === "simulation" ? "simulated" : (isSuccess ? "success" : "failed"),
+        payload: data.payload || { status_transisi: `${previousStatus || "Prospek"} -> ${status}`, lead: lead.nama },
         response: data.response || null,
-        reason: data.reason || null
+        reason: extractedReason
       };
 
       setMetaConversionLogs(prev => {
@@ -1511,8 +1524,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         eventName,
         leadName: lead.nama,
         status: "failed",
-        payload: { status_transisi: `${previousStatus} -> ${status}`, lead: lead.nama },
-        reason: err.message
+        payload: { status_transisi: `${previousStatus || "Prospek"} -> ${status}`, lead: lead.nama },
+        reason: `Jaringan/Client Error: ${err.message}`
       };
 
       setMetaConversionLogs(prev => {

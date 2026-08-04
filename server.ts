@@ -413,7 +413,13 @@ app.post("/api/meta/conversion", async (req, res) => {
       }),
     });
 
-    const responseData = await response.json() as any;
+    const responseText = await response.text();
+    let responseData: any = null;
+    try {
+      responseData = responseText ? JSON.parse(responseText) : null;
+    } catch (parseErr) {
+      responseData = { rawResponse: responseText };
+    }
 
     if (response.ok) {
       res.json({
@@ -424,19 +430,26 @@ app.post("/api/meta/conversion", async (req, res) => {
         response: responseData,
       });
     } else {
-      res.status(response.status).json({
+      const fbErrMsg = responseData?.error?.message
+        ? `Meta API Error (${responseData.error.code || responseData.error.type || "CAPI"}): ${responseData.error.message}`
+        : `Facebook API Error ${response.status}: ${response.statusText || "Gagal mengirim event CAPI"}`;
+
+      res.status(response.status || 400).json({
         success: false,
         mode: "live",
-        message: "Failed sending to Facebook API.",
+        message: fbErrMsg,
+        reason: fbErrMsg,
         payload: eventPayload,
         response: responseData,
       });
     }
   } catch (error: any) {
+    const errorDetail = `Exception sending to Meta CAPI: ${error.message || "Unknown Network Error"}`;
     res.status(500).json({
       success: false,
       mode: "live",
-      message: "Exception occurred sending to Facebook CAPI.",
+      message: errorDetail,
+      reason: errorDetail,
       payload: eventPayload,
       error: error.message,
     });
