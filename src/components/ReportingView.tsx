@@ -40,7 +40,8 @@ import {
   Share2,
   Building2,
   ShieldCheck,
-  Search
+  Search,
+  Info
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Lead, TeamMember, DailyActivity, PropertyProject } from "../types";
@@ -1433,6 +1434,89 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
           return (
             <div className="space-y-6 animate-fade-in">
+              {/* HIGH VISIBILITY CPS AUDIT & CALCULATION BANNER */}
+              <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-5 border border-indigo-500/30 shadow-xl space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0 shadow-inner">
+                      <Calculator className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-mono font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                          Kalkulasi Resmi Metrik CPS (Cost Per Survey)
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono">Formula: Total Anggaran ÷ Total Kunjungan Survei</span>
+                      </div>
+                      <h3 className="text-base sm:text-lg font-black text-white tracking-wide mt-1">
+                        CPS = Rp {blendedMarketingExpense.toLocaleString("id-ID")} ÷ {metrics.everSurveyCount} Survei = <span className="text-emerald-400 font-mono font-black underline decoration-emerald-500/50 decoration-2">Rp {(cpsBlendedCalculated > 0 ? cpsBlendedCalculated : Math.round(blendedMarketingExpense / (metrics.everSurveyCount || 1))).toLocaleString("id-ID")} / Kunjungan</span>
+                      </h3>
+                      <p className="text-xs text-slate-300 mt-1">
+                        Data pembagian diperoleh dari total modal anggaran pemasaran <strong className="text-white">Rp {blendedMarketingExpense.toLocaleString("id-ID")}</strong> dibagi total konsumen yang berhasil mencapai tahapan survei lokasi (<strong className="text-emerald-300">{metrics.everSurveyCount} Konsumen Survei Valid</strong>).
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Quick Visual Formula Box */}
+                  <div className="bg-slate-800/90 border border-indigo-500/30 rounded-xl p-3.5 space-y-2 shrink-0 self-start lg:self-auto min-w-[290px]">
+                    <span className="text-[9px] font-black uppercase text-indigo-300 tracking-wider block">Rincian Komponen Pembagian</span>
+                    <div className="flex items-center justify-between gap-3 text-xs font-mono">
+                      <span className="text-slate-300">Total Anggaran (Spend):</span>
+                      <span className="font-bold text-white">Rp {blendedMarketingExpense.toLocaleString("id-ID")}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 text-xs font-mono">
+                      <span className="text-slate-300">Total Kunjungan (Survei):</span>
+                      <button
+                        type="button"
+                        onClick={() => setDrillDownModal({
+                          isOpen: true,
+                          title: `Validasi ${metrics.everSurveyCount} Konsumen Reached Survey`,
+                          subtitle: "Daftar konsumen yang sudah mengunjungi / survei lokasi properti",
+                          metricType: "survey",
+                          leadsList: metrics.everSurveyLeads || []
+                        })}
+                        className="font-bold text-emerald-400 underline hover:text-emerald-300 cursor-pointer flex items-center gap-1"
+                      >
+                        <span>{metrics.everSurveyCount} orang</span>
+                        <Search className="w-3 h-3 text-emerald-400" />
+                      </button>
+                    </div>
+                    <div className="border-t border-slate-700 pt-1.5 flex items-center justify-between gap-3 text-xs font-mono font-black">
+                      <span className="text-indigo-300">Hasil Akhir CPS:</span>
+                      <span className="text-emerald-400 text-sm">Rp {(cpsBlendedCalculated > 0 ? cpsBlendedCalculated : Math.round(blendedMarketingExpense / (metrics.everSurveyCount || 1))).toLocaleString("id-ID")}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Direct Breakdown Explanation Box inside Banner */}
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 text-xs space-y-2 font-mono">
+                  <div className="flex items-center gap-2 text-indigo-300 font-bold text-[11px] uppercase tracking-wider">
+                    <Info className="w-4 h-4 text-indigo-400" />
+                    <span>Asal-Usul Rincian Angka Pembagian:</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-slate-300 text-[11px] font-mono">
+                    <div className="bg-slate-900/80 p-2.5 rounded-lg border border-slate-800 space-y-1">
+                      <span className="text-indigo-400 font-bold block">1. Angka Rp {blendedMarketingExpense.toLocaleString("id-ID")} (Total Anggaran):</span>
+                      <p className="text-slate-300 text-[10.5px]">
+                        • Biaya Iklan (Meta/Google Ads): <strong className="text-white">Rp {totalAdSpendInputted.toLocaleString("id-ID")}</strong>
+                        <br />
+                        • Overhead Operasional ({filteredLeads.length} leads × Rp {costOther.toLocaleString("id-ID")}): <strong className="text-white">Rp {(costOther * filteredLeads.length).toLocaleString("id-ID")}</strong>
+                      </p>
+                    </div>
+                    <div className="bg-slate-900/80 p-2.5 rounded-lg border border-slate-800 space-y-1">
+                      <span className="text-emerald-400 font-bold block">2. Angka {metrics.everSurveyCount} Survei (Total Kumulatif Pernah Survei):</span>
+                      <p className="text-slate-300 text-[10.5px] leading-relaxed">
+                        • <strong className="text-amber-300">13 Konsumen</strong>: Saat ini masih berada di posisi stage <strong className="text-white">"Survey Show Unit"</strong> di Pipeline Kanban.
+                        <br />
+                        • <strong className="text-emerald-300">+{metrics.everSurveyCount - filteredLeads.filter(l => l.status === "Survey").length} Konsumen</strong>: Sudah naik tahap ke <strong className="text-white">Negosiasi, Booking, atau Closing</strong> (sehingga pindah kolom dari Kanban Survey, tapi tetap dihitung pernah survei).
+                        <br />
+                        • Klik <button type="button" onClick={() => setDrillDownModal({ isOpen: true, title: `Validasi ${metrics.everSurveyCount} Konsumen Reached Survey`, subtitle: "Daftar konsumen yang pernah survei lokasi", metricType: "survey", leadsList: metrics.everSurveyLeads || [] })} className="text-emerald-400 underline font-bold cursor-pointer">di sini untuk buka daftar {metrics.everSurveyCount} nama konsumennya</button>.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {/* Header Title with Subnavigation Pills */}
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-50 dark:bg-slate-900 p-4 rounded-2xl border border-slate-100 dark:border-slate-800">
                 <div>
