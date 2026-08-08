@@ -38,13 +38,123 @@ import {
   Eye,
   Settings,
   Share2,
-  Building2
+  Building2,
+  ShieldCheck,
+  Search
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Lead, TeamMember, DailyActivity, PropertyProject } from "../types";
 
 // Extracted color palette for premium design aesthetics
 const COLORS = ["#1E3A8A", "#22C55E", "#EAB308", "#F97316", "#EC4899", "#8B5CF6", "#3B82F6", "#14B8A6"];
+
+// ============================================================================
+// AUDIT & VALIDATION HELPER FUNCTIONS FOR CPS & MARKETING FUNNEL
+// ============================================================================
+
+/**
+ * Checks whether a lead has ever reached the Survey milestone in their lifetime/history.
+ * Validates against:
+ * 1. Current pipeline status is "Survey", "Negosiasi", "Booking", or "Closing"
+ * 2. Explicit surveyDate field populated
+ * 3. Any entry in followUpHistory with visit type, stage >= 4, or note/status containing "survey"/"survei"
+ * 4. Catatan / notes containing "survey" or "survei"
+ */
+export const hasEverReachedSurvey = (lead: Lead): boolean => {
+  if (!lead) return false;
+  
+  // 1. Pipeline status check (Survey, Negosiasi, Booking, Closing all occur after Survey)
+  if (["Survey", "Negosiasi", "Booking", "Closing"].includes(lead.status)) {
+    return true;
+  }
+
+  // 2. Explicit surveyDate check
+  if (lead.surveyDate && lead.surveyDate.trim().length > 0) {
+    return true;
+  }
+
+  // 3. Follow-up history check
+  if (lead.followUpHistory && Array.isArray(lead.followUpHistory)) {
+    const hasSurveyHistory = lead.followUpHistory.some(h => {
+      if (!h) return false;
+      const stageMatch = typeof h.stage === "number" && h.stage >= 4;
+      const typeMatch = h.type === "visit";
+      const noteText = (h.note || "").toLowerCase();
+      const statusText = (h.status || "").toLowerCase();
+      return stageMatch || typeMatch || noteText.includes("survey") || noteText.includes("survei") || statusText.includes("survey") || statusText.includes("survei");
+    });
+    if (hasSurveyHistory) return true;
+  }
+
+  // 4. Notes / Catatan check
+  const cat = (lead.catatan || "").toLowerCase();
+  if (cat.includes("survey") || cat.includes("survei")) {
+    return true;
+  }
+
+  return false;
+};
+
+/**
+ * Checks whether a lead has ever reached the Contacted / Appointment milestone.
+ */
+export const hasEverReachedContacted = (lead: Lead): boolean => {
+  if (!lead) return false;
+  if (["Warm Leads", "Hot Leads", "Survey", "Negosiasi", "Booking", "Closing"].includes(lead.status)) return true;
+  if (lead.followUpHistory && lead.followUpHistory.length > 0) return true;
+  return false;
+};
+
+/**
+ * Checks whether a lead has ever reached the Booking milestone.
+ */
+export const hasEverReachedBooking = (lead: Lead): boolean => {
+  if (!lead) return false;
+  if (["Booking", "Closing"].includes(lead.status)) return true;
+  if (lead.followUpHistory && lead.followUpHistory.some(h => (h.stage || 0) >= 8 || (h.status || "").toLowerCase().includes("booking"))) return true;
+  return false;
+};
+
+/**
+ * Checks whether a lead has ever reached the Closing / Akad milestone.
+ */
+export const hasEverReachedClosing = (lead: Lead): boolean => {
+  if (!lead) return false;
+  if (lead.status === "Closing") return true;
+  if (lead.followUpHistory && lead.followUpHistory.some(h => (h.stage || 0) >= 14 || (h.status || "").toLowerCase().includes("closing") || (h.status || "").toLowerCase().includes("akad"))) return true;
+  return false;
+};
+
+/**
+ * Returns formatted date when the lead conducted survey, or fallback timestamp.
+ */
+export const getSurveyDate = (lead: Lead): string => {
+  if (lead.surveyDate) {
+    return lead.surveyDate.split("T")[0];
+  }
+  if (lead.followUpHistory && Array.isArray(lead.followUpHistory)) {
+    const surveyLog = lead.followUpHistory.find(h => 
+      h.type === "visit" || 
+      (h.stage || 0) >= 4 || 
+      (h.note || "").toLowerCase().includes("survey") || 
+      (h.note || "").toLowerCase().includes("survei")
+    );
+    if (surveyLog && surveyLog.date) {
+      return surveyLog.date.split("T")[0];
+    }
+  }
+  if (lead.updatedAt) return lead.updatedAt.split("T")[0];
+  if (lead.createdAt) return lead.createdAt.split("T")[0];
+  return "-";
+};
+
+/**
+ * Helper to determine if a lead source is a Paid Ad source
+ */
+export const isPaidAdSource = (sumber: string = ""): boolean => {
+  const s = sumber.toLowerCase();
+  return s.includes("meta") || s.includes("facebook") || s.includes("instagram") || s.includes("tiktok") || s.includes("google") || s.includes("ads") || s.includes("paid");
+};
 
 interface ReportingViewProps {
   initialSubView?: string;
@@ -101,6 +211,17 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [showEmailPreview, setShowEmailPreview] = useState(false);
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [selectedDailyDate, setSelectedDailyDate] = useState(() => new Date().toISOString().split("T")[0]);
+
+  // Consumer Drill-Down Validation Modal State
+  const [drillDownModal, setDrillDownModal] = useState<{
+    isOpen: boolean;
+    title: string;
+    subtitle: string;
+    metricType: "leads" | "contacted" | "survey" | "booking" | "closing";
+    sourceName?: string;
+    leadsList: Lead[];
+  } | null>(null);
+  const [drillDownSearch, setDrillDownSearch] = useState("");
 
   // Marketing budget cost settings (adjustable by user)
   const [costMetaAds, setCostMetaAds] = useState<number>(45000);
@@ -501,7 +622,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const metrics = useMemo(() => {
     const totalLeadsCount = filteredLeads.length;
     
-    // Pipeline aggregates
+    // Pipeline aggregates (Current Stage Distribution)
     const coldCountVal = filteredLeads.filter(l => l.status === "Cold Leads").length;
     const warmCountVal = filteredLeads.filter(l => l.status === "Warm Leads").length;
     const hotCountVal = filteredLeads.filter(l => l.status === "Hot Leads").length;
@@ -510,6 +631,24 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const bookingCountVal = filteredLeads.filter(l => l.status === "Booking").length;
     const closingCountVal = filteredLeads.filter(l => l.status === "Closing").length;
     const nqCountVal = filteredLeads.filter(l => l.status === "Not Qualified (NQ)").length;
+
+    // EVER REACHED Funnel Milestones (Source of Truth for CPS & Funnel Accuracy)
+    const everContactedLeads = filteredLeads.filter(hasEverReachedContacted);
+    const everSurveyLeads = filteredLeads.filter(hasEverReachedSurvey);
+    const everBookingLeads = filteredLeads.filter(hasEverReachedBooking);
+    const everClosingLeads = filteredLeads.filter(hasEverReachedClosing);
+
+    const everContactedCount = everContactedLeads.length;
+    const everSurveyCount = everSurveyLeads.length; // Denominator for CPS
+    const everBookingCount = everBookingLeads.length;
+    const everClosingCount = everClosingLeads.length;
+
+    // Conversion Rates between Funnel Milestones
+    const leadToContactedRate = totalLeadsCount > 0 ? parseFloat(((everContactedCount / totalLeadsCount) * 100).toFixed(1)) : 0;
+    const contactedToSurveyRate = everContactedCount > 0 ? parseFloat(((everSurveyCount / everContactedCount) * 100).toFixed(1)) : 0;
+    const surveyToBookingRate = everSurveyCount > 0 ? parseFloat(((everBookingCount / everSurveyCount) * 100).toFixed(1)) : 0;
+    const bookingToClosingRate = everBookingCount > 0 ? parseFloat(((everClosingCount / everBookingCount) * 100).toFixed(1)) : 0;
+    const overallFunnelRate = totalLeadsCount > 0 ? parseFloat(((everClosingCount / totalLeadsCount) * 100).toFixed(1)) : 0;
 
     const totalSuccessVal = bookingCountVal + closingCountVal;
     const overallConversionVal = totalLeadsCount > 0 ? Math.round((totalSuccessVal / totalLeadsCount) * 100) : 0;
@@ -536,6 +675,19 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       bookingCount: bookingCountVal,
       closingCount: closingCountVal,
       nqCount: nqCountVal,
+      everContactedLeads,
+      everSurveyLeads,
+      everBookingLeads,
+      everClosingLeads,
+      everContactedCount,
+      everSurveyCount,
+      everBookingCount,
+      everClosingCount,
+      leadToContactedRate,
+      contactedToSurveyRate,
+      surveyToBookingRate,
+      bookingToClosingRate,
+      overallFunnelRate,
       totalSuccess: totalSuccessVal,
       overallConversion: overallConversionVal,
       funnelData: funnelDataArray
@@ -761,33 +913,80 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     alert("Acuan Target KPI iklan berhasil diperbarui!");
   };
 
-  // Dynamic calculations for LEAD SOURCE EFFICIENCY - showing sources with highest conversion rate
+  // Dynamic calculations for LEAD SOURCE EFFICIENCY - showing sources with highest conversion rate & CPS
   const leadSourceEfficiency = useMemo(() => {
     const leadSources = Array.from(new Set(leads.map(l => l.sumberLeads || "Lain-lain"))) as string[];
     return leadSources.map(source => {
-      const totalSourceLeads = filteredLeads.filter(l => l.sumberLeads === source).length;
-      const bookingAndClosing = filteredLeads.filter(l => l.sumberLeads === source && (l.status === "Booking" || l.status === "Closing")).length;
-      const conversionRate = totalSourceLeads > 0 ? parseFloat(((bookingAndClosing / totalSourceLeads) * 100).toFixed(1)) : 0;
+      const sourceLeadsList = filteredLeads.filter(l => (l.sumberLeads || "Lain-lain") === source);
+      const totalSourceLeads = sourceLeadsList.length;
+
+      const contactedList = sourceLeadsList.filter(hasEverReachedContacted);
+      const surveyList = sourceLeadsList.filter(hasEverReachedSurvey);
+      const bookingList = sourceLeadsList.filter(hasEverReachedBooking);
+      const closingList = sourceLeadsList.filter(hasEverReachedClosing);
+
+      const dealWonCount = bookingList.length + closingList.length;
+      const conversionRate = totalSourceLeads > 0 ? parseFloat(((dealWonCount / totalSourceLeads) * 100).toFixed(1)) : 0;
       
       // Simulate estimated marketing budget spends for cost tracking
       let spendEstimate = 0;
-      if (source.includes("Meta Ads") || source.includes("Facebook")) spendEstimate = totalSourceLeads * costMetaAds;
-      else if (source.includes("Hunter")) spendEstimate = totalSourceLeads * costHunter;
-      else if (source.includes("Affiliate")) spendEstimate = bookingAndClosing * costAffiliate; // commission based
+      if (source.includes("Meta Ads") || source.includes("Facebook") || source.includes("Instagram")) spendEstimate = totalSourceLeads * costMetaAds;
+      else if (source.includes("Hunter") || source.includes("TikTok") || source.includes("Google")) spendEstimate = totalSourceLeads * costHunter;
+      else if (source.includes("Affiliate")) spendEstimate = dealWonCount * costAffiliate; // commission based
       else spendEstimate = totalSourceLeads * costOther; // referral/organic overheads
       
-      const costPerClosing = bookingAndClosing > 0 ? Math.round(spendEstimate / bookingAndClosing) : spendEstimate;
+      const cplVal = totalSourceLeads > 0 ? Math.round(spendEstimate / totalSourceLeads) : 0;
+      const cpsVal = surveyList.length > 0 ? Math.round(spendEstimate / surveyList.length) : (spendEstimate > 0 ? -1 : 0);
+      const cpaVal = closingList.length > 0 ? Math.round(spendEstimate / closingList.length) : (spendEstimate > 0 ? -1 : 0);
 
       return {
         sumber: source,
         leads: totalSourceLeads,
-        dealWon: bookingAndClosing,
+        leadsList: sourceLeadsList,
+        contactedCount: contactedList.length,
+        contactedList: contactedList,
+        surveyCount: surveyList.length,
+        surveyList: surveyList,
+        bookingCount: bookingList.length,
+        bookingList: bookingList,
+        closingCount: closingList.length,
+        closingList: closingList,
+        dealWon: dealWonCount,
         rate: conversionRate,
         spend: spendEstimate,
-        cpc: costPerClosing
+        cpl: cplVal,
+        cps: cpsVal,
+        cpa: cpaVal,
+        cpc: cpaVal > 0 ? cpaVal : cplVal
       };
     }).sort((a, b) => b.rate - a.rate); // Sorted by conversion rate (closing) descending for highest efficiency top billing
   }, [leads, filteredLeads, costMetaAds, costHunter, costAffiliate, costOther]);
+
+  // Derived CPS Ads & Blended Metrics for Audit Banner
+  const totalAdSpendInputted = useMemo(() => {
+    return (adMetrics || []).reduce((acc, m) => acc + (m.spend || 0), 0);
+  }, [adMetrics]);
+
+  const paidSurveysFromLeads = useMemo(() => {
+    return (metrics.everSurveyLeads || []).filter(l => isPaidAdSource(l.sumberLeads));
+  }, [metrics.everSurveyLeads]);
+
+  const blendedMarketingExpense = useMemo(() => {
+    return totalAdSpendInputted > 0 
+      ? totalAdSpendInputted + (costOther * filteredLeads.length)
+      : (costMetaAds * filteredLeads.filter(l => isPaidAdSource(l.sumberLeads)).length) + (costOther * filteredLeads.length);
+  }, [totalAdSpendInputted, costOther, costMetaAds, filteredLeads]);
+
+  const cpsAdsCalculated = useMemo(() => {
+    const spend = totalAdSpendInputted > 0 ? totalAdSpendInputted : (costMetaAds * filteredLeads.filter(l => isPaidAdSource(l.sumberLeads)).length);
+    if (paidSurveysFromLeads.length > 0) return Math.round(spend / paidSurveysFromLeads.length);
+    return spend > 0 ? -1 : 0;
+  }, [totalAdSpendInputted, costMetaAds, filteredLeads, paidSurveysFromLeads]);
+
+  const cpsBlendedCalculated = useMemo(() => {
+    if ((metrics.everSurveyCount || 0) > 0) return Math.round(blendedMarketingExpense / metrics.everSurveyCount);
+    return blendedMarketingExpense > 0 ? -1 : 0;
+  }, [blendedMarketingExpense, metrics.everSurveyCount]);
 
   // Dynamic calculations for PER SALES PERFORMANCE - based on daily activities and deal revenues
   const salesPerformanceData = useMemo(() => {
@@ -2568,12 +2767,185 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                 </div>
               )}
 
-              {/* PILL 3: ESTIMATED LEADS EFFICIENCY FROM CRM (THE ORIGINAL AUTODERIVED ONE) */}
+              {/* PILL 3: ESTIMATED LEADS EFFICIENCY FROM CRM (WITH REAL CPS AUDIT & DRILL-DOWN) */}
               {adSubTab === "crm-auto" && (
                 <div className="space-y-6 animate-fade-in">
+                  
+                  {/* CPS AUDIT & OPTIMALISASI BANNER */}
+                  <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-slate-950 text-white rounded-2xl p-5 border border-slate-800 shadow-xl space-y-5">
+                    {/* Header */}
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                      <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                          <ShieldCheck className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-sm font-extrabold text-white tracking-wide uppercase">
+                              Audit & Optimalisasi Metrik CPS (Cost per Survey)
+                            </h3>
+                            <span className="px-2.5 py-0.5 rounded-full text-[9px] font-mono font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                              Leads Management Source of Truth
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            Perhitungan CPS dihitung dari data transaksi Leads Management dengan kriteria validasi <strong>Ever Reached Survey</strong>.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 text-[10px] font-mono bg-slate-800/80 p-2 rounded-xl border border-slate-700/60 self-start md:self-auto">
+                        <span className="text-slate-400">Rumus CPS Valid:</span>
+                        <span className="text-emerald-400 font-bold">CPS = Total Anggaran ÷ Total Konsumen Ever Reached Survey</span>
+                      </div>
+                    </div>
+
+                    {/* Summary Metrics Cards */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
+                      {/* Card 1: Total Leads */}
+                      <div 
+                        onClick={() => setDrillDownModal({
+                          isOpen: true,
+                          title: "Daftar Seluruh Prospek Masuk (Total Leads)",
+                          subtitle: "Menampilkan seluruh konsumen yang terdaftar di sistem CRM Leads Management",
+                          metricType: "leads",
+                          leadsList: filteredLeads
+                        })}
+                        className="bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 p-3.5 rounded-xl cursor-pointer transition-all hover:border-blue-500/50 group"
+                      >
+                        <div className="flex items-center justify-between text-slate-400 text-[10px] uppercase font-bold tracking-wider">
+                          <span>Total Leads</span>
+                          <UserCheck className="w-3.5 h-3.5 text-blue-400 group-hover:scale-110 transition-transform" />
+                        </div>
+                        <div className="text-xl font-black text-white mt-1.5 font-mono">
+                          {filteredLeads.length} <span className="text-xs font-normal text-slate-400">orang</span>
+                        </div>
+                        <div className="text-[9.5px] text-blue-400 mt-1 font-bold flex items-center justify-between">
+                          <span>Drill-down Data</span>
+                          <span>→</span>
+                        </div>
+                      </div>
+
+                      {/* Card 2: Contacted */}
+                      <div 
+                        onClick={() => setDrillDownModal({
+                          isOpen: true,
+                          title: "Daftar Konsumen Contacted / Janji",
+                          subtitle: "Konsumen yang sudah di-follow up atau terjalin komunikasi",
+                          metricType: "contacted",
+                          leadsList: metrics.everContactedLeads || []
+                        })}
+                        className="bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 p-3.5 rounded-xl cursor-pointer transition-all hover:border-amber-500/50 group"
+                      >
+                        <div className="flex items-center justify-between text-slate-400 text-[10px] uppercase font-bold tracking-wider">
+                          <span>Contacted / Janji</span>
+                          <Clock className="w-3.5 h-3.5 text-amber-400 group-hover:scale-110 transition-transform" />
+                        </div>
+                        <div className="text-xl font-black text-white mt-1.5 font-mono">
+                          {metrics.everContactedCount || 0} <span className="text-xs font-normal text-slate-400">orang</span>
+                        </div>
+                        <div className="text-[9.5px] text-amber-400 mt-1 font-bold flex items-center justify-between">
+                          <span>{metrics.leadToContactedRate || 0}% Konversi</span>
+                          <span>→</span>
+                        </div>
+                      </div>
+
+                      {/* Card 3: EVER REACHED SURVEY */}
+                      <div 
+                        onClick={() => setDrillDownModal({
+                          isOpen: true,
+                          title: "Validasi Konsumen: Ever Reached Survey",
+                          subtitle: "Konsumen yang pernah survei lokasi (termasuk yang saat ini di Negosiasi, Booking, Closing)",
+                          metricType: "survey",
+                          leadsList: metrics.everSurveyLeads || []
+                        })}
+                        className="bg-emerald-950/40 hover:bg-emerald-900/40 border border-emerald-500/40 p-3.5 rounded-xl cursor-pointer transition-all group relative overflow-hidden"
+                      >
+                        <div className="flex items-center justify-between text-emerald-300 text-[10px] uppercase font-black tracking-wider">
+                          <span>Survei Valid (Ever Reached)</span>
+                          <CheckCircle className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
+                        </div>
+                        <div className="text-2xl font-black text-emerald-300 mt-1 font-mono">
+                          {metrics.everSurveyCount || 0} <span className="text-xs font-normal text-slate-300">orang</span>
+                        </div>
+                        <div className="text-[9.5px] text-emerald-400 mt-1 font-bold flex items-center justify-between">
+                          <span>Validasi Rincian List</span>
+                          <span className="bg-emerald-500/20 px-1.5 py-0.5 rounded text-[8.5px]">Klik Visualisasi</span>
+                        </div>
+                      </div>
+
+                      {/* Card 4: CPS ADS (Paid Advertising) */}
+                      <div className="bg-slate-800/60 border border-slate-700/60 p-3.5 rounded-xl">
+                        <div className="flex items-center justify-between text-slate-400 text-[10px] uppercase font-bold tracking-wider">
+                          <span>CPS Ads (Meta/Google)</span>
+                          <Target className="w-3.5 h-3.5 text-blue-400" />
+                        </div>
+                        <div className="text-lg font-black text-white mt-1.5 font-mono">
+                          {cpsAdsCalculated > 0 
+                            ? `Rp ${cpsAdsCalculated.toLocaleString("id-ID")}`
+                            : cpsAdsCalculated === 0 
+                              ? "Rp 0 (Organik)" 
+                              : "- (Belum Ada Survey)"}
+                        </div>
+                        <div className="text-[9px] text-slate-400 mt-1">
+                          Anggaran Iklan ÷ {paidSurveysFromLeads.length} Survei Iklan
+                        </div>
+                      </div>
+
+                      {/* Card 5: BLENDED CPS */}
+                      <div className="bg-slate-800/60 border border-slate-700/60 p-3.5 rounded-xl col-span-2 sm:col-span-1">
+                        <div className="flex items-center justify-between text-slate-400 text-[10px] uppercase font-bold tracking-wider">
+                          <span>Blended CPS (Keseluruhan)</span>
+                          <Coins className="w-3.5 h-3.5 text-emerald-400" />
+                        </div>
+                        <div className="text-lg font-black text-emerald-400 mt-1.5 font-mono">
+                          {cpsBlendedCalculated > 0 
+                            ? `Rp ${cpsBlendedCalculated.toLocaleString("id-ID")}`
+                            : cpsBlendedCalculated === 0 
+                              ? "Rp 0 (Organik)" 
+                              : "- (Belum Ada Survey)"}
+                        </div>
+                        <div className="text-[9px] text-slate-400 mt-1">
+                          Total Budget ÷ {metrics.everSurveyCount || 0} Total Survei
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Funnel conversion bar */}
+                    <div className="bg-slate-800/40 border border-slate-700/50 p-3.5 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-300">
+                        <span className="uppercase tracking-wider text-[10px] text-slate-400 font-black">Tahapan Konversi Funnel Pemasaran (Ever Reached)</span>
+                        <span className="text-[10px] text-emerald-400 font-mono">Lead ➔ Closing Rate: {metrics.overallFunnelRate || 0}%</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-[10px] font-mono">
+                        <div className="bg-slate-800 p-2 rounded-lg border border-slate-700">
+                          <span className="text-slate-400 block text-[9px] uppercase">1. Lead ➔ Contacted</span>
+                          <span className="text-sm font-black text-white">{metrics.leadToContactedRate || 0}%</span>
+                          <span className="text-[8.5px] text-slate-400 block mt-0.5">{metrics.everContactedCount || 0} / {filteredLeads.length}</span>
+                        </div>
+                        <div className="bg-slate-800 p-2 rounded-lg border border-slate-700">
+                          <span className="text-slate-400 block text-[9px] uppercase">2. Contacted ➔ Survei</span>
+                          <span className="text-sm font-black text-emerald-400">{metrics.contactedToSurveyRate || 0}%</span>
+                          <span className="text-[8.5px] text-slate-400 block mt-0.5">{metrics.everSurveyCount || 0} / {metrics.everContactedCount || 0}</span>
+                        </div>
+                        <div className="bg-slate-800 p-2 rounded-lg border border-slate-700">
+                          <span className="text-slate-400 block text-[9px] uppercase">3. Survei ➔ Booking</span>
+                          <span className="text-sm font-black text-purple-400">{metrics.surveyToBookingRate || 0}%</span>
+                          <span className="text-[8.5px] text-slate-400 block mt-0.5">{metrics.everBookingCount || 0} / {metrics.everSurveyCount || 0}</span>
+                        </div>
+                        <div className="bg-slate-800 p-2 rounded-lg border border-slate-700">
+                          <span className="text-slate-400 block text-[9px] uppercase">4. Booking ➔ Closing</span>
+                          <span className="text-sm font-black text-blue-400">{metrics.bookingToClosingRate || 0}%</span>
+                          <span className="text-[8.5px] text-slate-400 block mt-0.5">{metrics.everClosingCount || 0} / {metrics.everBookingCount || 0}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs">
                     <div>
-                      <h4 className="text-xs font-extrabold uppercase text-slate-400 tracking-wider">Perbandingan Cost Per Lead Vs Closing</h4>
+                      <h4 className="text-xs font-extrabold uppercase text-slate-400 tracking-wider">Perbandingan Cost Per Lead, CPS & Closing per Channel</h4>
                       <p className="text-[10px] text-slate-450">Sumber data diperoleh real-time dari pengkategorian leads yang masuk ke sistem CRM.</p>
                     </div>
 
@@ -2690,7 +3062,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900/40 shadow-xs">
                     <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                       <span className="text-xs font-extrabold uppercase text-slate-800 dark:text-slate-200 tracking-wider">
-                        Tabel Perbandingan Lead Source Efficiency
+                        Tabel Perbandingan Lead Source Efficiency & CPS
                       </span>
                       <span className="text-[9px] bg-red-500/10 text-rose-600 dark:text-rose-450 py-0.5 px-2.5 rounded font-black uppercase">
                         Closing Rate Tertinggi di Atas
@@ -2704,10 +3076,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             <th className="py-3 px-4">Badges</th>
                             <th className="py-3 px-4">Sumber Prospek (Channel Pemasaran)</th>
                             <th className="py-3 px-4 text-center">Volume Leads</th>
+                            <th className="py-3 px-4 text-center">Survei Valid (Ever Reached)</th>
                             <th className="py-3 px-4 text-center">Pencapaian Closing</th>
                             <th className="py-3 px-4 text-center">Rasio Konversi Closing (%)</th>
-                            <th className="py-3 px-4 text-center">Estimasi Pengeluaran Pemasaran</th>
-                            <th className="py-3 px-4 text-center">Cost Per Closing (CPL/Deal)</th>
+                            <th className="py-3 px-4 text-center">CPS (Cost per Survey)</th>
+                            <th className="py-3 px-4 text-center">Cost Per Closing (CPA)</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -2733,7 +3106,45 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                     <span className="w-2 h-2 rounded-full" style={{ backgroundColor: COLORS[index % COLORS.length] }}></span>
                                     <span>{row.sumber}</span>
                                   </td>
-                                  <td className="py-3 px-4 text-center font-mono">{row.leads} prospek</td>
+                                  <td className="py-3 px-4 text-center font-mono">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setDrillDownModal({
+                                          isOpen: true,
+                                          title: `Prospek Masuk: ${row.sumber}`,
+                                          subtitle: `Daftar seluruh konsumen yang masuk dari saluran ${row.sumber}`,
+                                          metricType: "leads",
+                                          sourceName: row.sumber,
+                                          leadsList: row.leadsList
+                                        });
+                                      }}
+                                      className="hover:underline font-bold text-blue-600 dark:text-blue-400 cursor-pointer"
+                                    >
+                                      {row.leads} prospek
+                                    </button>
+                                  </td>
+                                  <td className="py-3 px-4 text-center">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setDrillDownModal({
+                                          isOpen: true,
+                                          title: `Konsumen Survei Valid: ${row.sumber}`,
+                                          subtitle: `Daftar konsumen dari saluran ${row.sumber} yang sudah mencapai tahapan survei`,
+                                          metricType: "survey",
+                                          sourceName: row.sumber,
+                                          leadsList: row.surveyList
+                                        });
+                                      }}
+                                      className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 border border-emerald-300 dark:border-emerald-700 rounded-lg text-emerald-700 dark:text-emerald-300 font-mono font-bold text-xs transition-all inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <span>{row.surveyCount} survei</span>
+                                      <Search className="w-3 h-3 text-emerald-500" />
+                                    </button>
+                                  </td>
                                   <td className="py-3 px-4 text-center font-mono font-bold text-slate-900 dark:text-slate-250">{row.dealWon} unit</td>
                                   <td className="py-3 px-4 text-center">
                                     <div className="flex items-center justify-center gap-2">
@@ -2743,7 +3154,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                       </div>
                                     </div>
                                   </td>
-                                  <td className="py-3 px-4 text-center font-mono text-slate-600 dark:text-slate-350">{formatIDR(row.spend)}</td>
+                                  <td className="py-3 px-4 text-center font-mono font-black text-emerald-600 dark:text-emerald-400">
+                                    {row.cps > 0 
+                                      ? formatIDR(row.cps) 
+                                      : row.cps === 0 
+                                        ? "Rp 0 (Organik)" 
+                                        : "- (Belum Ada Survey)"}
+                                  </td>
                                   <td className="py-3 px-4 text-center font-mono font-black text-blue-600 dark:text-blue-400">{formatIDR(row.cpc)}</td>
                                 </tr>
 
@@ -4289,6 +4706,165 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                 className="px-4 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold rounded-xl"
               >
                 Tutup Pratinjau
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* CONSUMER DRILL-DOWN VALIDATION MODAL */}
+      {drillDownModal && drillDownModal.isOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 backdrop-blur-sm p-4 animate-fade-in">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-5xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            
+            {/* Modal Header */}
+            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950/40">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 flex items-center justify-center shrink-0">
+                  <CheckCircle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white uppercase tracking-wider">
+                    {drillDownModal.title}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {drillDownModal.subtitle}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => {
+                  setDrillDownModal(null);
+                  setDrillDownSearch("");
+                }}
+                className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl hover:bg-slate-200 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <CloseXIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Search & Filter Stats */}
+            <div className="p-4 border-b border-slate-150 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-slate-900">
+              <div className="relative w-full sm:w-80">
+                <input
+                  type="text"
+                  placeholder="Cari nama, WhatsApp, sales, proyek..."
+                  value={drillDownSearch}
+                  onChange={(e) => setDrillDownSearch(e.target.value)}
+                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-emerald-500"
+                />
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              </div>
+
+              <div className="flex items-center gap-2 text-xs font-mono">
+                <span className="text-slate-400">Total Tervalidasi:</span>
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold border border-emerald-500/20">
+                  {drillDownModal.leadsList.length} Konsumen Valid
+                </span>
+              </div>
+            </div>
+
+            {/* Modal Consumer List Table */}
+            <div className="overflow-y-auto flex-1 p-4">
+              {(() => {
+                const filtered = drillDownModal.leadsList.filter(l => {
+                  const q = drillDownSearch.toLowerCase();
+                  return (
+                    (l.nama || "").toLowerCase().includes(q) ||
+                    (l.noWhatsapp || "").toLowerCase().includes(q) ||
+                    (l.assignedSalesName || "").toLowerCase().includes(q) ||
+                    (l.sumberLeads || "").toLowerCase().includes(q) ||
+                    (l.namaProyek || "").toLowerCase().includes(q)
+                  );
+                });
+
+                if (filtered.length === 0) {
+                  return (
+                    <div className="py-12 text-center text-slate-400 text-xs italic">
+                      Tidak ada data konsumen yang sesuai dengan pencarian.
+                    </div>
+                  );
+                }
+
+                return (
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] text-slate-400 font-bold uppercase tracking-widest bg-slate-50 dark:bg-slate-950/20">
+                        <th className="py-2.5 px-3">Lead ID & Tanggal</th>
+                        <th className="py-2.5 px-3">Nama Konsumen</th>
+                        <th className="py-2.5 px-3">WhatsApp / Kontak</th>
+                        <th className="py-2.5 px-3">Sales PIC</th>
+                        <th className="py-2.5 px-3">Sumber Leads</th>
+                        <th className="py-2.5 px-3">Proyek</th>
+                        <th className="py-2.5 px-3 text-center">Status Saat Ini</th>
+                        <th className="py-2.5 px-3 text-center">Tgl Survei Valid</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {filtered.map((lead) => {
+                        const surveyDateStr = getSurveyDate(lead);
+                        return (
+                          <tr key={lead.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
+                            <td className="py-2.5 px-3 font-mono text-[10px] text-slate-400">
+                              <span className="block font-bold text-slate-700 dark:text-slate-300">{lead.id}</span>
+                              <span>{lead.createdAt ? lead.createdAt.split("T")[0] : "-"}</span>
+                            </td>
+                            <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-slate-100">
+                              {lead.nama}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">
+                              {lead.noWhatsapp || "-"}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 font-bold">
+                              {lead.assignedSalesName || "Unassigned"}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200/50 dark:border-blue-800/40">
+                                {lead.sumberLeads || "Lain-lain"}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
+                              {lead.namaProyek || "-"}
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              <span className={`px-2 py-0.5 rounded text-[9.5px] font-black uppercase ${
+                                lead.status === "Closing" ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400" :
+                                lead.status === "Booking" ? "bg-purple-500/20 text-purple-600 dark:text-purple-400" :
+                                lead.status === "Negosiasi" ? "bg-blue-500/20 text-blue-600 dark:text-blue-400" :
+                                lead.status === "Survey" ? "bg-amber-500/20 text-amber-600 dark:text-amber-400" :
+                                "bg-slate-100 dark:bg-slate-800 text-slate-500"
+                              }`}>
+                                {lead.status}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                              {surveyDateStr}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                );
+              })()}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950/40">
+              <span className="text-[10px] text-slate-400 italic">
+                * Seluruh data konsumen ditarik secara real-time dari registrasi Leads Management.
+              </span>
+
+              <button
+                onClick={() => {
+                  setDrillDownModal(null);
+                  setDrillDownSearch("");
+                }}
+                className="px-4 py-2 bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl transition-colors cursor-pointer"
+              >
+                Tutup Modal
               </button>
             </div>
 

@@ -73,6 +73,9 @@ export interface Lead {
   lastFollowUpDate?: string;
   nextFollowUpDate?: string;
   followUpHistory: FollowUpHistory[];
+  surveyDate?: string;
+  noWhatsapp?: string;
+  assignedSalesName?: string;
   inputtedBySalesId?: string;
   inputtedBySalesName?: string;
 }
