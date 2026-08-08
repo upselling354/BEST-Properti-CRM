@@ -64,36 +64,9 @@ const COLORS = ["#1E3A8A", "#22C55E", "#EAB308", "#F97316", "#EC4899", "#8B5CF6"
 export const hasEverReachedSurvey = (lead: Lead): boolean => {
   if (!lead) return false;
   
-  // 1. Pipeline status check (Survey, Negosiasi, Booking, Closing all occur after Survey)
-  if (["Survey", "Negosiasi", "Booking", "Closing"].includes(lead.status)) {
-    return true;
-  }
-
-  // 2. Explicit surveyDate check
-  if (lead.surveyDate && lead.surveyDate.trim().length > 0) {
-    return true;
-  }
-
-  // 3. Follow-up history check
-  if (lead.followUpHistory && Array.isArray(lead.followUpHistory)) {
-    const hasSurveyHistory = lead.followUpHistory.some(h => {
-      if (!h) return false;
-      const stageMatch = typeof h.stage === "number" && h.stage >= 4;
-      const typeMatch = h.type === "visit";
-      const noteText = (h.note || "").toLowerCase();
-      const statusText = (h.status || "").toLowerCase();
-      return stageMatch || typeMatch || noteText.includes("survey") || noteText.includes("survei") || statusText.includes("survey") || statusText.includes("survei");
-    });
-    if (hasSurveyHistory) return true;
-  }
-
-  // 4. Notes / Catatan check
-  const cat = (lead.catatan || "").toLowerCase();
-  if (cat.includes("survey") || cat.includes("survei")) {
-    return true;
-  }
-
-  return false;
+  // FOKUS STRICT PADA STATUS LEADS / STAGE PIPELINE (Hanya "Survey", "Negosiasi", "Booking", "Closing")
+  // Hot Leads, Warm Leads, Cold Leads, NQ, Database Baru DITOLAK (meskipun ada catatan/rencana survey)
+  return ["Survey", "Negosiasi", "Booking", "Closing"].includes(lead.status);
 };
 
 /**
@@ -127,34 +100,50 @@ export const hasEverReachedClosing = (lead: Lead): boolean => {
 };
 
 /**
- * Returns formatted date when the lead conducted survey, or fallback timestamp.
+ * Returns formatted date when the lead conducted survey, or '-' if no valid survey recorded.
  */
 export const getSurveyDate = (lead: Lead): string => {
-  if (lead.surveyDate) {
+  if (!lead) return "-";
+
+  if (lead.surveyDate && lead.surveyDate.trim().length > 0) {
     return lead.surveyDate.split("T")[0];
   }
   if (lead.followUpHistory && Array.isArray(lead.followUpHistory)) {
-    const surveyLog = lead.followUpHistory.find(h => 
-      h.type === "visit" || 
-      (h.stage || 0) >= 4 || 
-      (h.note || "").toLowerCase().includes("survey") || 
-      (h.note || "").toLowerCase().includes("survei")
-    );
+    const surveyLog = lead.followUpHistory.find(h => {
+      if (!h) return false;
+      if (h.type === "visit") return true;
+      const statusText = (h.status || "").toLowerCase();
+      return statusText === "survey" || statusText === "selesai survey" || statusText === "sudah survey";
+    });
     if (surveyLog && surveyLog.date) {
       return surveyLog.date.split("T")[0];
     }
   }
-  if (lead.updatedAt) return lead.updatedAt.split("T")[0];
-  if (lead.createdAt) return lead.createdAt.split("T")[0];
+  if (["Survey", "Negosiasi", "Booking", "Closing"].includes(lead.status)) {
+    if (lead.updatedAt) return lead.updatedAt.split("T")[0];
+    if (lead.createdAt) return lead.createdAt.split("T")[0];
+  }
   return "-";
+};
+
+/**
+ * Helper to determine if a lead source is strictly Meta Ads Paid (excludes organic live tiktok, hunter, etc.)
+ */
+export const isMetaAdsSource = (sumber: string = ""): boolean => {
+  if (!sumber) return false;
+  const s = sumber.toLowerCase();
+  // Exclude organic/live/hunter activities explicitly
+  if (s.includes("live") || s.includes("tiktok") || s.includes("hunter") || s.includes("organik") || s.includes("organic") || s.includes("walk") || s.includes("referral") || s.includes("database")) {
+    return false;
+  }
+  return s.includes("meta") || s.includes("facebook") || s.includes("fb") || s.includes("instagram") || s.includes("ig") || s.includes("ads");
 };
 
 /**
  * Helper to determine if a lead source is a Paid Ad source
  */
 export const isPaidAdSource = (sumber: string = ""): boolean => {
-  const s = sumber.toLowerCase();
-  return s.includes("meta") || s.includes("facebook") || s.includes("instagram") || s.includes("tiktok") || s.includes("google") || s.includes("ads") || s.includes("paid");
+  return isMetaAdsSource(sumber);
 };
 
 interface ReportingViewProps {
@@ -1504,13 +1493,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       </p>
                     </div>
                     <div className="bg-slate-900/80 p-2.5 rounded-lg border border-slate-800 space-y-1">
-                      <span className="text-emerald-400 font-bold block">2. Angka {metrics.everSurveyCount} Survei (Total Kumulatif Pernah Survei):</span>
+                      <span className="text-emerald-400 font-bold block">2. Validation Filter (Status & Meta Ads Source):</span>
                       <p className="text-slate-300 text-[10.5px] leading-relaxed">
-                        • <strong className="text-amber-300">13 Konsumen</strong>: Saat ini masih berada di posisi stage <strong className="text-white">"Survey Show Unit"</strong> di Pipeline Kanban.
+                        • <strong className="text-amber-300">Validasi Status Pipeline</strong>: Hanya konsumen ber-status <strong className="text-white">Survey, Negosiasi, Booking, Closing</strong> yang terhitung. Status <strong className="text-rose-300">Hot Leads, Warm Leads, & Cold Leads</strong> (meskipun ada catatan rencana survei) <strong className="text-rose-400 font-bold">dikeluarkan 100%</strong>.
                         <br />
-                        • <strong className="text-emerald-300">+{metrics.everSurveyCount - filteredLeads.filter(l => l.status === "Survey").length} Konsumen</strong>: Sudah naik tahap ke <strong className="text-white">Negosiasi, Booking, atau Closing</strong> (sehingga pindah kolom dari Kanban Survey, tapi tetap dihitung pernah survei).
+                        • <strong className="text-indigo-300">Pemisahan Meta Ads vs Organik</strong>: Konsumen dari <strong className="text-amber-300">Live TikTok, TikTok Live, Hunter IG, & Organik</strong> dipisahkan dari perolehan Meta Ads.
                         <br />
-                        • Klik <button type="button" onClick={() => setDrillDownModal({ isOpen: true, title: `Validasi ${metrics.everSurveyCount} Konsumen Reached Survey`, subtitle: "Daftar konsumen yang pernah survei lokasi", metricType: "survey", leadsList: metrics.everSurveyLeads || [] })} className="text-emerald-400 underline font-bold cursor-pointer">di sini untuk buka daftar {metrics.everSurveyCount} nama konsumennya</button>.
+                        • <strong className="text-emerald-300">Meta Ads Valid Surveys</strong>: Terdapat <button type="button" onClick={() => setDrillDownModal({ isOpen: true, title: `Validasi ${paidSurveysFromLeads.length} Konsumen Meta Ads Survey`, subtitle: "Daftar konsumen valid khusus dari saluran Meta Ads", metricType: "survey", leadsList: paidSurveysFromLeads })} className="text-emerald-400 underline font-bold cursor-pointer">{paidSurveysFromLeads.length} konsumen survei valid Meta Ads</button>.
+                        <br />
+                        • Klik <button type="button" onClick={() => setDrillDownModal({ isOpen: true, title: `Validasi Total ${metrics.everSurveyCount} Konsumen Reached Survey`, subtitle: "Daftar seluruh konsumen valid yang pernah survei lokasi", metricType: "survey", leadsList: metrics.everSurveyLeads || [] })} className="text-emerald-400 underline font-bold cursor-pointer">di sini untuk melihat {metrics.everSurveyCount} konsumen valid (semua channel)</button>.
                       </p>
                     </div>
                   </div>
