@@ -338,10 +338,11 @@ app.post("/api/chat/send", async (req, res) => {
   }
 });
 
-// GET endpoint to query active WhatsApp Device Status
-app.get("/api/chat/device-status", async (req, res) => {
+// GET/POST endpoint to query active WhatsApp Device Status
+app.all("/api/chat/device-status", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
   try {
-    const deviceId = (req.query.deviceId as string) || "device-1";
+    const deviceId = ((req.query.deviceId || req.body?.deviceId) as string) || "device-1";
     const info = await WhatsAppProvider.getDeviceInfo(deviceId);
 
     res.json({
@@ -357,8 +358,16 @@ app.get("/api/chat/device-status", async (req, res) => {
   }
 });
 
-// POST endpoint to test connection with live WhatsApp Provider (Fonnte/Meta)
-app.post("/api/chat/test-connection", async (req, res) => {
+// GET/POST endpoint to test connection with live WhatsApp Provider (Fonnte/Meta)
+app.all("/api/chat/test-connection", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(200);
+  }
+
   try {
     const info = await WhatsAppProvider.getDeviceInfo("device-1");
 

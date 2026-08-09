@@ -53,11 +53,27 @@ export const ChatCrmView: React.FC = () => {
     message: string;
   } | null>(null);
 
+  const safeFetchJson = async (url: string, options?: RequestInit) => {
+    const response = await fetch(url, options);
+    const contentType = response.headers.get("content-type");
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(text || `HTTP status ${response.status}`);
+    }
+
+    if (!contentType || !contentType.includes("application/json")) {
+      const text = await response.text().catch(() => "");
+      throw new Error(`Backend returned non-JSON response (${contentType || "empty"}): ${text.slice(0, 100) || "(empty)"}`);
+    }
+
+    return await response.json();
+  };
+
   const handleTestConnection = async () => {
     setTestingConn(true);
     try {
-      const res = await fetch("/api/chat/test-connection", { method: "POST" });
-      const data = await res.json();
+      const data = await safeFetchJson("/api/chat/test-connection", { method: "POST" });
       setConnTestResult(data);
       if (data.status) {
         setDeviceStatus(data.status);
@@ -116,8 +132,7 @@ export const ChatCrmView: React.FC = () => {
 
   const fetchDeviceStatus = async () => {
     try {
-      const res = await fetch("/api/chat/device-status?deviceId=device-1");
-      const data = await res.json();
+      const data = await safeFetchJson("/api/chat/device-status?deviceId=device-1");
       if (data.status) {
         setDeviceStatus(data.status);
       }
@@ -287,7 +302,7 @@ export const ChatCrmView: React.FC = () => {
     setIsSending(true);
 
     try {
-      const response = await fetch("/api/chat/send", {
+      const resData = await safeFetchJson("/api/chat/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -299,8 +314,7 @@ export const ChatCrmView: React.FC = () => {
         }),
       });
 
-      const resData = await response.json();
-      if (!response.ok || !resData.success) {
+      if (!resData.success) {
         console.error("Failed to send message:", resData);
       }
     } catch (err) {
@@ -316,7 +330,7 @@ export const ChatCrmView: React.FC = () => {
 
     setRetryingMsgId(msg.id);
     try {
-      await fetch("/api/chat/retry", {
+      await safeFetchJson("/api/chat/retry", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -339,7 +353,7 @@ export const ChatCrmView: React.FC = () => {
     setSimulating(true);
 
     try {
-      const res = await fetch("/api/webhooks/whatsapp", {
+      const data = await safeFetchJson("/api/webhooks/whatsapp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -352,7 +366,6 @@ export const ChatCrmView: React.FC = () => {
         }),
       });
 
-      const data = await res.json();
       if (data.success) {
         setShowSimulateModal(false);
         setSimMessage("");
