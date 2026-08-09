@@ -51,6 +51,17 @@ app.use("/api/webhooks/whatsapp", express.raw({ type: "*/*" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+// Global CORS Middleware to support preflight OPTIONS and cross-origin requests cleanly
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(200);
+  }
+  next();
+});
+
 const PORT = 3000;
 
 // Initialize Firebase SDK on the server using local config
@@ -294,10 +305,10 @@ app.post("/api/webhooks/whatsapp", async (req, res) => {
   }
 });
 
-// POST endpoint for sending outbound chat messages from BEST CRM
-app.post("/api/chat/send", async (req, res) => {
+// POST/ALL endpoint for sending outbound chat messages from BEST CRM
+app.all("/api/chat/send", async (req, res) => {
   try {
-    const { conversationId, phone, text, deviceId, senderName } = req.body;
+    const { conversationId, phone, text, deviceId, senderName } = req.body || {};
     if (!phone || !text) {
       return res.status(400).json({ error: "Nomor WhatsApp dan teks pesan wajib diisi." });
     }
@@ -395,10 +406,10 @@ app.all("/api/chat/test-connection", async (req, res) => {
   }
 });
 
-// POST endpoint to toggle or set WhatsApp Device status for testing
-app.post("/api/chat/toggle-device-status", async (req, res) => {
+// POST/ALL endpoint to toggle or set WhatsApp Device status for testing
+app.all("/api/chat/toggle-device-status", async (req, res) => {
   try {
-    const { deviceId = "device-1", status = "CONNECTED" } = req.body;
+    const { deviceId = "device-1", status = "CONNECTED" } = req.body || {};
     
     if (status === "DISCONNECTED") {
       process.env.WHATSAPP_FORCE_DISCONNECT = "true";
@@ -421,10 +432,10 @@ app.post("/api/chat/toggle-device-status", async (req, res) => {
   }
 });
 
-// POST endpoint to retry sending a failed message
-app.post("/api/chat/retry", async (req, res) => {
+// POST/ALL endpoint to retry sending a failed message
+app.all("/api/chat/retry", async (req, res) => {
   try {
-    const { messageId, phone, text, deviceId } = req.body;
+    const { messageId, phone, text, deviceId } = req.body || {};
     if (!messageId || !phone || !text) {
       return res.status(400).json({ error: "messageId, phone, dan text required" });
     }
