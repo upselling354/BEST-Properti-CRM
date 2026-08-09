@@ -14,6 +14,7 @@ import { AttendanceView } from "./AttendanceView";
 import { ContentProductionView } from "./ContentProductionView";
 import { KPRMonitoringView } from "./KPRMonitoringView";
 import { DocumentAutomationView } from "./DocumentAutomation/DocumentAutomationView";
+import { ChatCrmView } from "./ChatCrmView";
 import { LoginPage } from "./LoginPage";
 import { useCRM } from "../context/CRMContext";
 
@@ -45,6 +46,8 @@ export const Layout: React.FC = () => {
             onSelectLead={handleDeepLinkToLead} 
           />
         );
+      case "chat-crm":
+        return <ChatCrmView />;
       case "leads":
         return (
           <LeadsManagementView 

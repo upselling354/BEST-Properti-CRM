@@ -24,7 +24,8 @@ import {
   Film,
   CheckSquare,
   Coins,
-  FileCheck
+  FileCheck,
+  MessageSquare
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 
@@ -53,6 +54,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const menuItems = [
     { id: "dashboard", name: "Dashboard Utama", icon: LayoutDashboard, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
+    { id: "chat-crm", name: "Chat CRM", icon: MessageSquare, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "leads", name: "Leads Management", icon: Users, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "kanban", name: "Pipeline Kanban", icon: Trello, roles: ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"] },
     { id: "absensi", name: "Absensi & Presensi", icon: CalendarCheck, roles: ["Owner", "Manager", "Admin", "Sales", "CS", "Marketing"] },

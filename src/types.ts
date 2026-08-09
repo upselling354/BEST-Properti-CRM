@@ -240,5 +240,40 @@ export interface KPRMonitoring {
   createdAt?: string;
 }
 
+export interface ChatConversation {
+  id: string;
+  customerName: string;
+  phone: string;
+  deviceId: string;
+  lastMessage: string;
+  lastMessageAt: string;
+  unreadCount: number;
+  createdAt: string;
+  updatedAt: string;
+  assignedCsId?: string;
+  assignedCsName?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  providerMessageId: string;
+  direction: "inbound" | "outbound";
+  text: string;
+  status: "sent" | "delivered" | "read" | "received" | "failed";
+  createdAt: string;
+  senderName?: string;
+}
+
+export interface ChatDevice {
+  id: string;
+  name: string;
+  phone: string;
+  status: "connected" | "disconnected" | "connecting";
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+
 
 

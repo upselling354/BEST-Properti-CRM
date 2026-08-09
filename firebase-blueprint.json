@@ -234,6 +234,50 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "leadId", "leadName", "projectName", "unitType", "unitPrice", "bankName", "documentChecklist", "coachingStatus", "interviewStatus", "creditApprovalStatus", "approvedPlafon"]
+    },
+    "ChatConversation": {
+      "title": "ChatConversation",
+      "description": "WhatsApp chat conversation thread",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "customerName": { "type": "string" },
+        "phone": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "lastMessageAt": { "type": "string" },
+        "unreadCount": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "customerName", "phone", "deviceId", "lastMessage", "lastMessageAt", "unreadCount"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "WhatsApp chat message item",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "providerMessageId": { "type": "string" },
+        "direction": { "type": "string", "enum": ["inbound", "outbound"] },
+        "text": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "conversationId", "providerMessageId", "direction", "text", "status", "createdAt"]
+    },
+    "ChatDevice": {
+      "title": "ChatDevice",
+      "description": "WhatsApp connected device instance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "status": { "type": "string" }
+      },
+      "required": ["id", "name", "phone", "status"]
     }
   },
   "firestore": {
@@ -280,6 +324,18 @@
     "kpr_monitorings/{kprId}": {
       "schema": "KPRMonitoring",
       "description": "Monitored KPR financing files"
+    },
+    "chat_conversations/{conversationId}": {
+      "schema": "ChatConversation",
+      "description": "Chat conversations collection"
+    },
+    "chat_messages/{messageId}": {
+      "schema": "ChatMessage",
+      "description": "Chat messages collection"
+    },
+    "chat_devices/{deviceId}": {
+      "schema": "ChatDevice",
+      "description": "Chat devices collection"
     }
   }
 }

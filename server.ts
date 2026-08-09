@@ -1,16 +1,55 @@
 import express from "express";
 import path from "path";
+import querystring from "querystring";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 import fs from "fs";
 import { initializeApp } from "firebase/app";
-import { getFirestore, collection, doc, setDoc, getDocs, getDoc } from "firebase/firestore";
+import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where } from "firebase/firestore";
+import { WhatsAppProvider } from "./src/lib/whatsappProvider.js";
 
 dotenv.config();
 
 const app = express();
+
+// Helper to parse multipart/form-data body string into plain key-value pairs
+function parseMultipartFormData(bodyString: string): Record<string, any> {
+  const result: Record<string, any> = {};
+  const parts = bodyString.split(/--[^\r\n]+/);
+  for (const part of parts) {
+    const match = part.match(/name="([^"]+)"[\s\S]*?\r?\n\r?\n([\s\S]*?)\r?\n?$/);
+    if (match) {
+      const key = match[1].trim();
+      const value = match[2].trim();
+      if (key) {
+        result[key] = value;
+      }
+    }
+  }
+  return result;
+}
+
+// In-memory log for debugging inbound webhooks
+let lastWebhookDebugLog: {
+  timestamp: string;
+  contentType: string;
+  provider: string;
+  rawFieldNames: string[];
+  sender: string;
+  message: string;
+  messageId: string;
+  device: string;
+  status: string;
+  error?: string;
+  parsedPayload?: any;
+} | null = null;
+
+// Allow raw body buffer collection specifically for webhook path before json/urlencoded
+app.use("/api/webhooks/whatsapp", express.raw({ type: "*/*" }));
+
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
 const PORT = 3000;
 
@@ -47,6 +86,356 @@ function getAiClient(): GoogleGenAI | null {
 app.get("/api/health", (req, res) => {
   res.json({ status: "ok", time: new Date().toISOString() });
 });
+
+// ======================== CHAT CRM & WHATSAPP WEBHOOK ENDPOINTS ========================
+
+// Endpoint to check latest webhook debug info
+app.get("/api/chat/debug-webhook", (req, res) => {
+  res.json({
+    webhookReceived: lastWebhookDebugLog ? "YES" : "NO",
+    lastWebhookLog: lastWebhookDebugLog || "Belum ada webhook yang masuk"
+  });
+});
+
+// Handle OPTIONS preflight & CORS headers for webhook endpoint
+app.options("/api/webhooks/whatsapp", (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+  return res.sendStatus(200);
+});
+
+// GET Webhook verification endpoint for Meta / Cloud API
+app.get("/api/webhooks/whatsapp", (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  const mode = req.query["hub.mode"];
+  const token = req.query["hub.verify_token"];
+  const challenge = req.query["hub.challenge"];
+  const verifyToken = process.env.WHATSAPP_VERIFY_TOKEN || "best_crm_verify_token";
+
+  if (mode === "subscribe" && token === verifyToken) {
+    return res.status(200).send(challenge);
+  }
+  return res.status(200).json({ status: "ok", message: "WhatsApp Webhook endpoint active" });
+});
+
+// POST Webhook endpoint for inbound WhatsApp messages
+app.post("/api/webhooks/whatsapp", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+  try {
+    const contentType = (req.headers["content-type"] || "").toLowerCase();
+    let rawPayload: any = req.body;
+
+    // Parse body if it is a Buffer or string
+    if (Buffer.isBuffer(req.body)) {
+      const rawStr = req.body.toString("utf-8");
+      if (contentType.includes("application/json")) {
+        try { rawPayload = JSON.parse(rawStr); } catch (e) { rawPayload = {}; }
+      } else if (contentType.includes("application/x-www-form-urlencoded")) {
+        rawPayload = querystring.parse(rawStr);
+      } else if (contentType.includes("multipart/form-data")) {
+        rawPayload = parseMultipartFormData(rawStr);
+      } else {
+        try {
+          rawPayload = JSON.parse(rawStr);
+        } catch (e) {
+          if (rawStr.includes("=")) {
+            rawPayload = querystring.parse(rawStr);
+          } else {
+            rawPayload = parseMultipartFormData(rawStr);
+          }
+        }
+      }
+    } else if (typeof req.body === "string") {
+      try {
+        rawPayload = JSON.parse(req.body);
+      } catch (e) {
+        rawPayload = querystring.parse(req.body);
+      }
+    }
+
+    // Merge query params if present
+    if (req.query && typeof req.query === "object" && Object.keys(req.query).length > 0) {
+      rawPayload = { ...(typeof rawPayload === "object" ? rawPayload : {}), ...req.query };
+    }
+
+    // Record safe debug log (excluding secret tokens)
+    const rawKeys = rawPayload && typeof rawPayload === "object" ? Object.keys(rawPayload) : [];
+    lastWebhookDebugLog = {
+      timestamp: new Date().toISOString(),
+      contentType,
+      provider: WhatsAppProvider.getActiveProviderName(),
+      rawFieldNames: rawKeys,
+      sender: rawPayload?.sender || rawPayload?.from || rawPayload?.phone || "none",
+      message: rawPayload?.message || rawPayload?.text || rawPayload?.pesan || "none",
+      messageId: rawPayload?.id || rawPayload?.id_message || "none",
+      device: rawPayload?.device || "none",
+      status: "received"
+    };
+
+    console.log(`[WEBHOOK INBOUND] Received WhatsApp webhook: Content-Type=${contentType}, Provider=${lastWebhookDebugLog.provider}, Fields=[${rawKeys.join(", ")}]`);
+
+    const normalized = WhatsAppProvider.normalizeWebhook(rawPayload);
+    if (!normalized) {
+      if (lastWebhookDebugLog) {
+        lastWebhookDebugLog.status = "ignored_invalid_payload";
+      }
+      return res.status(200).json({ success: true, ignored: true, reason: "Payload does not contain valid message or phone" });
+    }
+
+    const { providerMessageId, phone, customerName, text, timestamp, deviceId } = normalized;
+
+    if (lastWebhookDebugLog) {
+      lastWebhookDebugLog.sender = phone;
+      lastWebhookDebugLog.message = text;
+      lastWebhookDebugLog.messageId = providerMessageId;
+    }
+
+    // 1. Check duplicate message via providerMessageId
+    const msgRef = collection(db, "chat_messages");
+    const existingMsgQuery = query(msgRef, where("providerMessageId", "==", providerMessageId));
+    const existingMsgDocs = await getDocs(existingMsgQuery);
+
+    if (!existingMsgDocs.empty) {
+      if (lastWebhookDebugLog) {
+        lastWebhookDebugLog.status = "ignored_duplicate";
+      }
+      return res.status(200).json({ success: true, duplicate: true, reason: "Duplicate message ignored" });
+    }
+
+    // 2. Find conversation by phone
+    const convsRef = collection(db, "chat_conversations");
+    const convQuery = query(convsRef, where("phone", "==", phone));
+    const convDocs = await getDocs(convQuery);
+
+    let conversationId: string;
+    let currentUnreadCount = 0;
+    let finalCustomerName = customerName;
+
+    if (!convDocs.empty) {
+      const existingConvDoc = convDocs.docs[0];
+      conversationId = existingConvDoc.id;
+      const existingConvData = existingConvDoc.data();
+      currentUnreadCount = existingConvData.unreadCount || 0;
+      if (existingConvData.customerName && existingConvData.customerName !== phone) {
+        finalCustomerName = existingConvData.customerName;
+      }
+    } else {
+      // Cross check leads collection to enrich customer name if available
+      try {
+        const leadsRef = collection(db, "leads");
+        const leadQuery = query(leadsRef, where("nomorWa", "==", phone));
+        const leadDocs = await getDocs(leadQuery);
+        if (!leadDocs.empty) {
+          const leadData = leadDocs.docs[0].data();
+          if (leadData.nama) {
+            finalCustomerName = leadData.nama;
+          }
+        }
+      } catch (e) {
+        console.warn("Could not check lead matching for phone:", phone);
+      }
+
+      conversationId = `conv-${phone}`;
+      const newConv = {
+        id: conversationId,
+        customerName: finalCustomerName,
+        phone: phone,
+        deviceId: deviceId || "device-1",
+        lastMessage: text,
+        lastMessageAt: timestamp,
+        unreadCount: 1,
+        createdAt: timestamp,
+        updatedAt: timestamp
+      };
+      await setDoc(doc(db, "chat_conversations", conversationId), newConv);
+    }
+
+    // 3. Save new message
+    const newMsgId = `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const newMessage = {
+      id: newMsgId,
+      conversationId,
+      providerMessageId,
+      direction: "inbound",
+      text,
+      status: "received",
+      createdAt: timestamp
+    };
+    await setDoc(doc(db, "chat_messages", newMsgId), newMessage);
+
+    // 4. Update conversation lastMessage, lastMessageAt, unreadCount
+    if (!convDocs.empty) {
+      await setDoc(doc(db, "chat_conversations", conversationId), {
+        customerName: finalCustomerName,
+        phone,
+        deviceId: deviceId || "device-1",
+        lastMessage: text,
+        lastMessageAt: timestamp,
+        unreadCount: currentUnreadCount + 1,
+        updatedAt: timestamp
+      }, { merge: true });
+    }
+
+    if (lastWebhookDebugLog) {
+      lastWebhookDebugLog.status = "processed_success";
+    }
+
+    res.status(200).json({ success: true, conversationId, messageId: newMsgId });
+  } catch (err: any) {
+    console.error("Error handling WhatsApp webhook:", err);
+    if (lastWebhookDebugLog) {
+      lastWebhookDebugLog.status = "error";
+      lastWebhookDebugLog.error = err.message;
+    }
+    res.status(500).json({ error: "Failed to process webhook", details: err.message });
+  }
+});
+
+// POST endpoint for sending outbound chat messages from BEST CRM
+app.post("/api/chat/send", async (req, res) => {
+  try {
+    const { conversationId, phone, text, deviceId, senderName } = req.body;
+    if (!phone || !text) {
+      return res.status(400).json({ error: "Nomor WhatsApp dan teks pesan wajib diisi." });
+    }
+
+    // Send outbound via WhatsAppProvider
+    const result = await WhatsAppProvider.sendMessage({ phone, text, deviceId });
+
+    const nowIso = new Date().toISOString();
+    const cleanPhone = phone.replace(/\D/g, "");
+    const targetConvId = conversationId || `conv-${cleanPhone}`;
+    const newMsgId = `msg-out-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+    // Save outbound message
+    const outboundMsg = {
+      id: newMsgId,
+      conversationId: targetConvId,
+      providerMessageId: result.providerMessageId,
+      direction: "outbound",
+      text: text,
+      status: result.success ? "sent" : "failed",
+      createdAt: nowIso,
+      senderName: senderName || "CS"
+    };
+    await setDoc(doc(db, "chat_messages", newMsgId), outboundMsg);
+
+    // Update conversation lastMessage, lastMessageAt, reset unreadCount to 0
+    await setDoc(doc(db, "chat_conversations", targetConvId), {
+      lastMessage: text,
+      lastMessageAt: nowIso,
+      unreadCount: 0,
+      updatedAt: nowIso
+    }, { merge: true });
+
+    res.json({ success: true, message: outboundMsg });
+  } catch (err: any) {
+    console.error("Error sending outbound chat message:", err);
+    res.status(500).json({ error: "Gagal mengirim pesan", details: err.message });
+  }
+});
+
+// GET endpoint to query active WhatsApp Device Status
+app.get("/api/chat/device-status", async (req, res) => {
+  try {
+    const deviceId = (req.query.deviceId as string) || "device-1";
+    const info = await WhatsAppProvider.getDeviceInfo(deviceId);
+
+    res.json({
+      deviceId,
+      name: info.deviceName || "CS ARCADIA",
+      phone: info.phone || "Belum Dikonfigurasi",
+      provider: info.provider,
+      status: info.status,
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err: any) {
+    res.status(500).json({ status: "ERROR", error: err.message });
+  }
+});
+
+// POST endpoint to test connection with live WhatsApp Provider (Fonnte/Meta)
+app.post("/api/chat/test-connection", async (req, res) => {
+  try {
+    const info = await WhatsAppProvider.getDeviceInfo("device-1");
+
+    let message = "";
+    if (info.status === "CONNECTED") {
+      message = `Berhasil terhubung ke provider ${info.provider.toUpperCase()} Real! Nomor WhatsApp: ${info.phone}`;
+    } else if (info.status === "NOT_CONFIGURED") {
+      message = `Belum Dikonfigurasi: ${info.provider.toUpperCase()}_TOKEN belum diisi di Secrets / Environment Variables.`;
+    } else if (info.status === "DISCONNECTED") {
+      message = `Perangkat WhatsApp (${info.provider.toUpperCase()}) dalam kondisi DISCONNECTED. Silakan hubungkan via QR di Fonnte.`;
+    } else {
+      message = `Gagal terhubung ke provider ${info.provider.toUpperCase()}. Status: ${info.status}. Periksa koneksi API.`;
+    }
+
+    res.json({
+      success: info.status === "CONNECTED",
+      provider: info.provider,
+      status: info.status,
+      phone: info.phone,
+      lastChecked: new Date().toISOString(),
+      message
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, status: "ERROR", error: err.message });
+  }
+});
+
+// POST endpoint to toggle or set WhatsApp Device status for testing
+app.post("/api/chat/toggle-device-status", async (req, res) => {
+  try {
+    const { deviceId = "device-1", status = "CONNECTED" } = req.body;
+    
+    if (status === "DISCONNECTED") {
+      process.env.WHATSAPP_FORCE_DISCONNECT = "true";
+    } else {
+      delete process.env.WHATSAPP_FORCE_DISCONNECT;
+    }
+
+    const nowIso = new Date().toISOString();
+    await setDoc(doc(db, "chat_devices", deviceId), {
+      id: deviceId,
+      name: "CS ARCADIA",
+      phone: "6285166318838",
+      status,
+      updatedAt: nowIso
+    }, { merge: true });
+
+    res.json({ success: true, deviceId, status, updatedAt: nowIso });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST endpoint to retry sending a failed message
+app.post("/api/chat/retry", async (req, res) => {
+  try {
+    const { messageId, phone, text, deviceId } = req.body;
+    if (!messageId || !phone || !text) {
+      return res.status(400).json({ error: "messageId, phone, dan text required" });
+    }
+
+    // Retry sending via WhatsAppProvider
+    const result = await WhatsAppProvider.sendMessage({ phone, text, deviceId });
+
+    const newStatus = result.success ? "sent" : "failed";
+    await setDoc(doc(db, "chat_messages", messageId), {
+      status: newStatus,
+      providerMessageId: result.providerMessageId,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+
+    res.json({ success: result.success, messageId, status: newStatus, error: result.error });
+  } catch (err: any) {
+    res.status(500).json({ error: "Retry failed", details: err.message });
+  }
+});
+
 
 // AI Assistant endpoint: Analyze Quality of Lead
 app.post("/api/gemini/analyze", async (req, res) => {
