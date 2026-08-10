@@ -79,6 +79,14 @@ export const SettingsView: React.FC = () => {
     const trimmedKey = geminiApiKeyInput.trim();
 
     if (trimmedKey) {
+      if (trimmedKey.startsWith("AQ.")) {
+        setTestingGemini(false);
+        setGeminiTestStatus({
+          status: "error",
+          message: "Format Kunci Tidak Sesuai: Kunci yang diawali dengan 'AQ...' adalah token sesi browser, BUKAN API Key resmi. API Key resmi Google AI Studio selalu berawalan 'AIzaSy...'. Silakan dapatkan API Key yang valid dari Google AI Studio.",
+        });
+        return;
+      }
       localStorage.getItem("custom_gemini_api_key") !== trimmedKey && localStorage.setItem("custom_gemini_api_key", trimmedKey);
     }
 
@@ -117,8 +125,12 @@ export const SettingsView: React.FC = () => {
 
   const handleSaveGeminiKey = (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedKey = geminiApiKeyInput.trim();
+    if (trimmedKey && trimmedKey.startsWith("AQ.")) {
+      alert("⚠️ Perhatian: Kunci berawalan 'AQ...' yang Anda masukkan adalah token sesi browser, BUKAN API Key Google Gemini resmi.\n\nAPI Key resmi selalu berawalan 'AIzaSy...'. Mohon pastikan Anda menyalin API Key dari https://aistudio.google.com/app/apikey");
+    }
     setSavingGeminiKey(true);
-    localStorage.setItem("custom_gemini_api_key", geminiApiKeyInput.trim());
+    localStorage.setItem("custom_gemini_api_key", trimmedKey);
     setTimeout(() => {
       setSavingGeminiKey(false);
       alert("Konfigurasi API Key Google Gemini berhasil disimpan di browser Anda!");
@@ -537,6 +549,18 @@ export const SettingsView: React.FC = () => {
                       <span>{testingGemini ? "Menguji..." : "Uji Koneksi"}</span>
                     </button>
                   </div>
+                  <div className="mt-2.5 p-2.5 rounded-lg bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/80 text-[10.5px] text-blue-900 dark:text-blue-200 space-y-1">
+                    <p className="font-bold flex items-center gap-1 text-blue-700 dark:text-blue-300">
+                      <span>💡 Panduan API Key Resmi Google Gemini:</span>
+                    </p>
+                    <p>
+                      • API Key resmi dari Google AI Studio <strong>wajib berawalan `AIzaSy...`</strong>.
+                    </p>
+                    <p>
+                      • Jika kunci diawali `AQ...`, itu adalah token sesi browser sementara (bukan API Key). Silakan buka <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer" className="underline font-bold hover:text-blue-600">Google AI Studio API Keys</a> untuk membuat kunci resmi.
+                    </p>
+                  </div>
+
                   <div className="flex items-center justify-between mt-1.5 text-[9.5px]">
                     <span className="text-slate-400">
                       Kunci tersimpan aman secara lokal di browser Anda untuk memanggil endpoint server AI.

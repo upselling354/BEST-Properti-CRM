@@ -47,6 +47,14 @@ export async function callGeminiApi(
 ): Promise<any> {
   const customKey = localStorage.getItem("custom_gemini_api_key") || "";
 
+  // Check if key format is invalid (e.g. AQ... session token)
+  if (customKey && customKey.startsWith("AQ.")) {
+    return {
+      success: false,
+      error: "API Key yang Anda masukkan berawalan 'AQ...', yang merupakan token sesi browser dan BUKAN API Key resmi Google Gemini. API Key resmi Google AI Studio selalu berawalan 'AIzaSy...'. Silakan dapatkan API Key yang benar di https://aistudio.google.com/app/apikey"
+    };
+  }
+
   // 1. Try server backend API first
   try {
     const response = await fetch(endpoint, {
@@ -74,50 +82,62 @@ export async function callGeminiApi(
 
   // 2. Direct client-side fallback using @google/genai if customKey exists
   if (customKey) {
-    try {
-      const ai = new GoogleGenAI({ apiKey: customKey });
-      
-      let promptText = bodyPayload.prompt || "";
-      if (bodyPayload.crmContext) {
-        promptText = `[KONTEKS CRM DATA]\n${JSON.stringify(bodyPayload.crmContext, null, 2)}\n\n[PERMINTAAN USER]\n${promptText}`;
-      } else if (bodyPayload.lead) {
-        promptText = `[DATA LEAD]\n${JSON.stringify(bodyPayload.lead, null, 2)}\n\n${bodyPayload.stage ? `[TAHAP] ${bodyPayload.stage}\n` : ""}${promptText || "Lakukan analisis/tugas sesuai instruksi."}`;
-      }
+    const modelsToTry = [modelName, "gemini-2.0-flash-lite"];
+    let lastError: any = null;
 
-      const res = await ai.models.generateContent({
-        model: modelName,
-        contents: promptText,
-        config: systemInstruction ? { systemInstruction } : undefined,
-      });
-
-      const generatedText = res.text || "";
-      
-      if (endpoint === "/api/gemini/general") {
-        return { success: true, text: generatedText, mode: "client-direct" };
-      } else if (endpoint === "/api/gemini/whatsapp") {
-        return { success: true, message: generatedText.trim(), mode: "client-direct" };
-      } else if (endpoint === "/api/gemini/analyze") {
-        let score = 80;
-        const scoreMatch = generatedText.match(/(?:Skor|Score|Skor Kualitas):\s*(\d{1,3})/i);
-        if (scoreMatch) score = parseInt(scoreMatch[1], 10);
-        return { success: true, analysis: generatedText, score, mode: "client-direct" };
-      } else if (endpoint === "/api/gemini/predict") {
-        let probability = "Medium (50-70%)";
-        if (generatedText.toLowerCase().includes("sangat tinggi") || generatedText.toLowerCase().includes("80") || generatedText.toLowerCase().includes("90")) {
-          probability = "Sangat Tinggi (80-95%)";
-        } else if (generatedText.toLowerCase().includes("rendah") || generatedText.toLowerCase().includes("30")) {
-          probability = "Rendah (10-40%)";
+    for (const currentModel of modelsToTry) {
+      try {
+        const ai = new GoogleGenAI({ apiKey: customKey });
+        
+        let promptText = bodyPayload.prompt || "";
+        if (bodyPayload.crmContext) {
+          promptText = `[KONTEKS CRM DATA]\n${JSON.stringify(bodyPayload.crmContext, null, 2)}\n\n[PERMINTAAN USER]\n${promptText}`;
+        } else if (bodyPayload.lead) {
+          promptText = `[DATA LEAD]\n${JSON.stringify(bodyPayload.lead, null, 2)}\n\n${bodyPayload.stage ? `[TAHAP] ${bodyPayload.stage}\n` : ""}${promptText || "Lakukan analisis/tugas sesuai instruksi."}`;
         }
-        return { success: true, probability, prediction: generatedText, mode: "client-direct" };
+
+        const res = await ai.models.generateContent({
+          model: currentModel,
+          contents: promptText,
+          config: systemInstruction ? { systemInstruction } : undefined,
+        });
+
+        const generatedText = res.text || "";
+        
+        if (endpoint === "/api/gemini/general") {
+          return { success: true, text: generatedText, mode: "client-direct" };
+        } else if (endpoint === "/api/gemini/whatsapp") {
+          return { success: true, message: generatedText.trim(), mode: "client-direct" };
+        } else if (endpoint === "/api/gemini/analyze") {
+          let score = 80;
+          const scoreMatch = generatedText.match(/(?:Skor|Score|Skor Kualitas):\s*(\d{1,3})/i);
+          if (scoreMatch) score = parseInt(scoreMatch[1], 10);
+          return { success: true, analysis: generatedText, score, mode: "client-direct" };
+        } else if (endpoint === "/api/gemini/predict") {
+          let probability = "Medium (50-70%)";
+          if (generatedText.toLowerCase().includes("sangat tinggi") || generatedText.toLowerCase().includes("80") || generatedText.toLowerCase().includes("90")) {
+            probability = "Sangat Tinggi (80-95%)";
+          } else if (generatedText.toLowerCase().includes("rendah") || generatedText.toLowerCase().includes("30")) {
+            probability = "Rendah (10-40%)";
+          }
+          return { success: true, probability, prediction: generatedText, mode: "client-direct" };
+        }
+        return { success: true, text: generatedText };
+      } catch (clientErr: any) {
+        console.error(`Client-side direct Gemini call error with model ${currentModel}:`, clientErr);
+        lastError = clientErr;
+        // If error is 401 unauthenticated, retry won't help
+        const parsed = parseGeminiError(clientErr);
+        if (parsed.includes("401") || parsed.includes("tidak valid")) {
+          return { success: false, error: parsed };
+        }
       }
-      return { success: true, text: generatedText };
-    } catch (clientErr: any) {
-      console.error("Client-side direct Gemini call error:", clientErr);
-      return {
-        success: false,
-        error: parseGeminiError(clientErr)
-      };
     }
+
+    return {
+      success: false,
+      error: parseGeminiError(lastError)
+    };
   }
 
   return {
