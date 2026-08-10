@@ -103,27 +103,40 @@ function getAiClient(customKey?: string): GoogleGenAI | null {
 
 function parseGeminiError(error: any): string {
   if (!error) return "Gagal terhubung ke Google Gemini API.";
-  let msg = error.message || String(error);
+  let msg = typeof error === "string" ? error : error.message || String(error);
+
   try {
-    const parsed = typeof msg === "string" && msg.startsWith("{") ? JSON.parse(msg) : null;
-    if (parsed && parsed.error) {
-      if (parsed.error.code === 401 || parsed.error.status === "UNAUTHENTICATED") {
-        return "Kunci API (API Key) Google Gemini tidak valid atau tidak diizinkan (HTTP 401 Unauthenticated). Pastikan Anda menyalin API Key yang tepat dari Google AI Studio (https://aistudio.google.com).";
+    const jsonStart = msg.indexOf("{");
+    if (jsonStart !== -1) {
+      const parsed = JSON.parse(msg.substring(jsonStart));
+      if (parsed && parsed.error) {
+        const code = parsed.error.code;
+        const status = parsed.error.status;
+        const detailMsg = parsed.error.message || "";
+
+        if (code === 401 || status === "UNAUTHENTICATED" || detailMsg.includes("invalid authentication")) {
+          return "API Key Google Gemini tidak valid (HTTP 401 Unauthenticated). Pastikan Anda menyalin API Key yang tepat (biasanya berawalan 'AIzaSy...') dari Google AI Studio (https://aistudio.google.com/app/apikey).";
+        }
+        if (code === 429 || status === "RESOURCE_EXHAUSTED" || detailMsg.includes("Quota exceeded")) {
+          return "Batas Kuota / Rate Limit API Key Google Gemini Terlampaui (HTTP 429). Kuota gratis (Free Tier) untuk API Key ini sedang penuh/mencapai batas. Silakan tunggu 1-2 menit sebelum mencoba kembali, atau gunakan API Key dari Google AI Studio dengan proyek/billing aktif.";
+        }
+        if (code === 404 || status === "NOT_FOUND") {
+          return `Model Google Gemini tidak ditemukan (${code}): ${detailMsg}`;
+        }
+        return `Error dari Google Gemini (${code || status}): ${detailMsg}`;
       }
-      if (parsed.error.code === 400 || parsed.error.status === "INVALID_ARGUMENT") {
-        return `Permintaan ditolak Google Gemini (HTTP 400): ${parsed.error.message}`;
-      }
-      if (parsed.error.code === 429 || parsed.error.status === "RESOURCE_EXHAUSTED") {
-        return "Kuota / Rate limit API Key Google Gemini telah melampaui batas (HTTP 429). Coba beberapa saat lagi.";
-      }
-      return `Error dari Google Gemini (${parsed.error.code || parsed.error.status}): ${parsed.error.message}`;
     }
   } catch (e) {
     // ignore parse error
   }
-  if (msg.includes("UNAUTHENTICATED") || msg.includes("401") || msg.includes("invalid authentication")) {
-    return "Kunci API (API Key) Google Gemini tidak valid atau tidak diizinkan. Mohon periksa kembali API Key Anda dari Google AI Studio.";
+
+  if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("Quota exceeded")) {
+    return "Batas Kuota / Rate Limit API Key Google Gemini Terlampaui (HTTP 429). Kuota gratis untuk model ini sedang digunakan penuh. Silakan tunggu 1-2 menit lalu coba lagi.";
   }
+  if (msg.includes("UNAUTHENTICATED") || msg.includes("401") || msg.includes("invalid authentication")) {
+    return "API Key Google Gemini tidak valid atau tidak diizinkan (HTTP 401). Mohon periksa kembali API Key Anda dari Google AI Studio (berawalan 'AIzaSy...').";
+  }
+
   return msg;
 }
 
