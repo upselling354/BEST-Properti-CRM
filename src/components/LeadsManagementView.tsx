@@ -28,6 +28,7 @@ import {
   Save
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
+import { callGeminiApi } from "../lib/geminiClient";
 import { ImportLeadsModal } from "./ImportLeadsModal";
 import { Lead, LeadStatus, TeamMember } from "../types";
 
@@ -557,17 +558,8 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     if (!activeLead) return;
     setLoadingAi(true);
     try {
-      const customKey = localStorage.getItem("custom_gemini_api_key") || "";
-      const res = await fetch("/api/gemini/analyze", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(customKey ? { "x-gemini-api-key": customKey } : {})
-        },
-        body: JSON.stringify({ lead: activeLead }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await callGeminiApi("/api/gemini/analyze", { lead: activeLead });
+      if (data.success === false) {
         setAiAnalysisResult(`⚠️ **Gagal Analisis:** ${data.error || "Gagal memanggil AI. Silakan konfigurasikan API Key."}`);
       } else {
         setAiAnalysisResult(data.analysis);
@@ -583,21 +575,12 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     if (!activeLead) return;
     setLoadingAi(true);
     try {
-      const customKey = localStorage.getItem("custom_gemini_api_key") || "";
-      const res = await fetch("/api/gemini/predict", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(customKey ? { "x-gemini-api-key": customKey } : {})
-        },
-        body: JSON.stringify({ lead: activeLead }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await callGeminiApi("/api/gemini/predict", { lead: activeLead });
+      if (data.success === false) {
         setAiAnalysisResult(`⚠️ **Gagal Prediksi:** ${data.error || "Gagal memanggil AI."}`);
       } else {
         setAiAnalysisResult(data.prediction);
-        setAiProbability(data.probability);
+        if (data.probability) setAiProbability(data.probability);
       }
     } catch (err: any) {
       setAiAnalysisResult(`Gagal memanggil AI. Detail: ${err.message || err}`);
@@ -610,18 +593,9 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     if (!activeLead) return;
     setLoadingAi(true);
     try {
-      const customKey = localStorage.getItem("custom_gemini_api_key") || "";
       const stageName = `Tahap ${activeLead.followUpStage} - ${activeLead.status}`;
-      const res = await fetch("/api/gemini/whatsapp", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(customKey ? { "x-gemini-api-key": customKey } : {})
-        },
-        body: JSON.stringify({ lead: activeLead, stage: stageName }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await callGeminiApi("/api/gemini/whatsapp", { lead: activeLead, stage: stageName });
+      if (data.success === false) {
         setAiMessageResult(`⚠️ Gagal menghasilkan pesan: ${data.error || "Pastikan API Key terkonfigurasi."}`);
       } else {
         setAiMessageResult(data.message);

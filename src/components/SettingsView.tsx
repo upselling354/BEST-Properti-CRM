@@ -33,6 +33,7 @@ import {
   ExternalLink
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
+import { callGeminiApi } from "../lib/geminiClient";
 import { UserRole } from "../types";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -77,24 +78,16 @@ export const SettingsView: React.FC = () => {
     setGeminiTestStatus({ status: "testing", message: "Menghubungkan ke API Google Gemini..." });
     const trimmedKey = geminiApiKeyInput.trim();
 
+    if (trimmedKey) {
+      localStorage.getItem("custom_gemini_api_key") !== trimmedKey && localStorage.setItem("custom_gemini_api_key", trimmedKey);
+    }
+
     try {
-      const res = await fetch("/api/gemini/general", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-gemini-api-key": trimmedKey,
-        },
-        body: JSON.stringify({ prompt: "Tes koneksi API Key Google Gemini" }),
+      const data = await callGeminiApi("/api/gemini/general", {
+        prompt: "Tes koneksi API Key Google Gemini"
       });
 
-      let data: any = {};
-      try {
-        data = await res.json();
-      } catch (e) {
-        data = { error: `Respons Server Bukan JSON Valid (HTTP ${res.status} ${res.statusText})` };
-      }
-
-      if (res.ok && data.success) {
+      if (data.success) {
         if (data.mode === "simulation") {
           setGeminiTestStatus({
             status: "simulation",
