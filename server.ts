@@ -515,8 +515,27 @@ app.all("/api/chat/retry", async (req, res) => {
 // AI Status & Health Endpoints
 app.all("/api/ai/gemini/status", async (req, res) => {
   if (req.method === "OPTIONS") return res.sendStatus(200);
-  const status = await testGeminiConnection();
-  res.json(status);
+  try {
+    const status = await testGeminiConnection();
+    res.status(200).json(status);
+  } catch (err: any) {
+    console.error("[Gemini Status Route Exception]", {
+      timestamp: new Date().toISOString(),
+      configured: isGeminiConfigured(),
+      errorName: err?.name,
+      errorMessage: err?.message || String(err),
+      stack: err?.stack,
+    });
+    res.status(200).json({
+      provider: "gemini",
+      configured: isGeminiConfigured(),
+      status: "SERVER_ERROR",
+      model: DEFAULT_GEMINI_MODEL,
+      code: 500,
+      message: `Internal Server Error in Gateway: ${err?.message || "Unknown error"}`,
+      lastCheck: new Date().toISOString(),
+    });
+  }
 });
 
 app.get("/api/ai/health", async (_req, res) => {

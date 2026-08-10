@@ -1,11 +1,16 @@
 export interface GeminiStatus {
   provider: "gemini";
   configured: boolean;
-  status: "CONNECTED" | "RATE_LIMITED" | "NOT_CONFIGURED" | "AUTH_ERROR" | "ERROR";
+  status: "CONNECTED" | "RATE_LIMITED" | "NOT_CONFIGURED" | "AUTH_ERROR" | "MODEL_ERROR" | "UPSTREAM_ERROR" | "NETWORK_ERROR" | "SERVER_ERROR" | "ERROR";
   model?: string;
   code?: number;
   message?: string;
   lastCheck?: string;
+  requestId?: string;
+  primaryModel?: string;
+  primaryStatus?: string;
+  fallbackModel?: string;
+  fallbackStatus?: string;
 }
 
 export function parseGeminiError(error: any): string {
