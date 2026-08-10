@@ -513,7 +513,7 @@ Berikan output dalam teks Markdown Bahasa Indonesia yang profesional:
 4. Berikan output JSON dengan format teratur di akhir atau teks Markdown yang komprehensif.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+      model: "gemini-2.5-flash",
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Product Architect & Property Sales Coach Assistant ahli di bidang Real Estate Indonesia. Berikan analisis dengan bahasa Indonesia yang membimbing, profesional, dan tajam.",
@@ -582,7 +582,7 @@ Instruksi Tambahan:
 - Output hanya pesan WhatsApp yang siap dicopy tanpa teks tambahan.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+      model: "gemini-2.5-flash",
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Copywriter Sales Properti yang sangat handal di Indonesia. Tuliskan pesan WhatsApp yang natural, tidak kaku, dan berkonversi tinggi.",
@@ -647,7 +647,7 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
 4. Rekomendasi langkah taktis operasional selanjutnya yang bisa langsung dieksekusi sales untuk membujuknya closing hari ini/minggu ini.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+      model: "gemini-2.5-flash",
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Konsultan Bisnis & Direktur Penjualan Properti Indonesia. Beri masukan strategis yang tajam, realistis, dan berorientasi pada pencapaian target closing.",
@@ -691,7 +691,7 @@ app.post("/api/gemini/general", async (req, res) => {
       simulatedText += `**Ringkasan Data Terintegrasi CRM Real-time:**\n${typeof crmContext === 'string' ? crmContext : JSON.stringify(crmContext, null, 2)}\n\n`;
     }
 
-    simulatedText += `**Analisis Performa & Rekomendasi:**\n1. **Fokus Konversi Hot Lead & Survey**: Prioritaskan tindak lanjut pada lead di tahap Survey & Hot Leads untuk mempercepat pencapaian target Booking/Closing bulan ini.\n2. **Optimalisasi Warm Leads**: Warm leads yang belum dijadwalkan survey perlu dikirimi penawaran promo/diskon terbatas atau simulasi KPR.\n3. **Re-engagement Cold Leads**: Lakukan sapaan berkala lewat WhatsApp Blast untuk mengaktifkan kembali minat calon pembeli.\n\n*Tip: Masukkan GEMINI_API_KEY di tab Pengaturan untuk mengaktifkan analisis dinamis real-time dengan model Gemini-3.6-flash.*`;
+    simulatedText += `**Analisis Performa & Rekomendasi:**\n1. **Fokus Konversi Hot Lead & Survey**: Prioritaskan tindak lanjut pada lead di tahap Survey & Hot Leads untuk mempercepat pencapaian target Booking/Closing bulan ini.\n2. **Optimalisasi Warm Leads**: Warm leads yang belum dijadwalkan survey perlu dikirimi penawaran promo/diskon terbatas atau simulasi KPR.\n3. **Re-engagement Cold Leads**: Lakukan sapaan berkala lewat WhatsApp Blast untuk mengaktifkan kembali minat calon pembeli.\n\n*Tip: Masukkan GEMINI_API_KEY di tab Pengaturan untuk mengaktifkan analisis dinamis real-time dengan model Gemini-2.5-flash.*`;
 
     return res.json({
       success: true,
@@ -704,7 +704,7 @@ app.post("/api/gemini/general", async (req, res) => {
     const fullPrompt = contextHeader ? `${contextHeader}\nPertanyaan/Instruksi User:\n${prompt}` : prompt;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+      model: "gemini-2.5-flash",
       contents: fullPrompt,
       config: {
         systemInstruction: "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan terintegrasi langsung dengan database sistem BEST Property CRM. Anda memiliki akses ke data statistik real-time leads (Cold, Warm, Hot, Survey, Booking, Closing), performa harian/mingguan/bulanan, serta data proyek. Jawablah pertanyaan user secara terstruktur, ringkas, profesional, menggunakan data angka spesifik yang diberikan dalam konteks jika relevan, dan berikan insight bisnis penjualan properti yang tajam.",
@@ -933,7 +933,7 @@ Penting:
 - Balas HANYA dengan JSON valid, tanpa markdown backticks atau penjelasan tambahan.`;
 
         const response = await ai.models.generateContent({
-          model: "gemini-3.6-flash",
+          model: "gemini-2.5-flash",
           contents: extractionPrompt,
           config: {
             responseMimeType: "application/json",

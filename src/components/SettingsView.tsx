@@ -75,16 +75,34 @@ export const SettingsView: React.FC = () => {
   const handleTestGeminiKey = async () => {
     setTestingGemini(true);
     setGeminiTestStatus({ status: "testing", message: "Menghubungkan ke API Google Gemini..." });
+    const trimmedKey = geminiApiKeyInput.trim();
+
+    if (trimmedKey && !trimmedKey.startsWith("AIzaSy")) {
+      setGeminiTestStatus({
+        status: "error",
+        message: "Format API Key tidak umum. API Key resmi Google AI Studio biasanya diawali dengan 'AIzaSy...'. Mohon pastikan Anda tidak memasukkan Token OAuth atau Secret Key lain.",
+      });
+      setTestingGemini(false);
+      return;
+    }
+
     try {
       const res = await fetch("/api/gemini/general", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "x-gemini-api-key": geminiApiKeyInput.trim(),
+          "x-gemini-api-key": trimmedKey,
         },
         body: JSON.stringify({ prompt: "Tes koneksi API Key Google Gemini" }),
       });
-      const data = await res.json();
+
+      let data: any = {};
+      try {
+        data = await res.json();
+      } catch (e) {
+        data = { error: `Respons Server Bukan JSON Valid (HTTP ${res.status} ${res.statusText})` };
+      }
+
       if (res.ok && data.success) {
         if (data.mode === "simulation") {
           setGeminiTestStatus({
@@ -94,7 +112,7 @@ export const SettingsView: React.FC = () => {
         } else {
           setGeminiTestStatus({
             status: "success",
-            message: "Koneksi Berhasil! Model Gemini-3.6-flash aktif dan siap melayani fitur AI.",
+            message: "Koneksi Berhasil! Model Gemini-2.5-flash aktif dan siap melayani seluruh fitur AI.",
           });
         }
       } else {
@@ -493,7 +511,7 @@ export const SettingsView: React.FC = () => {
                   </h3>
                 </div>
                 <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 border border-purple-100 dark:border-purple-900/50 uppercase">
-                  Gemini-3.6-Flash Active
+                  Gemini-2.5-Flash Active
                 </span>
               </div>
 
