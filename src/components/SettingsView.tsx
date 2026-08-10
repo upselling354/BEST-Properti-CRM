@@ -77,15 +77,6 @@ export const SettingsView: React.FC = () => {
     setGeminiTestStatus({ status: "testing", message: "Menghubungkan ke API Google Gemini..." });
     const trimmedKey = geminiApiKeyInput.trim();
 
-    if (trimmedKey && !trimmedKey.startsWith("AIzaSy")) {
-      setGeminiTestStatus({
-        status: "error",
-        message: "Format API Key tidak umum. API Key resmi Google AI Studio biasanya diawali dengan 'AIzaSy...'. Mohon pastikan Anda tidak memasukkan Token OAuth atau Secret Key lain.",
-      });
-      setTestingGemini(false);
-      return;
-    }
-
     try {
       const res = await fetch("/api/gemini/general", {
         method: "POST",
