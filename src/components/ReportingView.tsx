@@ -325,18 +325,74 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     }
   }, [adKpiTargets]);
 
+  // Helper functions for robust date, project, and sales matching
+  const parseLeadCalendarDate = (dateInput: string | undefined): Date | null => {
+    if (!dateInput) return null;
+    const dateStr = String(dateInput).trim();
+    const ymdMatch = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymdMatch) {
+      const year = Number(ymdMatch[1]);
+      const month = Number(ymdMatch[2]) - 1;
+      const day = Number(ymdMatch[3]);
+      return new Date(year, month, day, 12, 0, 0); // Noon local time prevents timezone offset shifts
+    }
+    const d = new Date(dateStr);
+    return isNaN(d.getTime()) ? null : d;
+  };
+
+  const isProjectMatched = (leadProject?: string, filterProject?: string) => {
+    if (!filterProject || filterProject === "All") return true;
+    if (!leadProject) return false;
+    const lp = leadProject.trim().toLowerCase();
+    const fp = filterProject.trim().toLowerCase();
+    return lp === fp || lp.includes(fp) || fp.includes(lp);
+  };
+
+  const isSalesMatched = (lead: Lead, targetSales: string, members: TeamMember[]) => {
+    if (!targetSales || targetSales === "All") return true;
+    
+    const targetLower = targetSales.trim().toLowerCase();
+
+    // Direct ID check
+    if (lead.assignedSalesId === targetSales || lead.inputtedBySalesId === targetSales) return true;
+
+    // Direct / Substring name check
+    const assignedName = lead.assignedSalesName?.trim().toLowerCase() || "";
+    const inputName = lead.inputtedBySalesName?.trim().toLowerCase() || "";
+
+    if (assignedName && (assignedName === targetLower || assignedName.includes(targetLower) || targetLower.includes(assignedName))) return true;
+    if (inputName && (inputName === targetLower || inputName.includes(targetLower) || targetLower.includes(inputName))) return true;
+
+    // Resolve via team members list
+    const member = members.find(m => 
+      m.id === targetSales || 
+      m.name.toLowerCase() === targetLower || 
+      m.name.toLowerCase().includes(targetLower) || 
+      targetLower.includes(m.name.toLowerCase())
+    );
+
+    if (member) {
+      if (lead.assignedSalesId === member.id || lead.inputtedBySalesId === member.id) return true;
+      if (assignedName && (member.name.toLowerCase().includes(assignedName) || assignedName.includes(member.name.toLowerCase()))) return true;
+      if (inputName && (member.name.toLowerCase().includes(inputName) || inputName.includes(member.name.toLowerCase()))) return true;
+    }
+
+    return false;
+  };
+
   // Memoized Lead Quality Breakdown & Percentage Analysis
   const leadQualityAnalysis = useMemo(() => {
     // 1. Filter base leads by project and sales if selected
     let baseLeads = leads; // leads is already filtered by sales role security
-    if (currentFilterProject !== "All") {
-      baseLeads = baseLeads.filter(l => l.namaProyek === currentFilterProject);
+
+    // Priority: local card filter lqSelectedProject over global top bar filter
+    const activeProjectFilter = lqSelectedProject !== "All" ? lqSelectedProject : currentFilterProject;
+    if (activeProjectFilter !== "All") {
+      baseLeads = baseLeads.filter(l => isProjectMatched(l.namaProyek, activeProjectFilter));
     }
-    if (lqSelectedProject !== "All") {
-      baseLeads = baseLeads.filter(l => l.namaProyek === lqSelectedProject);
-    }
+
     if (lqSelectedSales !== "All") {
-      baseLeads = baseLeads.filter(l => l.assignedSalesName === lqSelectedSales || l.assignedSalesId === lqSelectedSales);
+      baseLeads = baseLeads.filter(l => isSalesMatched(l, lqSelectedSales, teamMembers));
     }
 
     // 2. Filter by date range (Weekly or Monthly)
@@ -344,7 +400,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
     const periodLeads = baseLeads.filter(lead => {
       if (!lead.createdAt) return true;
-      const leadDate = new Date(lead.createdAt);
+      const leadDate = parseLeadCalendarDate(lead.createdAt);
+      if (!leadDate) return true;
 
       if (lqPeriodType === "monthly") {
         if (!lqSelectedMonth) return true;
@@ -356,14 +413,10 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         const currentDay = now.getDay();
         const distanceToMonday = currentDay === 0 ? 6 : currentDay - 1;
         
-        const thisMonday = new Date(now);
-        thisMonday.setDate(now.getDate() - distanceToMonday);
-        thisMonday.setHours(0, 0, 0, 0);
+        const thisMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - distanceToMonday, 0, 0, 0);
 
         let weekStart = new Date(thisMonday);
-        let weekEnd = new Date(thisMonday);
-        weekEnd.setDate(weekStart.getDate() + 6);
-        weekEnd.setHours(23, 59, 59, 999);
+        let weekEnd = new Date(thisMonday.getFullYear(), thisMonday.getMonth(), thisMonday.getDate() + 6, 23, 59, 59, 999);
 
         if (lqSelectedWeek === "last-week") {
           weekStart.setDate(weekStart.getDate() - 7);
@@ -427,8 +480,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
       const mLeads = baseLeads.filter(l => {
         if (!l.createdAt) return false;
-        const ld = new Date(l.createdAt);
-        return ld.getFullYear() === year && (ld.getMonth() + 1) === month;
+        const ld = parseLeadCalendarDate(l.createdAt);
+        return ld && ld.getFullYear() === year && (ld.getMonth() + 1) === month;
       });
 
       monthlyTrends.push({
@@ -448,20 +501,16 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       const currentDay = now.getDay();
       const distanceToMonday = currentDay === 0 ? 6 : currentDay - 1;
       
-      const wMonday = new Date(now);
-      wMonday.setDate(now.getDate() - distanceToMonday - (i * 7));
-      wMonday.setHours(0, 0, 0, 0);
+      const wMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - distanceToMonday - (i * 7), 0, 0, 0);
 
-      const wSunday = new Date(wMonday);
-      wSunday.setDate(wMonday.getDate() + 6);
-      wSunday.setHours(23, 59, 59, 999);
+      const wSunday = new Date(wMonday.getFullYear(), wMonday.getMonth(), wMonday.getDate() + 6, 23, 59, 59, 999);
 
       const label = i === 0 ? "Minggu Ini" : i === 1 ? "1 Mgg Lalu" : i === 2 ? "2 Mgg Lalu" : "3 Mgg Lalu";
 
       const wLeads = baseLeads.filter(l => {
         if (!l.createdAt) return false;
-        const ld = new Date(l.createdAt);
-        return ld >= wMonday && ld <= wSunday;
+        const ld = parseLeadCalendarDate(l.createdAt);
+        return ld && ld >= wMonday && ld <= wSunday;
       });
 
       weeklyTrends.push({
@@ -485,7 +534,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       monthlyTrends,
       weeklyTrends
     };
-  }, [leads, currentFilterProject, lqPeriodType, lqSelectedMonth, lqSelectedWeek, lqSelectedProject, lqSelectedSales]);
+  }, [leads, currentFilterProject, lqPeriodType, lqSelectedMonth, lqSelectedWeek, lqSelectedProject, lqSelectedSales, teamMembers]);
 
   // ==========================================
   // REWARD SYSTEM STATES & MEMO CALCULATIONS
@@ -3830,8 +3879,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-slate-100 shadow-2xs focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-[130px]"
                   >
                     <option value="All" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Semua Proyek</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.nama} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">{p.nama}</option>
+                    {Array.from(
+                      new Set([
+                        ...projects.map((p) => p.nama || (p as any).name).filter(Boolean),
+                        ...leads.map((l) => l.namaProyek).filter(Boolean)
+                      ])
+                    ).sort().map((projName) => (
+                      <option key={projName} value={projName} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">
+                        {projName}
+                      </option>
                     ))}
                   </select>
 
@@ -3842,8 +3898,16 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-slate-100 shadow-2xs focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-[130px]"
                   >
                     <option value="All" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Semua Sales</option>
-                    {teamMembers.map((t) => (
-                      <option key={t.id} value={t.nama} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">{t.nama}</option>
+                    {Array.from(
+                      new Set([
+                        ...teamMembers.map((t) => t.name || (t as any).nama).filter(Boolean),
+                        ...leads.map((l) => l.assignedSalesName).filter(Boolean),
+                        ...leads.map((l) => l.inputtedBySalesName).filter(Boolean)
+                      ])
+                    ).sort().map((salesName) => (
+                      <option key={salesName} value={salesName} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">
+                        {salesName}
+                      </option>
                     ))}
                   </select>
 
