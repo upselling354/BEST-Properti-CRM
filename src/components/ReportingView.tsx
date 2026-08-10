@@ -3805,7 +3805,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       type="month"
                       value={lqSelectedMonth}
                       onChange={(e) => setLqSelectedMonth(e.target.value)}
-                      className="px-3 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                      className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-slate-100 shadow-2xs focus:ring-2 focus:ring-blue-500 cursor-pointer"
                     />
                   )}
 
@@ -3814,12 +3814,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     <select
                       value={lqSelectedWeek}
                       onChange={(e) => setLqSelectedWeek(e.target.value)}
-                      className="px-3 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                      className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-slate-100 shadow-2xs focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-[140px]"
                     >
-                      <option value="this-week">Minggu Ini (Current)</option>
-                      <option value="last-week">1 Minggu Lalu</option>
-                      <option value="2-weeks-ago">2 Minggu Lalu</option>
-                      <option value="3-weeks-ago">3 Minggu Lalu</option>
+                      <option value="this-week" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Minggu Ini (Current)</option>
+                      <option value="last-week" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">1 Minggu Lalu</option>
+                      <option value="2-weeks-ago" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">2 Minggu Lalu</option>
+                      <option value="3-weeks-ago" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">3 Minggu Lalu</option>
                     </select>
                   )}
 
@@ -3827,11 +3827,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   <select
                     value={lqSelectedProject}
                     onChange={(e) => setLqSelectedProject(e.target.value)}
-                    className="px-3 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                    className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-slate-100 shadow-2xs focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-[130px]"
                   >
-                    <option value="All">Semua Proyek</option>
+                    <option value="All" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Semua Proyek</option>
                     {projects.map((p) => (
-                      <option key={p.id} value={p.nama}>{p.nama}</option>
+                      <option key={p.id} value={p.nama} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">{p.nama}</option>
                     ))}
                   </select>
 
@@ -3839,11 +3839,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   <select
                     value={lqSelectedSales}
                     onChange={(e) => setLqSelectedSales(e.target.value)}
-                    className="px-3 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                    className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-slate-100 shadow-2xs focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-[130px]"
                   >
-                    <option value="All">Semua Sales</option>
+                    <option value="All" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Semua Sales</option>
                     {teamMembers.map((t) => (
-                      <option key={t.id} value={t.nama}>{t.nama}</option>
+                      <option key={t.id} value={t.nama} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">{t.nama}</option>
                     ))}
                   </select>
 
