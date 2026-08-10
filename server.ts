@@ -671,39 +671,43 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
 
 // AI Assistant endpoint: General chat/question query
 app.post("/api/gemini/general", async (req, res) => {
-  const { prompt } = req.body;
+  const { prompt, crmContext } = req.body;
   if (!prompt) {
     return res.status(400).json({ error: "Prompt is required" });
   }
 
   const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
   const ai = getAiClient(customApiKey);
+
+  const contextHeader = crmContext
+    ? `\n\n--- [DATA PERFORMA REAL-TIME BEST PROPERTY CRM] ---\n${typeof crmContext === 'string' ? crmContext : JSON.stringify(crmContext, null, 2)}\n----------------------------------------------------\n`
+    : "";
+
   if (!ai) {
     // Elegant fallback simulation if API Key is not set or placeholder
+    let simulatedText = `### Tanggapan Asisten AI (Simulasi Offline)\n\nAsisten AI saat ini sedang berjalan dalam **Mode Simulasi** (GEMINI_API_KEY belum dikonfigurasi di server/settings).\n\n**Pertanyaan Anda:** *"${prompt}"*\n\n`;
+
+    if (crmContext) {
+      simulatedText += `**Ringkasan Data Terintegrasi CRM Real-time:**\n${typeof crmContext === 'string' ? crmContext : JSON.stringify(crmContext, null, 2)}\n\n`;
+    }
+
+    simulatedText += `**Analisis Performa & Rekomendasi:**\n1. **Fokus Konversi Hot Lead & Survey**: Prioritaskan tindak lanjut pada lead di tahap Survey & Hot Leads untuk mempercepat pencapaian target Booking/Closing bulan ini.\n2. **Optimalisasi Warm Leads**: Warm leads yang belum dijadwalkan survey perlu dikirimi penawaran promo/diskon terbatas atau simulasi KPR.\n3. **Re-engagement Cold Leads**: Lakukan sapaan berkala lewat WhatsApp Blast untuk mengaktifkan kembali minat calon pembeli.\n\n*Tip: Masukkan GEMINI_API_KEY di tab Pengaturan untuk mengaktifkan analisis dinamis real-time dengan model Gemini-3.6-flash.*`;
+
     return res.json({
       success: true,
       mode: "simulation",
-      text: `### Tanggapan Asisten AI (Simulasi Offline)
-
-Asisten AI saat ini sedang berjalan dalam **Mode Simulasi** karena kunci akses **GEMINI_API_KEY** belum dikonfigurasi di panel Secrets.
-
-Untuk pertanyaan Anda: *"${prompt}"*
-
-**Saran & Rekomendasi Praktis Penjualan Properti:**
-1. **Kecepatan Respon**: Hubungi prospek maksimal dalam 15 menit setelah data masuk. Tingkat konversi turun 391% jika dihubungi setelah 1 jam.
-2. **Kustomisasi Pesan**: Gunakan data pekerjaan dan domisili prospek untuk menyusun penawaran unit yang relevan (misal: menawarkan kaveling dekat area kerja mereka).
-3. **Fokus Call to Action**: Jangan mencoba langsung menjual unit lewat chat, tawarkan **Survei Lokasi** atau **Simulasi KPR Gratis** sebagai langkah kecil yang nyaman bagi prospek.
-
-*Tip: Segera konfigurasi dan pasang GEMINI_API_KEY di tab Pengaturan (Secrets panel) aplikasi ini untuk mengaktifkan asisten cerdas real-time yang didukung model Gemini-3.6-flash.*`,
+      text: simulatedText,
     });
   }
 
   try {
+    const fullPrompt = contextHeader ? `${contextHeader}\nPertanyaan/Instruksi User:\n${prompt}` : prompt;
+
     const response = await ai.models.generateContent({
       model: "gemini-3.6-flash",
-      contents: prompt,
+      contents: fullPrompt,
       config: {
-        systemInstruction: "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan berpengalaman di pasar real estate Indonesia. Anda membantu agen sales menyusun strategi, menganalisa prospek, membuat naskah follow-up WhatsApp, menghitung simulasi, atau merangkum performa kaveling.",
+        systemInstruction: "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan terintegrasi langsung dengan database sistem BEST Property CRM. Anda memiliki akses ke data statistik real-time leads (Cold, Warm, Hot, Survey, Booking, Closing), performa harian/mingguan/bulanan, serta data proyek. Jawablah pertanyaan user secara terstruktur, ringkas, profesional, menggunakan data angka spesifik yang diberikan dalam konteks jika relevan, dan berikan insight bisnis penjualan properti yang tajam.",
       },
     });
 

@@ -56,6 +56,10 @@ export const AiAssistantView: React.FC = () => {
       text = leadContextStr + "Bantu hitungkan simulasi cicilan KPR kasar untuk data klien di atas. Jika asumsi harga rumah 800 Juta, suku bunga KPR BCA 5.5% fixed 3 tahun, tenor 15 tahun dan DP 10%. Jelaskan secara santun untuk dikirimkan melalui WhatsApp.";
     } else if (preset === "copywriting") {
       text = leadContextStr + "Buat draft pesan WhatsApp follow-up yang sangat ramah dan persuasif untuk mengingatkan klien di atas agar segera melaksanakan Survey Show Unit properti pada akhir pekan ini.";
+    } else if (preset === "laporan") {
+      text = "Analisis Laporan Performa Leads di BEST CRM: Berapa persentase Cold, Warm, Hot Lead, serta jumlah Survey, Booking, dan Closing dalam 1 minggu hingga 1 bulan terakhir? Berikan penjelasan mendalam dan saran untuk meningkatkan persentase konversi.";
+    } else if (preset === "counts") {
+      text = "Berapa jumlah total Cold Leads, Warm Leads, Hot Leads, Survey, Booking, hingga Closing saat ini, serta rincian perubahan dalam 1 minggu dan 1 bulan terakhir?";
     }
 
     setPromptText(text);
@@ -77,6 +81,53 @@ export const AiAssistantView: React.FC = () => {
     setPromptText("");
     setReplyLoading(true);
 
+    // Build real-time CRM Context Payload
+    const now = new Date();
+    const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const oneMonthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+    const getStatusCount = (list: typeof leads) => ({
+      coldLeads: list.filter(l => l.status === "Cold Leads").length,
+      warmLeads: list.filter(l => l.status === "Warm Leads").length,
+      hotLeads: list.filter(l => l.status === "Hot Leads").length,
+      survey: list.filter(l => l.status === "Survey").length,
+      booking: list.filter(l => l.status === "Booking").length,
+      closing: list.filter(l => l.status === "Closing").length,
+      batal: list.filter(l => l.status === "Batal").length,
+      totalLeads: list.length,
+    });
+
+    const parseLeadDate = (dateStr: string) => {
+      const d = new Date(dateStr);
+      return isNaN(d.getTime()) ? now : d;
+    };
+
+    const leadsLast7Days = leads.filter(l => parseLeadDate(l.createdAt) >= oneWeekAgo);
+    const leadsLast30Days = leads.filter(l => parseLeadDate(l.createdAt) >= oneMonthAgo);
+
+    const totalStats = getStatusCount(leads);
+    const stats7Days = getStatusCount(leadsLast7Days);
+    const stats30Days = getStatusCount(leadsLast30Days);
+
+    const activeLead = leads.find(l => l.id === contextLeadId);
+
+    const crmContextPayload = {
+      overallDatabaseStats: totalStats,
+      statsLast1Week_7Days: stats7Days,
+      statsLast1Month_30Days: stats30Days,
+      selectedActiveLead: activeLead ? {
+        nama: activeLead.nama,
+        nomorWa: activeLead.nomorWa,
+        status: activeLead.status,
+        sumber: activeLead.sumber,
+        proyek: activeLead.namaProyek,
+        salesAssigned: activeLead.salesAssigned,
+        pembayaran: activeLead.pembayaran,
+      } : null,
+      totalProjectsCount: projects.length,
+      availableProjects: projects.map(p => p.nama),
+    };
+
     try {
       const customKey = localStorage.getItem("custom_gemini_api_key") || "";
       const response = await fetch("/api/gemini/general", {
@@ -85,7 +136,10 @@ export const AiAssistantView: React.FC = () => {
           "Content-Type": "application/json",
           ...(customKey ? { "x-gemini-api-key": customKey } : {})
         },
-        body: JSON.stringify({ prompt: inputPrompt }),
+        body: JSON.stringify({ 
+          prompt: inputPrompt,
+          crmContext: crmContextPayload
+        }),
       });
 
       let data: any = {};
@@ -186,6 +240,28 @@ export const AiAssistantView: React.FC = () => {
           <div className="space-y-2.5 pt-3.5 border-t border-slate-100 dark:border-slate-800">
             <label className="text-[10px] font-bold uppercase text-slate-400 block tracking-wider">Gunakan Template Perintah Cepat</label>
             
+            <button
+              onClick={() => executePresetPrompt("laporan")}
+              className="w-full p-3 text-left bg-purple-50/50 dark:bg-purple-950/30 hover:bg-purple-100/60 rounded-xl border border-purple-200 dark:border-purple-800/60 flex items-start gap-2.5 transition-all text-xs"
+            >
+              <Sparkles className="w-4.5 h-4.5 text-purple-600 shrink-0 mt-0.5" />
+              <div>
+                <strong className="font-semibold text-purple-900 dark:text-purple-200 block">Analisis Laporan Leads (1 W/1 M)</strong>
+                <span className="text-[10px] text-purple-700/80 dark:text-purple-300/80 block mt-0.5">Menganalisis rasio Cold/Warm/Hot, Survey, Booking, dan tren konversi.</span>
+              </div>
+            </button>
+
+            <button
+              onClick={() => executePresetPrompt("counts")}
+              className="w-full p-3 text-left bg-slate-50 dark:bg-slate-950 hover:bg-slate-100/80 rounded-xl border border-slate-150 dark:border-slate-800 flex items-start gap-2.5 transition-all text-xs"
+            >
+              <MessageSquare className="w-4.5 h-4.5 text-blue-600 shrink-0 mt-0.5" />
+              <div>
+                <strong className="font-semibold text-slate-850 dark:text-slate-200 block">Rekap Jumlah Cold/Warm/Hot & Survey</strong>
+                <span className="text-[10px] text-slate-450 block mt-0.5">Menampilkan angka real-time Cold, Warm, Hot, Survey & Booking saat ini.</span>
+              </div>
+            </button>
+
             <button
               onClick={() => executePresetPrompt("sop")}
               className="w-full p-3 text-left bg-slate-50 dark:bg-slate-950 hover:bg-slate-100/80 rounded-xl border border-slate-150 dark:border-slate-800 flex items-start gap-2.5 transition-all text-xs"
