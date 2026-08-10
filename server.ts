@@ -73,10 +73,20 @@ const db = getFirestore(appFirebase, firebaseConfig.firestoreDatabaseId);
 
 // Lazy initialization of Gemini API Client to prevent crash if key is missing on startup
 let aiClient: GoogleGenAI | null = null;
-function getAiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
+function getAiClient(customKey?: string): GoogleGenAI | null {
+  const apiKey = (customKey && customKey.trim() !== "") ? customKey.trim() : process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === "MY_GEMINI_API_KEY" || apiKey.trim() === "") {
     return null;
+  }
+  if (customKey && customKey.trim() !== "") {
+    return new GoogleGenAI({
+      apiKey: customKey.trim(),
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    });
   }
   if (!aiClient) {
     aiClient = new GoogleGenAI({
@@ -464,7 +474,8 @@ app.post("/api/gemini/analyze", async (req, res) => {
     return res.status(400).json({ error: "Lead data is required" });
   }
 
-  const ai = getAiClient();
+  const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
+  const ai = getAiClient(customApiKey);
   if (!ai) {
     // Elegant fallback simulation if API Key is not set or placeholder
     const score = Math.floor(Math.random() * 30) + 65; // 65-95
@@ -502,7 +513,7 @@ Berikan output dalam teks Markdown Bahasa Indonesia yang profesional:
 4. Berikan output JSON dengan format teratur di akhir atau teks Markdown yang komprehensif.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: "gemini-3.6-flash",
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Product Architect & Property Sales Coach Assistant ahli di bidang Real Estate Indonesia. Berikan analisis dengan bahasa Indonesia yang membimbing, profesional, dan tajam.",
@@ -532,7 +543,8 @@ app.post("/api/gemini/whatsapp", async (req, res) => {
     return res.status(400).json({ error: "Lead data is required" });
   }
 
-  const ai = getAiClient();
+  const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
+  const ai = getAiClient(customApiKey);
   const stages = stage || "Follow Up Pertama";
 
   if (!ai) {
@@ -570,7 +582,7 @@ Instruksi Tambahan:
 - Output hanya pesan WhatsApp yang siap dicopy tanpa teks tambahan.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: "gemini-3.6-flash",
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Copywriter Sales Properti yang sangat handal di Indonesia. Tuliskan pesan WhatsApp yang natural, tidak kaku, dan berkonversi tinggi.",
@@ -594,7 +606,8 @@ app.post("/api/gemini/predict", async (req, res) => {
     return res.status(400).json({ error: "Lead data is required" });
   }
 
-  const ai = getAiClient();
+  const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
+  const ai = getAiClient(customApiKey);
   if (!ai) {
     const randomPercent = Math.floor(Math.random() * 25) + 60; // 60%-85%
     return res.json({
@@ -634,7 +647,7 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
 4. Rekomendasi langkah taktis operasional selanjutnya yang bisa langsung dieksekusi sales untuk membujuknya closing hari ini/minggu ini.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: "gemini-3.6-flash",
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Konsultan Bisnis & Direktur Penjualan Properti Indonesia. Beri masukan strategis yang tajam, realistis, dan berorientasi pada pencapaian target closing.",
@@ -663,7 +676,8 @@ app.post("/api/gemini/general", async (req, res) => {
     return res.status(400).json({ error: "Prompt is required" });
   }
 
-  const ai = getAiClient();
+  const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
+  const ai = getAiClient(customApiKey);
   if (!ai) {
     // Elegant fallback simulation if API Key is not set or placeholder
     return res.json({
@@ -680,13 +694,13 @@ Untuk pertanyaan Anda: *"${prompt}"*
 2. **Kustomisasi Pesan**: Gunakan data pekerjaan dan domisili prospek untuk menyusun penawaran unit yang relevan (misal: menawarkan kaveling dekat area kerja mereka).
 3. **Fokus Call to Action**: Jangan mencoba langsung menjual unit lewat chat, tawarkan **Survei Lokasi** atau **Simulasi KPR Gratis** sebagai langkah kecil yang nyaman bagi prospek.
 
-*Tip: Segera konfigurasi dan pasang GEMINI_API_KEY di tab Pengaturan (Secrets panel) aplikasi ini untuk mengaktifkan asisten cerdas real-time yang didukung model Gemini-3.5-flash.*`,
+*Tip: Segera konfigurasi dan pasang GEMINI_API_KEY di tab Pengaturan (Secrets panel) aplikasi ini untuk mengaktifkan asisten cerdas real-time yang didukung model Gemini-3.6-flash.*`,
     });
   }
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: "gemini-3.6-flash",
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan berpengalaman di pasar real estate Indonesia. Anda membantu agen sales menyusun strategi, menganalisa prospek, membuat naskah follow-up WhatsApp, menghitung simulasi, atau merangkum performa kaveling.",
@@ -915,7 +929,7 @@ Penting:
 - Balas HANYA dengan JSON valid, tanpa markdown backticks atau penjelasan tambahan.`;
 
         const response = await ai.models.generateContent({
-          model: "gemini-3.5-flash",
+          model: "gemini-3.6-flash",
           contents: extractionPrompt,
           config: {
             responseMimeType: "application/json",

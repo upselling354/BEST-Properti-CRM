@@ -12,6 +12,7 @@ import {
 import { standardizeSumberLeads } from "../utils/leadStandardizer";
 
 interface CRMContextType {
+  isQuotaExceeded: boolean;
   leads: Lead[];
   activities: DailyActivity[];
   projects: PropertyProject[];
@@ -192,6 +193,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [currentFilterProject, setFilterProject] = useState("All");
+  const [isQuotaExceeded, setIsQuotaExceeded] = useState<boolean>(false);
 
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     const saved = localStorage.getItem("best_crm_dark_mode");
@@ -500,6 +502,16 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.warn("Auto-seeding skipped or errored:", err);
       }
 
+      const handleSyncError = (tag: string, error: any) => {
+        const errStr = String(error?.message || error || "");
+        if (errStr.includes("Quota limit exceeded") || errStr.includes("Quota exceeded") || error?.code === "resource-exhausted") {
+          setIsQuotaExceeded(true);
+          console.warn(`[Offline Mode] Firestore quota limit reached for ${tag}. App continues running on local storage.`);
+        } else {
+          console.error(`Gagal sinkronisasi ${tag} dari Firebase:`, error);
+        }
+      };
+
       if (!isSubscribed) return;
 
       // Set up listeners. We just map the loaded documents. No auto-seeding here!
@@ -507,45 +519,33 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubLeads = onSnapshot(collection(db, "leads"), (snapshot) => {
         const loadedLeads = snapshot.docs.map(d => d.data() as Lead);
         setLeads(loadedLeads);
-      }, (error) => {
-        console.error("Gagal sinkronisasi data leads dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("data leads", error));
 
       unsubActivities = onSnapshot(collection(db, "activities"), (snapshot) => {
         const loadedActivities = snapshot.docs.map(d => d.data() as DailyActivity);
         setActivities(loadedActivities);
-      }, (error) => {
-        console.error("Gagal sinkronisasi data activities dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("data activities", error));
 
       unsubProjects = onSnapshot(collection(db, "projects"), (snapshot) => {
         const loadedProjects = snapshot.docs.map(d => d.data() as PropertyProject);
         setProjects(loadedProjects);
-      }, (error) => {
-        console.error("Gagal sinkronisasi data projects dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("data projects", error));
 
       unsubTeam = onSnapshot(collection(db, "team_members"), (snapshot) => {
         const loadedTeam = snapshot.docs.map(d => d.data() as TeamMember);
         setTeamMembers(loadedTeam);
-      }, (error) => {
-        console.error("Gagal sinkronisasi data team_members dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("data team_members", error));
 
       unsubLogs = onSnapshot(collection(db, "user_activity_logs"), (snapshot) => {
         const loadedLogs = snapshot.docs.map(d => d.data() as UserActivityLog);
         loadedLogs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
         setUserActivityLogs(loadedLogs);
-      }, (error) => {
-        console.error("Gagal sinkronisasi data user_activity_logs dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("data user_activity_logs", error));
 
       unsubAttendance = onSnapshot(collection(db, "attendances"), (snapshot) => {
         const loadedAtts = snapshot.docs.map(d => d.data() as Attendance);
         setAttendances(loadedAtts);
-      }, (error) => {
-        console.error("Gagal sinkronisasi data attendances dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("data attendances", error));
 
       unsubTargets = onSnapshot(doc(db, "settings", "daily_targets"), async (snapshot) => {
         if (snapshot.exists()) {
@@ -563,12 +563,10 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             referral: 1,
             liveTiktok: 1,
           };
-          await setDoc(doc(db, "settings", "daily_targets"), defaultTargets);
+          await setDoc(doc(db, "settings", "daily_targets"), defaultTargets).catch((e) => handleSyncError("daily_targets setDoc", e));
           setDailyTargets(defaultTargets);
         }
-      }, (error) => {
-        console.error("Gagal sinkronisasi settings daily_targets dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("settings daily_targets", error));
 
       unsubWeights = onSnapshot(doc(db, "settings", "kpi_weights"), async (snapshot) => {
         if (snapshot.exists()) {
@@ -581,32 +579,26 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             calls: 2,
             fuDatabaseLama: 1,
           };
-          await setDoc(doc(db, "settings", "kpi_weights"), defaultWeights);
+          await setDoc(doc(db, "settings", "kpi_weights"), defaultWeights).catch((e) => handleSyncError("kpi_weights setDoc", e));
           setKpiWeights(defaultWeights);
         }
-      }, (error) => {
-        console.error("Gagal sinkronisasi settings kpi_weights dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("settings kpi_weights", error));
 
       unsubAttendanceConfig = onSnapshot(doc(db, "settings", "attendance_config"), async (snapshot) => {
         if (snapshot.exists()) {
           setAttendanceSettings(snapshot.data() as { lateThreshold: string });
         } else {
           const defaultConfig = { lateThreshold: "08:30" };
-          await setDoc(doc(db, "settings", "attendance_config"), defaultConfig);
+          await setDoc(doc(db, "settings", "attendance_config"), defaultConfig).catch((e) => handleSyncError("attendance_config setDoc", e));
           setAttendanceSettings(defaultConfig);
         }
-      }, (error) => {
-        console.error("Gagal sinkronisasi settings attendance_config dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("settings attendance_config", error));
 
       unsubAdMetrics = onSnapshot(collection(db, "ad_metrics"), (snapshot) => {
         const loaded = snapshot.docs.map(d => d.data() as AdMetric);
         loaded.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setAdMetrics(loaded);
-      }, (error) => {
-        console.error("Gagal sinkronisasi data ad_metrics dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("data ad_metrics", error));
 
       unsubAdKpi = onSnapshot(doc(db, "settings", "ad_kpi_targets"), async (snapshot) => {
         if (snapshot.exists()) {
@@ -620,20 +612,16 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             cps: 300000,
             cpa: 500000
           };
-          await setDoc(doc(db, "settings", "ad_kpi_targets"), defaultKpis);
+          await setDoc(doc(db, "settings", "ad_kpi_targets"), defaultKpis).catch((e) => handleSyncError("ad_kpi_targets setDoc", e));
           setAdKpiTargets(defaultKpis);
         }
-      }, (error) => {
-        console.error("Gagal sinkronisasi settings ad_kpi_targets dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("settings ad_kpi_targets", error));
 
       unsubContentProductions = onSnapshot(collection(db, "content_productions"), (snapshot) => {
         const loaded = snapshot.docs.map(d => d.data() as ContentProduction);
         loaded.sort((a, b) => new Date(b.targetDate).getTime() - new Date(a.targetDate).getTime());
         setContentProductions(loaded);
-      }, (error) => {
-        console.error("Gagal sinkronisasi data content_productions dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("data content_productions", error));
 
       unsubContentKpis = onSnapshot(doc(db, "settings", "content_kpi_targets"), async (snapshot) => {
         if (snapshot.exists()) {
@@ -643,20 +631,16 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             weeklyReelsTarget: 4,
             weeklyAdsTarget: 3
           };
-          await setDoc(doc(db, "settings", "content_kpi_targets"), defaultKpis);
+          await setDoc(doc(db, "settings", "content_kpi_targets"), defaultKpis).catch((e) => handleSyncError("content_kpi_targets setDoc", e));
           setContentKpiTargets(defaultKpis);
         }
-      }, (error) => {
-        console.error("Gagal sinkronisasi settings content_kpi_targets dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("settings content_kpi_targets", error));
 
       unsubKPRs = onSnapshot(collection(db, "kpr_monitorings"), (snapshot) => {
         const loaded = snapshot.docs.map(d => d.data() as KPRMonitoring);
         loaded.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
         setKprs(loaded);
-      }, (error) => {
-        console.error("Gagal sinkronisasi data kpr_monitorings dari Firebase:", error);
-      });
+      }, (error) => handleSyncError("data kpr_monitorings", error));
     };
 
     initializeAndSubscribe();
@@ -2046,6 +2030,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   return (
     <CRMContext.Provider
       value={{
+        isQuotaExceeded,
         leads,
         activities,
         projects,

@@ -78,17 +78,27 @@ export const AiAssistantView: React.FC = () => {
     setReplyLoading(true);
 
     try {
-      // Stream or call the server side api endpoint securely
+      const customKey = localStorage.getItem("custom_gemini_api_key") || "";
       const response = await fetch("/api/gemini/general", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(customKey ? { "x-gemini-api-key": customKey } : {})
+        },
         body: JSON.stringify({ prompt: inputPrompt }),
       });
 
-      const data = await response.json();
+      let data: any = {};
+      const contentType = response.headers.get("content-type");
+      if (contentType && contentType.includes("application/json")) {
+        data = await response.json();
+      } else {
+        const textErr = await response.text().catch(() => "");
+        data = { error: textErr || `HTTP status ${response.status}` };
+      }
       
       let responseText = "";
-      if (!response.ok) {
+      if (!response.ok || data.success === false) {
         responseText = `⚠️ **Gagal terhubung dengan Layanan AI**\n\nDetail Error: *${data.error || "Unknown server error"}*\n\n**Solusi Penanganan:**\n1. Pastikan **GEMINI_API_KEY** yang Anda masukkan di panel Pengaturan (Secrets panel) adalah kunci API yang valid dari Google AI Studio.\n2. Jika Anda baru saja memperbarui kunci API, muat ulang (refresh) halaman aplikasi ini untuk memastikan konfigurasi baru dimuat sepenuhnya.`;
       } else {
         responseText = data.text || "Asisten AI tidak memberikan tanggapan. Coba periksa kembali API Key Anda.";
@@ -101,11 +111,11 @@ export const AiAssistantView: React.FC = () => {
         time: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
       }]);
 
-    } catch (err) {
+    } catch (err: any) {
       setMessages(prev => [...prev, {
         id: "ai-err-" + Date.now(),
         sender: "ai",
-        text: "Koneksi asisten AI terputus. Silakan pastikan server Anda berjalan normal dan GEMINI_API_KEY terkonfigurasi di pengaturan secrets panel.",
+        text: `Koneksi asisten AI terputus (${err.message || "Network error"}). Silakan pastikan server Anda berjalan normal dan GEMINI_API_KEY terkonfigurasi di pengaturan secrets panel.`,
         time: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
       }]);
     } finally {

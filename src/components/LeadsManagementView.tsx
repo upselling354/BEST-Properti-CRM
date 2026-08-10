@@ -557,9 +557,13 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     if (!activeLead) return;
     setLoadingAi(true);
     try {
+      const customKey = localStorage.getItem("custom_gemini_api_key") || "";
       const res = await fetch("/api/gemini/analyze", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(customKey ? { "x-gemini-api-key": customKey } : {})
+        },
         body: JSON.stringify({ lead: activeLead }),
       });
       const data = await res.json();
@@ -579,9 +583,13 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     if (!activeLead) return;
     setLoadingAi(true);
     try {
+      const customKey = localStorage.getItem("custom_gemini_api_key") || "";
       const res = await fetch("/api/gemini/predict", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(customKey ? { "x-gemini-api-key": customKey } : {})
+        },
         body: JSON.stringify({ lead: activeLead }),
       });
       const data = await res.json();
@@ -602,10 +610,14 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     if (!activeLead) return;
     setLoadingAi(true);
     try {
+      const customKey = localStorage.getItem("custom_gemini_api_key") || "";
       const stageName = `Tahap ${activeLead.followUpStage} - ${activeLead.status}`;
       const res = await fetch("/api/gemini/whatsapp", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(customKey ? { "x-gemini-api-key": customKey } : {})
+        },
         body: JSON.stringify({ lead: activeLead, stage: stageName }),
       });
       const data = await res.json();

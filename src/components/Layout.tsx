@@ -19,7 +19,7 @@ import { LoginPage } from "./LoginPage";
 import { useCRM } from "../context/CRMContext";
 
 export const Layout: React.FC = () => {
-  const { currentUser } = useCRM();
+  const { currentUser, isQuotaExceeded } = useCRM();
 
   // Navigation states
   const [currentView, setView] = useState("dashboard");
@@ -131,6 +131,28 @@ export const Layout: React.FC = () => {
           setCollapsed={setSidebarCollapsed} 
           onSelectLead={handleDeepLinkToLead}
         />
+
+        {/* Firestore Quota Exceeded Alert Banner */}
+        {isQuotaExceeded && (
+          <div className="bg-amber-50 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-800/80 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold px-2 py-0.5 bg-amber-200/80 dark:bg-amber-900/80 rounded text-[10px] tracking-wide uppercase shrink-0">
+                Mode Lokal
+              </span>
+              <span>
+                Batas kuota gratis Firestore (Free daily read units) telah tercapai. Sinkronisasi Firestore dijeda, aplikasi tetap aktif menggunakan penyimpanan lokal.
+              </span>
+            </div>
+            <a
+              href="https://console.firebase.google.com/project/citric-zepplin-8tj8l/firestore/databases/ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647/data?openUpgradeDialog=true"
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium underline hover:text-amber-900 dark:hover:text-amber-100 shrink-0 text-amber-700 dark:text-amber-300 ml-auto sm:ml-0"
+            >
+              Atur / Upgrade Kuota Firestore →
+            </a>
+          </div>
+        )}
 
         {/* Primary Page Canvas (Fluid containers preventing page stretching!) */}
         <main className="flex-1 p-4 sm:p-6 md:p-8 max-w-7xl w-full mx-auto space-y-6">
