@@ -103,7 +103,7 @@ export const SettingsView: React.FC = () => {
         } else {
           setGeminiTestStatus({
             status: "success",
-            message: "Koneksi Berhasil! Model Gemini-2.5-flash aktif dan siap melayani seluruh fitur AI.",
+            message: "Koneksi Berhasil! Model Gemini-2.0-flash aktif dan siap melayani seluruh fitur AI.",
           });
         }
       } else {
@@ -502,7 +502,7 @@ export const SettingsView: React.FC = () => {
                   </h3>
                 </div>
                 <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 border border-purple-100 dark:border-purple-900/50 uppercase">
-                  Gemini-2.5-Flash Active
+                  Gemini-2.0-Flash Active
                 </span>
               </div>
 

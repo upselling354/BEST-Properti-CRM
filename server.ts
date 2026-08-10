@@ -101,6 +101,32 @@ function getAiClient(customKey?: string): GoogleGenAI | null {
   return aiClient;
 }
 
+function parseGeminiError(error: any): string {
+  if (!error) return "Gagal terhubung ke Google Gemini API.";
+  let msg = error.message || String(error);
+  try {
+    const parsed = typeof msg === "string" && msg.startsWith("{") ? JSON.parse(msg) : null;
+    if (parsed && parsed.error) {
+      if (parsed.error.code === 401 || parsed.error.status === "UNAUTHENTICATED") {
+        return "Kunci API (API Key) Google Gemini tidak valid atau tidak diizinkan (HTTP 401 Unauthenticated). Pastikan Anda menyalin API Key yang tepat dari Google AI Studio (https://aistudio.google.com).";
+      }
+      if (parsed.error.code === 400 || parsed.error.status === "INVALID_ARGUMENT") {
+        return `Permintaan ditolak Google Gemini (HTTP 400): ${parsed.error.message}`;
+      }
+      if (parsed.error.code === 429 || parsed.error.status === "RESOURCE_EXHAUSTED") {
+        return "Kuota / Rate limit API Key Google Gemini telah melampaui batas (HTTP 429). Coba beberapa saat lagi.";
+      }
+      return `Error dari Google Gemini (${parsed.error.code || parsed.error.status}): ${parsed.error.message}`;
+    }
+  } catch (e) {
+    // ignore parse error
+  }
+  if (msg.includes("UNAUTHENTICATED") || msg.includes("401") || msg.includes("invalid authentication")) {
+    return "Kunci API (API Key) Google Gemini tidak valid atau tidak diizinkan. Mohon periksa kembali API Key Anda dari Google AI Studio.";
+  }
+  return msg;
+}
+
 // ======================== API ENDPOINTS ========================
 
 // Health check endpoint
@@ -468,10 +494,11 @@ app.all("/api/chat/retry", async (req, res) => {
 
 
 // AI Assistant endpoint: Analyze Quality of Lead
-app.post("/api/gemini/analyze", async (req, res) => {
-  const { lead } = req.body;
+app.all("/api/gemini/analyze", async (req, res) => {
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  const lead = req.body?.lead;
   if (!lead) {
-    return res.status(400).json({ error: "Lead data is required" });
+    return res.status(200).json({ success: false, error: "Lead data is required" });
   }
 
   const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
@@ -513,7 +540,7 @@ Berikan output dalam teks Markdown Bahasa Indonesia yang profesional:
 4. Berikan output JSON dengan format teratur di akhir atau teks Markdown yang komprehensif.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-2.0-flash",
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Product Architect & Property Sales Coach Assistant ahli di bidang Real Estate Indonesia. Berikan analisis dengan bahasa Indonesia yang membimbing, profesional, dan tajam.",
@@ -532,15 +559,16 @@ Berikan output dalam teks Markdown Bahasa Indonesia yang profesional:
       score: score || 80,
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    res.status(200).json({ success: false, error: parseGeminiError(error) });
   }
 });
 
 // AI Assistant endpoint: Generate WhatsApp Message Template custom for the lead
-app.post("/api/gemini/whatsapp", async (req, res) => {
-  const { lead, stage } = req.body;
+app.all("/api/gemini/whatsapp", async (req, res) => {
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  const { lead, stage } = req.body || {};
   if (!lead) {
-    return res.status(400).json({ error: "Lead data is required" });
+    return res.status(200).json({ success: false, error: "Lead data is required" });
   }
 
   const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
@@ -582,7 +610,7 @@ Instruksi Tambahan:
 - Output hanya pesan WhatsApp yang siap dicopy tanpa teks tambahan.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-2.0-flash",
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Copywriter Sales Properti yang sangat handal di Indonesia. Tuliskan pesan WhatsApp yang natural, tidak kaku, dan berkonversi tinggi.",
@@ -595,15 +623,16 @@ Instruksi Tambahan:
       message: response.text ? response.text.trim() : "",
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    res.status(200).json({ success: false, error: parseGeminiError(error) });
   }
 });
 
 // AI Assistant endpoint: Predict Closing and Recommendation
-app.post("/api/gemini/predict", async (req, res) => {
-  const { lead } = req.body;
+app.all("/api/gemini/predict", async (req, res) => {
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  const lead = req.body?.lead;
   if (!lead) {
-    return res.status(400).json({ error: "Lead data is required" });
+    return res.status(200).json({ success: false, error: "Lead data is required" });
   }
 
   const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
@@ -647,7 +676,7 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
 4. Rekomendasi langkah taktis operasional selanjutnya yang bisa langsung dieksekusi sales untuk membujuknya closing hari ini/minggu ini.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-2.0-flash",
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Konsultan Bisnis & Direktur Penjualan Properti Indonesia. Beri masukan strategis yang tajam, realistis, dan berorientasi pada pencapaian target closing.",
@@ -665,16 +694,14 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
       prediction: text,
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    res.status(200).json({ success: false, error: parseGeminiError(error) });
   }
 });
 
 // AI Assistant endpoint: General chat/question query
-app.post("/api/gemini/general", async (req, res) => {
-  const { prompt, crmContext } = req.body;
-  if (!prompt) {
-    return res.status(400).json({ error: "Prompt is required" });
-  }
+app.all("/api/gemini/general", async (req, res) => {
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  const { prompt = "Tes koneksi API Key Google Gemini", crmContext } = req.body || {};
 
   const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
   const ai = getAiClient(customApiKey);
@@ -704,7 +731,7 @@ app.post("/api/gemini/general", async (req, res) => {
     const fullPrompt = contextHeader ? `${contextHeader}\nPertanyaan/Instruksi User:\n${prompt}` : prompt;
 
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-2.0-flash",
       contents: fullPrompt,
       config: {
         systemInstruction: "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan terintegrasi langsung dengan database sistem BEST Property CRM. Anda memiliki akses ke data statistik real-time leads (Cold, Warm, Hot, Survey, Booking, Closing), performa harian/mingguan/bulanan, serta data proyek. Jawablah pertanyaan user secara terstruktur, ringkas, profesional, menggunakan data angka spesifik yang diberikan dalam konteks jika relevan, dan berikan insight bisnis penjualan properti yang tajam.",
@@ -717,7 +744,7 @@ app.post("/api/gemini/general", async (req, res) => {
       text: response.text || "Tidak ada tanggapan dari AI.",
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    res.status(200).json({ success: false, error: parseGeminiError(error) });
   }
 });
 
@@ -933,7 +960,7 @@ Penting:
 - Balas HANYA dengan JSON valid, tanpa markdown backticks atau penjelasan tambahan.`;
 
         const response = await ai.models.generateContent({
-          model: "gemini-2.5-flash",
+          model: "gemini-2.0-flash",
           contents: extractionPrompt,
           config: {
             responseMimeType: "application/json",
