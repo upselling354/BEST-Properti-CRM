@@ -138,9 +138,9 @@ export const AiAssistantView: React.FC = () => {
       
       let responseText = "";
       if (data.success === false) {
-        responseText = `⚠️ **Gagal terhubung dengan Layanan AI**\n\nDetail Error: *${data.error || "Unknown error"}*\n\n**Solusi Penanganan:**\n1. Pastikan **GEMINI_API_KEY** yang Anda masukkan di panel Pengaturan (Secrets panel) adalah kunci API yang valid dari Google AI Studio.\n2. Jika Anda memasukkan API Key di Pengaturan, klik 'Simpan API Key Gemini' dan pastikan status koneksi 'BERHASIL'.`;
+        responseText = `⚠️ **Gagal terhubung dengan Layanan AI Gateway**\n\nDetail: *${data.error || "Terjadi kesalahan pada layanan AI"}*\n\n**Petunjuk:**\nPastikan **GEMINI_API_KEY** telah dikonfigurasi pada Cloud Run Environment / Secret Manager di server BEST.`;
       } else {
-        responseText = data.text || "Asisten AI tidak memberikan tanggapan. Coba periksa kembali API Key Anda.";
+        responseText = data.text || "Asisten AI tidak memberikan tanggapan.";
       }
       
       setMessages(prev => [...prev, {

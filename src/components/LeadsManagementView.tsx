@@ -560,12 +560,12 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     try {
       const data = await callGeminiApi("/api/gemini/analyze", { lead: activeLead });
       if (data.success === false) {
-        setAiAnalysisResult(`⚠️ **Gagal Analisis:** ${data.error || "Gagal memanggil AI. Silakan konfigurasikan API Key."}`);
+        setAiAnalysisResult(`⚠️ **Gagal Analisis:** ${data.error || "Gagal memproses AI Gateway server."}`);
       } else {
         setAiAnalysisResult(data.analysis);
       }
     } catch (err: any) {
-      setAiAnalysisResult(`Gagal memanggil AI. Silakan konfigurasikan API Key. Detail: ${err.message || err}`);
+      setAiAnalysisResult(`Gagal terhubung dengan Layanan AI. Detail: ${err.message || err}`);
     } finally {
       setLoadingAi(false);
     }
@@ -577,13 +577,13 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     try {
       const data = await callGeminiApi("/api/gemini/predict", { lead: activeLead });
       if (data.success === false) {
-        setAiAnalysisResult(`⚠️ **Gagal Prediksi:** ${data.error || "Gagal memanggil AI."}`);
+        setAiAnalysisResult(`⚠️ **Gagal Prediksi:** ${data.error || "Gagal memproses AI Gateway server."}`);
       } else {
         setAiAnalysisResult(data.prediction);
         if (data.probability) setAiProbability(data.probability);
       }
     } catch (err: any) {
-      setAiAnalysisResult(`Gagal memanggil AI. Detail: ${err.message || err}`);
+      setAiAnalysisResult(`Gagal terhubung dengan Layanan AI. Detail: ${err.message || err}`);
     } finally {
       setLoadingAi(false);
     }
@@ -596,7 +596,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       const stageName = `Tahap ${activeLead.followUpStage} - ${activeLead.status}`;
       const data = await callGeminiApi("/api/gemini/whatsapp", { lead: activeLead, stage: stageName });
       if (data.success === false) {
-        setAiMessageResult(`⚠️ Gagal menghasilkan pesan: ${data.error || "Pastikan API Key terkonfigurasi."}`);
+        setAiMessageResult(`⚠️ Gagal menghasilkan pesan: ${data.error || "Layanan AI Gateway tidak merespons."}`);
       } else {
         setAiMessageResult(data.message);
       }
@@ -878,19 +878,21 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 </tr>
               ) : (
                 filteredList.map((lead) => {
-                  const sAgent = teamMembers.find(t => t.id === lead.assignedSalesId);
+                  const sAgent = teamMembers.find(t => t.id === lead.assignedSalesId || t.name.toLowerCase() === (lead.assignedSalesId || "").toLowerCase());
+                  const assignedSalesDisplay = lead.assignedSalesName || sAgent?.name || (lead.assignedSalesId && lead.assignedSalesId !== "unassigned" ? lead.assignedSalesId : "Unassigned");
+                  const inputSalesDisplay = lead.inputtedBySalesName || teamMembers.find(t => t.id === lead.inputtedBySalesId)?.name || "System";
                   const isChecked = selectedLeadIds.includes(lead.id);
                   
                   // Color codes for status badge
                   const statusColors = {
-                    "Cold Leads": "bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-400",
-                    "Warm Leads": "bg-yellow-101 text-yellow-800 dark:bg-yellow-950/40 dark:text-yellow-400",
-                    "Hot Leads": "bg-orange-100 text-orange-815 dark:bg-orange-950/40 dark:text-orange-400",
-                    "Survey": "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-400",
-                    "Negosiasi": "bg-pink-100 text-pink-815 dark:bg-pink-950/40 dark:text-pink-400",
-                    "Booking": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400",
-                    "Closing": "bg-green-105 text-green-800 dark:bg-green-950/40 dark:text-green-400",
-                    "Not Qualified (NQ)": "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400",
+                    "Cold Leads": "bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-400 border border-blue-200 dark:border-blue-900",
+                    "Warm Leads": "bg-yellow-100 text-yellow-800 dark:bg-yellow-950/40 dark:text-yellow-400 border border-yellow-200 dark:border-yellow-900",
+                    "Hot Leads": "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-400 border border-orange-200 dark:border-orange-900",
+                    "Survey": "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-400 border border-purple-200 dark:border-purple-900",
+                    "Negosiasi": "bg-pink-100 text-pink-800 dark:bg-pink-950/40 dark:text-pink-400 border border-pink-200 dark:border-pink-900",
+                    "Booking": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900",
+                    "Closing": "bg-green-100 text-green-800 dark:bg-green-950/40 dark:text-green-400 border border-green-200 dark:border-green-900",
+                    "Not Qualified (NQ)": "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400 border border-red-300 dark:border-red-900 font-bold",
                   };
 
                   return (
@@ -902,7 +904,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         setShowDetailDrawer(true);
                       }}
                       className={`hover:bg-slate-50 dark:hover:bg-slate-800/20 text-slate-700 dark:text-slate-300 cursor-pointer transition-colors ${
-                        isChecked ? 'bg-blue-50/50 dark:bg-blue-950/10' : ''
+                        isChecked ? 'bg-red-50/60 dark:bg-red-950/20 border-l-4 border-red-500 font-medium' : ''
                       }`}
                     >
                       <td className="py-3 px-4 pl-5 text-center" onClick={(e) => e.stopPropagation()}>
@@ -914,7 +916,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                               prev.includes(lead.id) ? prev.filter(id => id !== lead.id) : [...prev, lead.id]
                             );
                           }}
-                          className="rounded text-blue-600 focus:ring-blue-500 cursor-pointer w-4 h-4"
+                          className="rounded text-red-600 focus:ring-red-500 cursor-pointer w-4 h-4 accent-red-600 border-red-300"
                           title="Pilih Prospek"
                         />
                       </td>
@@ -956,10 +958,10 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         <span className="text-slate-500 dark:text-slate-400 text-[10px] font-semibold">{lead.sumberLeads}</span>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold leading-normal">
+                        <div className="text-[10px] text-slate-600 dark:text-slate-300 font-semibold leading-normal">
                           <div className="flex flex-col">
-                            <span><span className="text-slate-400 font-normal">Input:</span> {lead.inputtedBySalesName || "System"}</span>
-                            <span className="mt-0.5"><span className="text-slate-400 font-normal">Assigned:</span> {sAgent?.name || "Unassigned"}</span>
+                            <span><span className="text-slate-400 font-normal">Input:</span> {inputSalesDisplay}</span>
+                            <span className="mt-0.5"><span className="text-slate-400 font-normal">Assigned:</span> <strong className="text-slate-800 dark:text-slate-100 font-bold">{assignedSalesDisplay}</strong></span>
                           </div>
                         </div>
                       </td>

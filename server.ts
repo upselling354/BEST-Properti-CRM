@@ -8,6 +8,12 @@ import fs from "fs";
 import { initializeApp } from "firebase/app";
 import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where } from "firebase/firestore";
 import { WhatsAppProvider } from "./src/lib/whatsappProvider.js";
+import {
+  testGeminiConnection,
+  executeGeminiRequest,
+  isGeminiConfigured,
+  DEFAULT_GEMINI_MODEL,
+} from "./src/server/geminiService.js";
 
 dotenv.config();
 
@@ -506,6 +512,26 @@ app.all("/api/chat/retry", async (req, res) => {
 });
 
 
+// AI Status & Health Endpoints
+app.all("/api/ai/gemini/status", async (req, res) => {
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  const status = await testGeminiConnection();
+  res.json(status);
+});
+
+app.get("/api/ai/health", async (_req, res) => {
+  const status = await testGeminiConnection();
+  res.json({
+    ai: {
+      provider: "gemini",
+      configured: status.configured,
+      status: status.status,
+      model: status.model || DEFAULT_GEMINI_MODEL,
+      lastCheck: status.lastCheck || new Date().toISOString(),
+    },
+  });
+});
+
 // AI Assistant endpoint: Analyze Quality of Lead
 app.all("/api/gemini/analyze", async (req, res) => {
   if (req.method === "OPTIONS") return res.sendStatus(200);
@@ -514,28 +540,18 @@ app.all("/api/gemini/analyze", async (req, res) => {
     return res.status(200).json({ success: false, error: "Lead data is required" });
   }
 
-  const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
-  const ai = getAiClient(customApiKey);
-  if (!ai) {
-    // Elegant fallback simulation if API Key is not set or placeholder
-    const score = Math.floor(Math.random() * 30) + 65; // 65-95
+  if (!isGeminiConfigured()) {
+    const score = Math.floor(Math.random() * 30) + 65;
     return res.json({
       success: true,
       mode: "simulation",
-      analysis: `### Analisis Kualitas Lead (Simulasi AI)
-- **Nama Prospek**: ${lead.nama}
-- **Pekerjaan**: ${lead.pekerjaan || "Tidak Diketahui"}
-- **Domisili**: ${lead.domisili || "Tidak Diketahui"}
-- **Pekerjaan & Daya Beli**: Pekerjaan sebagai *${lead.pekerjaan}* di kota *${lead.domisili}* menunjukkan estimasi kelas ekonomi menengah ke atas. Sangat potensial untuk unit di proyek *${lead.namaProyek}*.
-- **Metode Pembayaran**: Penggunaan opsi *${lead.pembayaran || "KPR"}* mengindikasikan kelayakan finansial yang terukur.
-- **Kualitas Lead**: **Hot Lead (Skor: ${score}/100)**. Kontak WhatsApp (${lead.nomorWa}) valid dan memiliki tingkat ketertarikan tinggi.`,
+      analysis: `### Analisis Kualitas Lead (Simulasi AI)\n- **Nama Prospek**: ${lead.nama}\n- **Pekerjaan**: ${lead.pekerjaan || "Tidak Diketahui"}\n- **Domisili**: ${lead.domisili || "Tidak Diketahui"}\n- **Pekerjaan & Daya Beli**: Pekerjaan sebagai *${lead.pekerjaan}* di kota *${lead.domisili}* menunjukkan estimasi kelas ekonomi menengah ke atas. Sangat potensial untuk unit di proyek *${lead.namaProyek}*.\n- **Metode Pembayaran**: Penggunaan opsi *${lead.pembayaran || "KPR"}* mengindikasikan kelayakan finansial yang terukur.\n- **Kualitas Lead**: **Hot Lead (Skor: ${score}/100)**. Kontak WhatsApp (${lead.nomorWa}) valid dan memiliki tingkat ketertarikan tinggi.`,
       score,
       recommendation: "Hubungi kembali dalam 12 jam untuk menawarkan opsi survei langsung di lokasi.",
     });
   }
 
-  try {
-    const prompt = `Lakukan analisis kualitas dan potensi closing dari lead properti berikut khusus untuk industri properti di Indonesia:
+  const prompt = `Lakukan analisis kualitas dan potensi closing dari lead properti berikut khusus untuk industri properti di Indonesia:
 Nama: ${lead.nama}
 Pekerjaan: ${lead.pekerjaan}
 Domisili: ${lead.domisili}
@@ -552,28 +568,34 @@ Berikan output dalam teks Markdown Bahasa Indonesia yang profesional:
 3. Estimasi Skor Kualitas Lead (0-100) dan predikat (Cold, Warm, Hot).
 4. Berikan output JSON dengan format teratur di akhir atau teks Markdown yang komprehensif.`;
 
+  const result = await executeGeminiRequest("lead-analysis", async (ai, model) => {
     const response = await ai.models.generateContent({
-      model: "gemini-2.0-flash",
+      model,
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Product Architect & Property Sales Coach Assistant ahli di bidang Real Estate Indonesia. Berikan analisis dengan bahasa Indonesia yang membimbing, profesional, dan tajam.",
       },
     });
+    return response.text || "";
+  });
 
-    const text = response.text || "Tidak dapat menghasilkan analisa harian.";
-    // Simple heuristic to extract score
+  if (result.success && result.data) {
+    const text = result.data;
     const matches = text.match(/score.*?(\d+)|skor.*?(\d+)/i);
     const score = matches ? parseInt(matches[1] || matches[2]) : 80;
-
-    res.json({
+    return res.json({
       success: true,
       mode: "live",
       analysis: text,
       score: score || 80,
     });
-  } catch (error: any) {
-    res.status(200).json({ success: false, error: parseGeminiError(error) });
   }
+
+  return res.json({
+    success: false,
+    status: result.status,
+    error: result.error || "Gagal melakukan analisis lead.",
+  });
 });
 
 // AI Assistant endpoint: Generate WhatsApp Message Template custom for the lead
@@ -584,22 +606,10 @@ app.all("/api/gemini/whatsapp", async (req, res) => {
     return res.status(200).json({ success: false, error: "Lead data is required" });
   }
 
-  const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
-  const ai = getAiClient(customApiKey);
   const stages = stage || "Follow Up Pertama";
 
-  if (!ai) {
-    // Beautiful local template generator if Key is missing
-    const message = `Halo Bpk/Ibu *${lead.nama}*, apa kabar? 😊
-
-Perkenankan saya, Sales dari *${lead.namaProyek}*. Terima kasih telah tertarik dengan produk hunian tipe *${lead.typeMinat || "Standard"}* kami. 
-
-Berdasarkan preferensi Bpk/Ibu, tipe ini memiliki cicilan KPR yang sangat fleksibel dengan metode *${lead.pembayaran || "KPR/Tunai"}*. Kebetulan minggu ini kami sedang mengadakan promo khusus free biaya surat-surat dan subsidi subsidi DP!
-
-Apakah ada waktu senggang di hari Sabtu atau Minggu besok untuk kami undang berkunjung ke show unit kami di lokasi? Kami siap menyambut kehadiran Bpk/Ibu.
-
-Salam hangat,
-Team Sales *${lead.namaProyek}*`;
+  if (!isGeminiConfigured()) {
+    const message = `Halo Bpk/Ibu *${lead.nama}*, apa kabar? 😊\n\nPerkenankan saya, Sales dari *${lead.namaProyek}*. Terima kasih telah tertarik dengan produk hunian tipe *${lead.typeMinat || "Standard"}* kami. \n\nBerdasarkan preferensi Bpk/Ibu, tipe ini memiliki cicilan KPR yang sangat fleksibel dengan metode *${lead.pembayaran || "KPR/Tunai"}*. Kebetulan minggu ini kami sedang mengadakan promo khusus free biaya surat-surat dan subsidi DP!\n\nApakah ada waktu senggang di hari Sabtu atau Minggu besok untuk kami undang berkunjung ke show unit kami di lokasi? Kami siap menyambut kehadiran Bpk/Ibu.\n\nSalam hangat,\nTeam Sales *${lead.namaProyek}*`;
 
     return res.json({
       success: true,
@@ -608,8 +618,7 @@ Team Sales *${lead.namaProyek}*`;
     });
   }
 
-  try {
-    const prompt = `Generasikan contoh pesan follow up WhatsApp personal, profesional dan persuasif menggunakan Bahasa Indonesia yang ramah, santun, dan modern (menggunakan emoji sewajarnya) untuk produk properti berikut:
+  const prompt = `Generasikan contoh pesan follow up WhatsApp personal, profesional dan persuasif menggunakan Bahasa Indonesia yang ramah, santun, dan modern (menggunakan emoji sewajarnya) untuk produk properti berikut:
 Nama Prospek: ${lead.nama}
 Nama Proyek Properti: ${lead.namaProyek}
 Tipe Proyek/Unit yang diminati: ${lead.typeMinat}
@@ -622,22 +631,30 @@ Instruksi Tambahan:
 - Berikan Call-to-Action (CTA) yang spesifik untuk mengajak berdiskusi atau survey show unit.
 - Output hanya pesan WhatsApp yang siap dicopy tanpa teks tambahan.`;
 
+  const result = await executeGeminiRequest("whatsapp-followup", async (ai, model) => {
     const response = await ai.models.generateContent({
-      model: "gemini-2.0-flash",
+      model,
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Copywriter Sales Properti yang sangat handal di Indonesia. Tuliskan pesan WhatsApp yang natural, tidak kaku, dan berkonversi tinggi.",
       },
     });
+    return response.text ? response.text.trim() : "";
+  });
 
-    res.json({
+  if (result.success && result.data) {
+    return res.json({
       success: true,
       mode: "live",
-      message: response.text ? response.text.trim() : "",
+      message: result.data,
     });
-  } catch (error: any) {
-    res.status(200).json({ success: false, error: parseGeminiError(error) });
   }
+
+  return res.json({
+    success: false,
+    status: result.status,
+    error: result.error || "Gagal membuat pesan WhatsApp.",
+  });
 });
 
 // AI Assistant endpoint: Predict Closing and Recommendation
@@ -648,32 +665,17 @@ app.all("/api/gemini/predict", async (req, res) => {
     return res.status(200).json({ success: false, error: "Lead data is required" });
   }
 
-  const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
-  const ai = getAiClient(customApiKey);
-  if (!ai) {
-    const randomPercent = Math.floor(Math.random() * 25) + 60; // 60%-85%
+  if (!isGeminiConfigured()) {
+    const randomPercent = Math.floor(Math.random() * 25) + 60;
     return res.json({
       success: true,
       mode: "simulation",
       probability: randomPercent,
-      prediction: `### Analisis Peluang Closing: ${randomPercent}% (Simulasi AI)
-
-**Faktor Pendukung:**
-1. Prospek bekerja sebagai *${lead.pekerjaan}*, yang merupakan profil berpenghasilan stabil untuk pembelian properti.
-2. Domisili dekat dengan proyek properti (*${lead.domisili}* ke *${lead.namaProyek}*), meningkatkan kepraktisan harian prospek.
-3. Memilih pembayaran *${lead.pembayaran}*, di mana developer memiliki kemitraan bank yang luas.
-
-**Tantangan / Kendala Terdeteksi:**
-1. Negosiasi cicilan awal atau penyetujuan berkas KPR seringkali sensitif untuk skema ini.
-
-**Langkah Strategis Rekomendasi:**
-- Segera agendakan **Kunjungan Show Unit** jika belum pernah dilakukan. Kebanyakan calon pembeli properti baru akan booking setelah melihat kualitas bangunan fisik secara nyata.
-- Kirimkan simulasi KPR bulanan yang disederhanakan melalui WhatsApp hari ini.`,
+      prediction: `### Analisis Peluang Closing: ${randomPercent}% (Simulasi AI)\n\n**Faktor Pendukung:**\n1. Prospek bekerja sebagai *${lead.pekerjaan}*, yang merupakan profil berpenghasilan stabil untuk pembelian properti.\n2. Domisili dekat dengan proyek properti (*${lead.domisili}* ke *${lead.namaProyek}*).\n3. Memilih pembayaran *${lead.pembayaran}*.\n\n**Tantangan / Kendala Terdeteksi:**\n1. Negosiasi cicilan awal atau penyetujuan berkas KPR.\n\n**Langkah Strategis Rekomendasi:**\n- Segera agendakan **Kunjungan Show Unit** jika belum pernah dilakukan.`,
     });
   }
 
-  try {
-    const prompt = `Berikan prediksi peluang closing (dalam persen %) dan rekomendasi tindakan strategis terbaik untuk lead properti berikut:
+  const prompt = `Berikan prediksi peluang closing (dalam persen %) dan rekomendasi tindakan strategis terbaik untuk lead properti berikut:
 Nama Prospek: ${lead.nama}
 Pekerjaan: ${lead.pekerjaan}
 Domisili: ${lead.domisili}
@@ -688,27 +690,35 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
 3. Hambatan utama yang harus diantisipasi.
 4. Rekomendasi langkah taktis operasional selanjutnya yang bisa langsung dieksekusi sales untuk membujuknya closing hari ini/minggu ini.`;
 
+  const result = await executeGeminiRequest("predict-closing", async (ai, model) => {
     const response = await ai.models.generateContent({
-      model: "gemini-2.0-flash",
+      model,
       contents: prompt,
       config: {
         systemInstruction: "Anda adalah Konsultan Bisnis & Direktur Penjualan Properti Indonesia. Beri masukan strategis yang tajam, realistis, dan berorientasi pada pencapaian target closing.",
       },
     });
+    return response.text || "";
+  });
 
-    const text = response.text || "";
+  if (result.success && result.data) {
+    const text = result.data;
     const probabilityMatch = text.match(/(\d+)\s*%/);
     const probability = probabilityMatch ? parseInt(probabilityMatch[1]) : 75;
 
-    res.json({
+    return res.json({
       success: true,
       mode: "live",
       probability,
       prediction: text,
     });
-  } catch (error: any) {
-    res.status(200).json({ success: false, error: parseGeminiError(error) });
   }
+
+  return res.json({
+    success: false,
+    status: result.status,
+    error: result.error || "Gagal memprediksi peluang closing.",
+  });
 });
 
 // AI Assistant endpoint: General chat/question query
@@ -716,22 +726,16 @@ app.all("/api/gemini/general", async (req, res) => {
   if (req.method === "OPTIONS") return res.sendStatus(200);
   const { prompt = "Tes koneksi API Key Google Gemini", crmContext } = req.body || {};
 
-  const customApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.customApiKey;
-  const ai = getAiClient(customApiKey);
-
   const contextHeader = crmContext
     ? `\n\n--- [DATA PERFORMA REAL-TIME BEST PROPERTY CRM] ---\n${typeof crmContext === 'string' ? crmContext : JSON.stringify(crmContext, null, 2)}\n----------------------------------------------------\n`
     : "";
 
-  if (!ai) {
-    // Elegant fallback simulation if API Key is not set or placeholder
-    let simulatedText = `### Tanggapan Asisten AI (Simulasi Offline)\n\nAsisten AI saat ini sedang berjalan dalam **Mode Simulasi** (GEMINI_API_KEY belum dikonfigurasi di server/settings).\n\n**Pertanyaan Anda:** *"${prompt}"*\n\n`;
-
+  if (!isGeminiConfigured()) {
+    let simulatedText = `### Tanggapan Asisten AI (Simulasi Offline)\n\nAsisten AI saat ini sedang berjalan dalam **Mode Simulasi** (GEMINI_API_KEY belum dikonfigurasi di server environment).\n\n**Pertanyaan Anda:** *"${prompt}"*\n\n`;
     if (crmContext) {
       simulatedText += `**Ringkasan Data Terintegrasi CRM Real-time:**\n${typeof crmContext === 'string' ? crmContext : JSON.stringify(crmContext, null, 2)}\n\n`;
     }
-
-    simulatedText += `**Analisis Performa & Rekomendasi:**\n1. **Fokus Konversi Hot Lead & Survey**: Prioritaskan tindak lanjut pada lead di tahap Survey & Hot Leads untuk mempercepat pencapaian target Booking/Closing bulan ini.\n2. **Optimalisasi Warm Leads**: Warm leads yang belum dijadwalkan survey perlu dikirimi penawaran promo/diskon terbatas atau simulasi KPR.\n3. **Re-engagement Cold Leads**: Lakukan sapaan berkala lewat WhatsApp Blast untuk mengaktifkan kembali minat calon pembeli.\n\n*Tip: Masukkan GEMINI_API_KEY di tab Pengaturan untuk mengaktifkan analisis dinamis real-time dengan model Gemini-2.5-flash.*`;
+    simulatedText += `**Analisis Performa & Rekomendasi:**\n1. **Fokus Konversi Hot Lead & Survey**: Prioritaskan tindak lanjut pada lead di tahap Survey & Hot Leads untuk mempercepat pencapaian target Booking/Closing bulan ini.\n2. **Optimalisasi Warm Leads**: Warm leads yang belum dijadwalkan survey perlu dikirimi penawaran promo/diskon terbatas atau simulasi KPR.\n3. **Re-engagement Cold Leads**: Lakukan sapaan berkala lewat WhatsApp Blast untuk mengaktifkan kembali minat calon pembeli.\n\n*Tip: Tambahkan GEMINI_API_KEY pada Cloud Run Environment / Secret.*`;
 
     return res.json({
       success: true,
@@ -740,25 +744,32 @@ app.all("/api/gemini/general", async (req, res) => {
     });
   }
 
-  try {
-    const fullPrompt = contextHeader ? `${contextHeader}\nPertanyaan/Instruksi User:\n${prompt}` : prompt;
+  const fullPrompt = contextHeader ? `${contextHeader}\nPertanyaan/Instruksi User:\n${prompt}` : prompt;
 
+  const result = await executeGeminiRequest("ai-assistant-general", async (ai, model) => {
     const response = await ai.models.generateContent({
-      model: "gemini-2.0-flash",
+      model,
       contents: fullPrompt,
       config: {
         systemInstruction: "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan terintegrasi langsung dengan database sistem BEST Property CRM. Anda memiliki akses ke data statistik real-time leads (Cold, Warm, Hot, Survey, Booking, Closing), performa harian/mingguan/bulanan, serta data proyek. Jawablah pertanyaan user secara terstruktur, ringkas, profesional, menggunakan data angka spesifik yang diberikan dalam konteks jika relevan, dan berikan insight bisnis penjualan properti yang tajam.",
       },
     });
+    return response.text || "Tidak ada tanggapan dari AI.";
+  });
 
-    res.json({
+  if (result.success && result.data) {
+    return res.json({
       success: true,
       mode: "live",
-      text: response.text || "Tidak ada tanggapan dari AI.",
+      text: result.data,
     });
-  } catch (error: any) {
-    res.status(200).json({ success: false, error: parseGeminiError(error) });
   }
+
+  return res.json({
+    success: false,
+    status: result.status,
+    error: result.error || "Gagal memproses pertanyaan AI.",
+  });
 });
 
 // Meta Conversion API (CAPI) Endpoint

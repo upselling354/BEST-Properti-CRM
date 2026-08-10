@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { 
   Settings, 
   HelpCircle, 
@@ -33,7 +33,7 @@ import {
   ExternalLink
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
-import { callGeminiApi } from "../lib/geminiClient";
+import { callGeminiApi, getGeminiStatus, GeminiStatus } from "../lib/geminiClient";
 import { UserRole } from "../types";
 import { motion, AnimatePresence } from "motion/react";
 
@@ -61,81 +61,31 @@ export const SettingsView: React.FC = () => {
   const [showToken, setShowToken] = useState(false);
   const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
 
-  // Gemini API Key State
-  const [geminiApiKeyInput, setGeminiApiKeyInput] = useState(() => {
-    return localStorage.getItem("custom_gemini_api_key") || "";
-  });
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
-  const [testingGemini, setTestingGemini] = useState(false);
-  const [geminiTestStatus, setGeminiTestStatus] = useState<{
-    status: "idle" | "testing" | "success" | "error" | "simulation";
-    message: string;
-  }>({ status: "idle", message: "" });
-  const [savingGeminiKey, setSavingGeminiKey] = useState(false);
+  // Server-Side Gemini Gateway State
+  const [geminiStatus, setGeminiStatus] = useState<GeminiStatus | null>(null);
+  const [checkingGeminiStatus, setCheckingGeminiStatus] = useState(false);
 
-  const handleTestGeminiKey = async () => {
-    setTestingGemini(true);
-    setGeminiTestStatus({ status: "testing", message: "Menghubungkan ke API Google Gemini..." });
-    const trimmedKey = geminiApiKeyInput.trim();
-
-    if (trimmedKey) {
-      if (trimmedKey.startsWith("AQ.")) {
-        setTestingGemini(false);
-        setGeminiTestStatus({
-          status: "error",
-          message: "Format Kunci Tidak Sesuai: Kunci yang diawali dengan 'AQ...' adalah token sesi browser, BUKAN API Key resmi. API Key resmi Google AI Studio selalu berawalan 'AIzaSy...'. Silakan dapatkan API Key yang valid dari Google AI Studio.",
-        });
-        return;
-      }
-      localStorage.getItem("custom_gemini_api_key") !== trimmedKey && localStorage.setItem("custom_gemini_api_key", trimmedKey);
-    }
-
+  const handleCheckGeminiConnection = async () => {
+    setCheckingGeminiStatus(true);
     try {
-      const data = await callGeminiApi("/api/gemini/general", {
-        prompt: "Tes koneksi API Key Google Gemini"
-      });
-
-      if (data.success) {
-        if (data.mode === "simulation") {
-          setGeminiTestStatus({
-            status: "simulation",
-            message: "API Key tidak terpasang di server & input kosong, asisten berjalan dalam Mode Simulasi.",
-          });
-        } else {
-          setGeminiTestStatus({
-            status: "success",
-            message: "Koneksi Berhasil! Model Gemini-2.0-flash aktif dan siap melayani seluruh fitur AI.",
-          });
-        }
-      } else {
-        setGeminiTestStatus({
-          status: "error",
-          message: `Gagal terhubung: ${data.error || "Pemeriksaan Kunci Gagal."}`,
-        });
-      }
+      const status = await getGeminiStatus();
+      setGeminiStatus(status);
     } catch (err: any) {
-      setGeminiTestStatus({
-        status: "error",
-        message: `Terjadi kesalahan jaringan: ${err.message}`,
+      setGeminiStatus({
+        provider: "gemini",
+        configured: false,
+        status: "ERROR",
+        message: err?.message || "Gagal terhubung ke server BEST AI Gateway.",
+        lastCheck: new Date().toISOString(),
       });
     } finally {
-      setTestingGemini(false);
+      setCheckingGeminiStatus(false);
     }
   };
 
-  const handleSaveGeminiKey = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmedKey = geminiApiKeyInput.trim();
-    if (trimmedKey && trimmedKey.startsWith("AQ.")) {
-      alert("⚠️ Perhatian: Kunci berawalan 'AQ...' yang Anda masukkan adalah token sesi browser, BUKAN API Key Google Gemini resmi.\n\nAPI Key resmi selalu berawalan 'AIzaSy...'. Mohon pastikan Anda menyalin API Key dari https://aistudio.google.com/app/apikey");
-    }
-    setSavingGeminiKey(true);
-    localStorage.setItem("custom_gemini_api_key", trimmedKey);
-    setTimeout(() => {
-      setSavingGeminiKey(false);
-      alert("Konfigurasi API Key Google Gemini berhasil disimpan di browser Anda!");
-    }, 400);
-  };
+  useEffect(() => {
+    handleCheckGeminiConnection();
+  }, []);
 
   // Webhook Simulator state
   const [waWebhookUrl, setWaWebhookUrl] = useState("https://api.bestpropertycrm.com/v1/webhook/whatsapp");
@@ -497,124 +447,136 @@ export const SettingsView: React.FC = () => {
         /* ======================== TAB 1: PREVIOUS ORIGINAL SYSTEM & INTEGRATIONS ======================== */
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
-            {/* Card Gemini AI & API Key Configuration */}
+            {/* Card Gemini AI Configuration */}
             <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4.5 h-4.5 text-purple-600 dark:text-purple-400" />
                   <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
-                    Google Gemini AI API Key
+                    Google Gemini AI
                   </h3>
                 </div>
-                <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 border border-purple-100 dark:border-purple-900/50 uppercase">
-                  Gemini-2.0-Flash Active
-                </span>
+                {checkingGeminiStatus ? (
+                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase animate-pulse">
+                    Memeriksa...
+                  </span>
+                ) : geminiStatus?.status === "CONNECTED" ? (
+                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-900/50 uppercase">
+                    Connected
+                  </span>
+                ) : geminiStatus?.status === "RATE_LIMITED" ? (
+                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border border-amber-100 dark:border-amber-900/50 uppercase">
+                    Rate Limited
+                  </span>
+                ) : geminiStatus?.status === "AUTH_ERROR" ? (
+                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border border-red-100 dark:border-red-900/50 uppercase">
+                    Auth Error
+                  </span>
+                ) : geminiStatus?.status === "NOT_CONFIGURED" ? (
+                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700 uppercase">
+                    Not Configured
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border border-red-100 dark:border-red-900/50 uppercase">
+                    Error
+                  </span>
+                )}
               </div>
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Konfigurasikan Kunci API Google Gemini untuk mengaktifkan fitur Asisten AI, Analisis Kualitas Lead, Prediksi Probability Closing, dan Pembuat Draf Pesan WhatsApp Follow-up Otomatis.
+                Gemini API dikelola secara aman melalui server BEST AI Gateway. Frontend tidak menyimpan API Key secara lokal.
               </p>
 
-              <form onSubmit={handleSaveGeminiKey} className="space-y-4">
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1 flex items-center justify-between">
-                    <span className="flex items-center gap-1">
-                      <Key className="w-3.5 h-3.5 text-slate-400" />
-                      <span>Google Gemini API Key *</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowGeminiKey(!showGeminiKey)}
-                      className="text-[9px] text-purple-600 hover:underline flex items-center gap-0.5 cursor-pointer"
-                    >
-                      {showGeminiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      <span>{showGeminiKey ? "Sembunyikan" : "Tampilkan"}</span>
-                    </button>
-                  </label>
-                  <div className="relative flex items-center gap-2">
-                    <input
-                      type={showGeminiKey ? "text" : "password"}
-                      value={geminiApiKeyInput}
-                      onChange={(e) => setGeminiApiKeyInput(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-purple-500"
-                      placeholder="Masukkan AIzaSy... (Atau kosongkan jika menggunakan Secrets Server)"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleTestGeminiKey}
-                      disabled={testingGemini}
-                      className="px-3 py-2 bg-purple-100 dark:bg-purple-950/80 hover:bg-purple-200 dark:hover:bg-purple-900 text-purple-700 dark:text-purple-300 font-bold rounded-lg text-[11px] shrink-0 transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                    >
-                      {testingGemini ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
-                      <span>{testingGemini ? "Menguji..." : "Uji Koneksi"}</span>
-                    </button>
+              <div className="bg-slate-50 dark:bg-slate-950 rounded-xl p-3 border border-slate-200/80 dark:border-slate-800/80 space-y-2 text-xs">
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-semibold">Provider</span>
+                    <span className="font-bold text-slate-700 dark:text-slate-300">Google Gemini</span>
                   </div>
-                  <div className="mt-2.5 p-2.5 rounded-lg bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/80 text-[10.5px] text-blue-900 dark:text-blue-200 space-y-1">
-                    <p className="font-bold flex items-center gap-1 text-blue-700 dark:text-blue-300">
-                      <span>💡 Panduan API Key Resmi Google Gemini:</span>
-                    </p>
-                    <p>
-                      • API Key resmi dari Google AI Studio <strong>wajib berawalan `AIzaSy...`</strong>.
-                    </p>
-                    <p>
-                      • Jika kunci diawali `AQ...`, itu adalah token sesi browser sementara (bukan API Key). Silakan buka <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noreferrer" className="underline font-bold hover:text-blue-600">Google AI Studio API Keys</a> untuk membuat kunci resmi.
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between mt-1.5 text-[9.5px]">
-                    <span className="text-slate-400">
-                      Kunci tersimpan aman secara lokal di browser Anda untuk memanggil endpoint server AI.
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-semibold">Model Aktif</span>
+                    <span className="font-bold text-purple-600 dark:text-purple-400">
+                      {geminiStatus?.model || "gemini-3.6-flash"}
                     </span>
-                    <a
-                      href="https://aistudio.google.com/app/apikey"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-purple-600 dark:text-purple-400 hover:underline font-medium flex items-center gap-0.5"
-                    >
-                      <span>Dapatkan API Key Gratis</span>
-                      <ExternalLink className="w-2.5 h-2.5" />
-                    </a>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-semibold">Konfigurasi</span>
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Server Environment</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-semibold">API Key Status</span>
+                    <span className="font-mono text-slate-600 dark:text-slate-400">••••••••••••••••</span>
                   </div>
                 </div>
+              </div>
 
-                {geminiTestStatus.status !== "idle" && (
-                  <div
-                    className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 ${
-                      geminiTestStatus.status === "success"
-                        ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300"
-                        : geminiTestStatus.status === "error"
-                        ? "bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-800 dark:text-red-300"
-                        : geminiTestStatus.status === "simulation"
-                        ? "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300"
-                        : "bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800 text-purple-800 dark:text-purple-300"
-                    }`}
-                  >
-                    {geminiTestStatus.status === "testing" && <RefreshCw className="w-4 h-4 animate-spin shrink-0 mt-0.5" />}
-                    {geminiTestStatus.status === "success" && <CheckCircle className="w-4 h-4 shrink-0 mt-0.5" />}
-                    {geminiTestStatus.status === "error" && <XCircle className="w-4 h-4 shrink-0 mt-0.5" />}
-                    {geminiTestStatus.status === "simulation" && <Info className="w-4 h-4 shrink-0 mt-0.5" />}
-                    <div className="space-y-0.5">
-                      <p className="font-semibold text-[11px] leading-tight">
-                        {geminiTestStatus.status === "testing" && "Sedang Menguji Kunci API..."}
-                        {geminiTestStatus.status === "success" && "Status Koneksi: AKTIF (200 OK)"}
-                        {geminiTestStatus.status === "error" && "Status Koneksi: GAGAL"}
-                        {geminiTestStatus.status === "simulation" && "Status Koneksi: MODE SIMULASI"}
-                      </p>
-                      <p className="text-[10px] opacity-90">{geminiTestStatus.message}</p>
-                    </div>
+              <div className="p-2.5 rounded-lg bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/80 text-[10.5px] text-blue-900 dark:text-blue-200 space-y-1">
+                <p className="font-bold flex items-center gap-1 text-blue-700 dark:text-blue-300">
+                  <span>💡 Pengaturan Server Cloud Run:</span>
+                </p>
+                <p>
+                  • Tambahkan <code className="bg-blue-100 dark:bg-blue-900/60 px-1 py-0.5 rounded font-mono font-bold">GEMINI_API_KEY</code> pada Cloud Run Environment / Secret Manager.
+                </p>
+              </div>
+
+              {geminiStatus && (
+                <div
+                  className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 ${
+                    geminiStatus.status === "CONNECTED"
+                      ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300"
+                      : geminiStatus.status === "RATE_LIMITED"
+                      ? "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300"
+                      : geminiStatus.status === "NOT_CONFIGURED"
+                      ? "bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                      : "bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-800 dark:text-red-300"
+                  }`}
+                >
+                  {checkingGeminiStatus ? (
+                    <RefreshCw className="w-4 h-4 animate-spin shrink-0 mt-0.5" />
+                  ) : geminiStatus.status === "CONNECTED" ? (
+                    <CheckCircle className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                  ) : geminiStatus.status === "RATE_LIMITED" ? (
+                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  ) : geminiStatus.status === "NOT_CONFIGURED" ? (
+                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-slate-500" />
+                  ) : (
+                    <XCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+                  )}
+
+                  <div className="space-y-1">
+                    <p className="font-bold text-[11px] leading-tight">
+                      {geminiStatus.status === "CONNECTED" && "Status Koneksi: CONNECTED (200 OK)"}
+                      {geminiStatus.status === "RATE_LIMITED" && "Gemini Terhubung (Batas Kuota / Rate Limit)"}
+                      {geminiStatus.status === "NOT_CONFIGURED" && "Status: GEMINI_API_KEY Belum Dikonfigurasi"}
+                      {geminiStatus.status === "AUTH_ERROR" && "Status: Google Gemini Auth Error (HTTP 401)"}
+                      {geminiStatus.status === "ERROR" && "Status Koneksi: GAGAL"}
+                    </p>
+                    <p className="text-[10.5px] leading-relaxed opacity-90">
+                      {geminiStatus.status === "RATE_LIMITED" ? (
+                        <>
+                          <strong>Gemini berhasil dikonfigurasi, tetapi layanan sedang mencapai batas quota/rate limit.</strong>
+                          <br />
+                          <span className="text-[10px]">Coba kembali beberapa saat lagi atau periksa quota/billing Gemini API.</span>
+                        </>
+                      ) : (
+                        geminiStatus.message || "Koneksi ke Gemini AI Gateway telah diverifikasi."
+                      )}
+                    </p>
                   </div>
-                )}
-
-                <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingGeminiKey}
-                    className="px-5 py-2.5 bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs rounded-xl transition-all shadow-md shadow-purple-900/10 cursor-pointer"
-                  >
-                    {savingGeminiKey ? "Menyimpan..." : "Simpan API Key Gemini"}
-                  </button>
                 </div>
-              </form>
+              )}
+
+              <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleCheckGeminiConnection}
+                  disabled={checkingGeminiStatus}
+                  className="px-4 py-2 bg-purple-100 dark:bg-purple-950/80 hover:bg-purple-200 dark:hover:bg-purple-900 text-purple-700 dark:text-purple-300 font-bold rounded-xl text-xs transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {checkingGeminiStatus ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
+                  <span>{checkingGeminiStatus ? "Menguji..." : "Uji Koneksi"}</span>
+                </button>
+              </div>
             </div>
 
             {/* Card 0: Integrasi Otomatis Ping CRM */}

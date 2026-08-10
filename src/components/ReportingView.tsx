@@ -247,7 +247,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   });
 
   // Lead Quality (Cold, Warm, Hot) Analysis States
-  const [lqPeriodType, setLqPeriodType] = useState<"weekly" | "monthly" | "all">("monthly");
+  const [lqPeriodType, setLqPeriodType] = useState<"weekly" | "monthly" | "all">("all");
   const [lqSelectedMonth, setLqSelectedMonth] = useState<string>(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
