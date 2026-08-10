@@ -246,6 +246,16 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     return saved ? JSON.parse(saved) : {};
   });
 
+  // Lead Quality (Cold, Warm, Hot) Analysis States
+  const [lqPeriodType, setLqPeriodType] = useState<"weekly" | "monthly" | "all">("monthly");
+  const [lqSelectedMonth, setLqSelectedMonth] = useState<string>(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  });
+  const [lqSelectedWeek, setLqSelectedWeek] = useState<string>("this-week");
+  const [lqSelectedProject, setLqSelectedProject] = useState<string>("All");
+  const [lqSelectedSales, setLqSelectedSales] = useState<string>("All");
+
   const toggleCampaignOverride = (campaignName: string) => {
     setCampaignOverrides(prev => {
       const current = prev[campaignName];
@@ -314,6 +324,168 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       setKpiCpa(adKpiTargets.cpa);
     }
   }, [adKpiTargets]);
+
+  // Memoized Lead Quality Breakdown & Percentage Analysis
+  const leadQualityAnalysis = useMemo(() => {
+    // 1. Filter base leads by project and sales if selected
+    let baseLeads = leads; // leads is already filtered by sales role security
+    if (currentFilterProject !== "All") {
+      baseLeads = baseLeads.filter(l => l.namaProyek === currentFilterProject);
+    }
+    if (lqSelectedProject !== "All") {
+      baseLeads = baseLeads.filter(l => l.namaProyek === lqSelectedProject);
+    }
+    if (lqSelectedSales !== "All") {
+      baseLeads = baseLeads.filter(l => l.assignedSalesName === lqSelectedSales || l.assignedSalesId === lqSelectedSales);
+    }
+
+    // 2. Filter by date range (Weekly or Monthly)
+    const now = new Date();
+
+    const periodLeads = baseLeads.filter(lead => {
+      if (!lead.createdAt) return true;
+      const leadDate = new Date(lead.createdAt);
+
+      if (lqPeriodType === "monthly") {
+        if (!lqSelectedMonth) return true;
+        const [year, month] = lqSelectedMonth.split("-").map(Number);
+        return leadDate.getFullYear() === year && (leadDate.getMonth() + 1) === month;
+      }
+
+      if (lqPeriodType === "weekly") {
+        const currentDay = now.getDay();
+        const distanceToMonday = currentDay === 0 ? 6 : currentDay - 1;
+        
+        const thisMonday = new Date(now);
+        thisMonday.setDate(now.getDate() - distanceToMonday);
+        thisMonday.setHours(0, 0, 0, 0);
+
+        let weekStart = new Date(thisMonday);
+        let weekEnd = new Date(thisMonday);
+        weekEnd.setDate(weekStart.getDate() + 6);
+        weekEnd.setHours(23, 59, 59, 999);
+
+        if (lqSelectedWeek === "last-week") {
+          weekStart.setDate(weekStart.getDate() - 7);
+          weekEnd.setDate(weekEnd.getDate() - 7);
+        } else if (lqSelectedWeek === "2-weeks-ago") {
+          weekStart.setDate(weekStart.getDate() - 14);
+          weekEnd.setDate(weekEnd.getDate() - 14);
+        } else if (lqSelectedWeek === "3-weeks-ago") {
+          weekStart.setDate(weekStart.getDate() - 21);
+          weekEnd.setDate(weekEnd.getDate() - 21);
+        }
+
+        return leadDate >= weekStart && leadDate <= weekEnd;
+      }
+
+      return true; // "all"
+    });
+
+    const totalCount = periodLeads.length;
+
+    // Status categories
+    const categories = [
+      { key: "Cold Leads", label: "Cold Leads", color: "#3B82F6", bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30", desc: "Konsumen baru, respon pasif / belum ada minat beli mendesak" },
+      { key: "Warm Leads", label: "Warm Leads", color: "#F59E0B", bg: "bg-amber-500/10", text: "text-amber-600 dark:text-amber-400", border: "border-amber-500/30", desc: "Tertarik & aktif bertanya, berpotensi dijadwalkan survei" },
+      { key: "Hot Leads", label: "Hot Leads", color: "#EF4444", bg: "bg-rose-500/10", text: "text-rose-600 dark:text-rose-400", border: "border-rose-500/30", desc: "Prioritas tinggi, siap survei lokasi / minta harga & skema bayar" },
+      { key: "Survey", label: "Survei Lokasi", color: "#10B981", bg: "bg-emerald-500/10", text: "text-emerald-600 dark:text-emerald-400", border: "border-emerald-500/30", desc: "Konsumen sudah datang / pernah melakukan survei ke lokasi proyek" },
+      { key: "Negosiasi", label: "Tahap Negosiasi", color: "#8B5CF6", bg: "bg-purple-500/10", text: "text-purple-600 dark:text-purple-400", border: "border-purple-500/30", desc: "Diskusi harga, diskon, skema KPR, atau pemilihan unit" },
+      { key: "Booking", label: "Booking Fee", color: "#6366F1", bg: "bg-indigo-500/10", text: "text-indigo-600 dark:text-indigo-400", border: "border-indigo-500/30", desc: "Konsumen telah membayar UTJ / Booking Fee resmi" },
+      { key: "Closing", label: "Closing / Akad", color: "#059669", bg: "bg-emerald-600/10", text: "text-emerald-700 dark:text-emerald-300", border: "border-emerald-600/30", desc: "Pemberkasan lengkap / Akad kredit / Lunas Cash" },
+      { key: "Not Qualified (NQ)", label: "Not Qualified (NQ)", color: "#64748B", bg: "bg-slate-500/10", text: "text-slate-600 dark:text-slate-400", border: "border-slate-500/30", desc: "Tidak sesuai kriteria, salah sambung, atau di luar anggaran" },
+    ];
+
+    const breakdown = categories.map(cat => {
+      const items = periodLeads.filter(l => l.status === cat.key);
+      const count = items.length;
+      const percentage = totalCount > 0 ? ((count / totalCount) * 100).toFixed(1) : "0.0";
+      return {
+        ...cat,
+        count,
+        percentage: parseFloat(percentage),
+        items
+      };
+    });
+
+    // Summary percentages
+    const coldItem = breakdown.find(b => b.key === "Cold Leads");
+    const warmItem = breakdown.find(b => b.key === "Warm Leads");
+    const hotItem = breakdown.find(b => b.key === "Hot Leads");
+
+    const coldPct = coldItem ? coldItem.percentage : 0;
+    const warmPct = warmItem ? warmItem.percentage : 0;
+    const hotPct = hotItem ? hotItem.percentage : 0;
+
+    // Monthly historical trends for Cold, Warm, Hot over last 6 months
+    const monthlyTrends = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const year = d.getFullYear();
+      const month = d.getMonth() + 1;
+      const monthName = d.toLocaleDateString("id-ID", { month: "short", year: "2-digit" });
+
+      const mLeads = baseLeads.filter(l => {
+        if (!l.createdAt) return false;
+        const ld = new Date(l.createdAt);
+        return ld.getFullYear() === year && (ld.getMonth() + 1) === month;
+      });
+
+      monthlyTrends.push({
+        periode: monthName,
+        cold: mLeads.filter(l => l.status === "Cold Leads").length,
+        warm: mLeads.filter(l => l.status === "Warm Leads").length,
+        hot: mLeads.filter(l => l.status === "Hot Leads").length,
+        survei: mLeads.filter(l => l.status === "Survey").length,
+        closing: mLeads.filter(l => l.status === "Closing").length,
+        total: mLeads.length
+      });
+    }
+
+    // Weekly trends over last 4 weeks
+    const weeklyTrends = [];
+    for (let i = 3; i >= 0; i--) {
+      const currentDay = now.getDay();
+      const distanceToMonday = currentDay === 0 ? 6 : currentDay - 1;
+      
+      const wMonday = new Date(now);
+      wMonday.setDate(now.getDate() - distanceToMonday - (i * 7));
+      wMonday.setHours(0, 0, 0, 0);
+
+      const wSunday = new Date(wMonday);
+      wSunday.setDate(wMonday.getDate() + 6);
+      wSunday.setHours(23, 59, 59, 999);
+
+      const label = i === 0 ? "Minggu Ini" : i === 1 ? "1 Mgg Lalu" : i === 2 ? "2 Mgg Lalu" : "3 Mgg Lalu";
+
+      const wLeads = baseLeads.filter(l => {
+        if (!l.createdAt) return false;
+        const ld = new Date(l.createdAt);
+        return ld >= wMonday && ld <= wSunday;
+      });
+
+      weeklyTrends.push({
+        periode: label,
+        cold: wLeads.filter(l => l.status === "Cold Leads").length,
+        warm: wLeads.filter(l => l.status === "Warm Leads").length,
+        hot: wLeads.filter(l => l.status === "Hot Leads").length,
+        survei: wLeads.filter(l => l.status === "Survey").length,
+        closing: wLeads.filter(l => l.status === "Closing").length,
+        total: wLeads.length
+      });
+    }
+
+    return {
+      periodLeads,
+      totalCount,
+      breakdown,
+      coldPct,
+      warmPct,
+      hotPct,
+      monthlyTrends,
+      weeklyTrends
+    };
+  }, [leads, currentFilterProject, lqPeriodType, lqSelectedMonth, lqSelectedWeek, lqSelectedProject, lqSelectedSales]);
 
   // ==========================================
   // REWARD SYSTEM STATES & MEMO CALCULATIONS
@@ -3567,9 +3739,397 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         {/* VIEW 3: WEEKLY/MONTHLY & AUTO-REPORTS TO DIRECTOR */}
         {activeTab === "reporting-bulanan" && (
           <div className="space-y-6 animate-fade-in">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            {/* ANALISIS PERSENTASE KUALITAS LEADS (COLD, WARM, HOT) MINGGUAN & BULANAN */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-6">
+              {/* Header & Controls Bar */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="p-1.5 rounded-lg bg-rose-500/10 text-rose-500">
+                      <Target className="w-4 h-4" />
+                    </span>
+                    <h4 className="text-xs font-black uppercase text-slate-800 dark:text-slate-100 tracking-wider">
+                      Analisis Persentase & Distribusi Kualitas Leads (Cold, Warm, Hot)
+                    </h4>
+                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                      CRM Quality Audit
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-450 mt-1">
+                    Metrik persentase kualitas leads per periode mingguan atau bulanan untuk memantau performa prospek masuk.
+                  </p>
+                </div>
+
+                {/* Filter Controls */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Period Type Toggle */}
+                  <div className="flex bg-slate-100 dark:bg-slate-950 p-1 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setLqPeriodType("weekly")}
+                      className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                        lqPeriodType === "weekly"
+                          ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs"
+                          : "text-slate-500 dark:text-slate-400 hover:text-slate-800"
+                      }`}
+                    >
+                      Mingguan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLqPeriodType("monthly")}
+                      className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                        lqPeriodType === "monthly"
+                          ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs"
+                          : "text-slate-500 dark:text-slate-400 hover:text-slate-800"
+                      }`}
+                    >
+                      Bulanan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLqPeriodType("all")}
+                      className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                        lqPeriodType === "all"
+                          ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs"
+                          : "text-slate-500 dark:text-slate-400 hover:text-slate-800"
+                      }`}
+                    >
+                      Semua
+                    </button>
+                  </div>
+
+                  {/* Monthly Month Picker */}
+                  {lqPeriodType === "monthly" && (
+                    <input
+                      type="month"
+                      value={lqSelectedMonth}
+                      onChange={(e) => setLqSelectedMonth(e.target.value)}
+                      className="px-3 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                    />
+                  )}
+
+                  {/* Weekly Week Picker */}
+                  {lqPeriodType === "weekly" && (
+                    <select
+                      value={lqSelectedWeek}
+                      onChange={(e) => setLqSelectedWeek(e.target.value)}
+                      className="px-3 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                    >
+                      <option value="this-week">Minggu Ini (Current)</option>
+                      <option value="last-week">1 Minggu Lalu</option>
+                      <option value="2-weeks-ago">2 Minggu Lalu</option>
+                      <option value="3-weeks-ago">3 Minggu Lalu</option>
+                    </select>
+                  )}
+
+                  {/* Project Selector */}
+                  <select
+                    value={lqSelectedProject}
+                    onChange={(e) => setLqSelectedProject(e.target.value)}
+                    className="px-3 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                  >
+                    <option value="All">Semua Proyek</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.nama}>{p.nama}</option>
+                    ))}
+                  </select>
+
+                  {/* Sales Selector */}
+                  <select
+                    value={lqSelectedSales}
+                    onChange={(e) => setLqSelectedSales(e.target.value)}
+                    className="px-3 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-blue-500"
+                  >
+                    <option value="All">Semua Sales</option>
+                    {teamMembers.map((t) => (
+                      <option key={t.id} value={t.nama}>{t.nama}</option>
+                    ))}
+                  </select>
+
+                  {/* Export CSV Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const exportData = leadQualityAnalysis.breakdown.map(b => ({
+                        "Status Leads": b.label,
+                        "Jumlah Prospek": b.count,
+                        "Persentase (%)": `${b.percentage}%`,
+                        "Keterangan Filter": lqPeriodType === "monthly" ? `Bulan ${lqSelectedMonth}` : lqPeriodType === "weekly" ? lqSelectedWeek : "Semua"
+                      }));
+                      handleExportToCSV(exportData, `analisis-kualitas-leads-${lqPeriodType}`);
+                    }}
+                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Summary Metrics Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+                {/* Total Leads */}
+                <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Leads In Period</span>
+                  <div className="text-2xl font-black text-slate-900 dark:text-white mt-1 font-mono">
+                    {leadQualityAnalysis.totalCount} <span className="text-xs font-normal text-slate-400">prospek</span>
+                  </div>
+                  <div className="text-[9.5px] text-slate-400 mt-1">
+                    {lqPeriodType === "monthly" ? `Periode ${lqSelectedMonth}` : lqPeriodType === "weekly" ? `Periode ${lqSelectedWeek}` : "Keseluruhan Data"}
+                  </div>
+                </div>
+
+                {/* Cold Leads Card */}
+                <div 
+                  onClick={() => {
+                    const coldData = leadQualityAnalysis.breakdown.find(b => b.key === "Cold Leads");
+                    if (coldData) {
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Daftar Cold Leads (${coldData.percentage}%)`,
+                        subtitle: `Konsumen dengan minat beli pasif / respon awal di periode terfilter`,
+                        metricType: "leads",
+                        leadsList: coldData.items
+                      });
+                    }
+                  }}
+                  className="bg-blue-500/5 border border-blue-500/20 p-3.5 rounded-xl cursor-pointer hover:border-blue-500/50 transition-all group"
+                >
+                  <div className="flex items-center justify-between text-blue-600 dark:text-blue-400 text-[10px] uppercase font-bold tracking-wider">
+                    <span>Cold Leads</span>
+                    <span className="text-xs font-black bg-blue-500/10 px-1.5 py-0.5 rounded">
+                      {leadQualityAnalysis.coldPct}%
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1 font-mono">
+                    {leadQualityAnalysis.breakdown.find(b => b.key === "Cold Leads")?.count || 0} <span className="text-xs font-normal text-slate-400">orang</span>
+                  </div>
+                  <div className="text-[9.5px] text-blue-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Klik Drill-down</span>
+                    <span className="group-hover:translate-x-1 transition-transform">→</span>
+                  </div>
+                </div>
+
+                {/* Warm Leads Card */}
+                <div 
+                  onClick={() => {
+                    const warmData = leadQualityAnalysis.breakdown.find(b => b.key === "Warm Leads");
+                    if (warmData) {
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Daftar Warm Leads (${warmData.percentage}%)`,
+                        subtitle: `Konsumen aktif berinteraksi & berpotensi diajak survei`,
+                        metricType: "leads",
+                        leadsList: warmData.items
+                      });
+                    }
+                  }}
+                  className="bg-amber-500/5 border border-amber-500/20 p-3.5 rounded-xl cursor-pointer hover:border-amber-500/50 transition-all group"
+                >
+                  <div className="flex items-center justify-between text-amber-600 dark:text-amber-400 text-[10px] uppercase font-bold tracking-wider">
+                    <span>Warm Leads</span>
+                    <span className="text-xs font-black bg-amber-500/10 px-1.5 py-0.5 rounded">
+                      {leadQualityAnalysis.warmPct}%
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1 font-mono">
+                    {leadQualityAnalysis.breakdown.find(b => b.key === "Warm Leads")?.count || 0} <span className="text-xs font-normal text-slate-400">orang</span>
+                  </div>
+                  <div className="text-[9.5px] text-amber-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Klik Drill-down</span>
+                    <span className="group-hover:translate-x-1 transition-transform">→</span>
+                  </div>
+                </div>
+
+                {/* Hot Leads Card */}
+                <div 
+                  onClick={() => {
+                    const hotData = leadQualityAnalysis.breakdown.find(b => b.key === "Hot Leads");
+                    if (hotData) {
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Daftar Hot Leads (${hotData.percentage}%)`,
+                        subtitle: `Konsumen prioritas tinggi, siap survei atau bertransaksi`,
+                        metricType: "leads",
+                        leadsList: hotData.items
+                      });
+                    }
+                  }}
+                  className="bg-rose-500/5 border border-rose-500/20 p-3.5 rounded-xl cursor-pointer hover:border-rose-500/50 transition-all group"
+                >
+                  <div className="flex items-center justify-between text-rose-600 dark:text-rose-400 text-[10px] uppercase font-bold tracking-wider">
+                    <span>Hot Leads</span>
+                    <span className="text-xs font-black bg-rose-500/10 px-1.5 py-0.5 rounded">
+                      {leadQualityAnalysis.hotPct}%
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black text-rose-600 dark:text-rose-400 mt-1 font-mono">
+                    {leadQualityAnalysis.breakdown.find(b => b.key === "Hot Leads")?.count || 0} <span className="text-xs font-normal text-slate-400">orang</span>
+                  </div>
+                  <div className="text-[9.5px] text-rose-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Klik Drill-down</span>
+                    <span className="group-hover:translate-x-1 transition-transform">→</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Visual Charts Grid: Donut Breakdown + Trend Chart */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-2">
+                {/* Donut Chart Distribution */}
+                <div className="lg:col-span-5 bg-slate-50 dark:bg-slate-950/30 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+                  <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-2 text-center">
+                    Komposisi Persentase Status Leads
+                  </h5>
+                  <div className="h-60 relative flex items-center justify-center">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={leadQualityAnalysis.breakdown.filter(b => b.count > 0)}
+                          dataKey="count"
+                          nameKey="label"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={55}
+                          outerRadius={85}
+                          paddingAngle={3}
+                        >
+                          {leadQualityAnalysis.breakdown.filter(b => b.count > 0).map((entry, index) => (
+                            <Cell key={`pie-cell-${index}`} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip 
+                          formatter={(value: any, name: any, props: any) => [
+                            `${value} orang (${props.payload.percentage}%)`,
+                            name
+                          ]}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                    {leadQualityAnalysis.totalCount === 0 && (
+                      <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-400 italic">
+                        Belum ada data leads di periode ini
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 justify-center pt-2 text-[9.5px] font-bold">
+                    {leadQualityAnalysis.breakdown.filter(b => b.count > 0).map((b) => (
+                      <div key={b.key} className="flex items-center gap-1 bg-white dark:bg-slate-900 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-800 shadow-2xs">
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: b.color }}></span>
+                        <span className="text-slate-700 dark:text-slate-300">{b.label}:</span>
+                        <span className="font-mono text-slate-900 dark:text-white">{b.percentage}%</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Trend Comparison Chart (Weekly vs Monthly) */}
+                <div className="lg:col-span-7 bg-slate-50 dark:bg-slate-950/30 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+                  <div className="flex items-center justify-between mb-3">
+                    <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider">
+                      {lqPeriodType === "weekly" ? "Tren Kualitas Leads 4 Minggu Terakhir" : "Tren Kualitas Leads 6 Bulan Terakhir"}
+                    </h5>
+                    <span className="text-[9px] font-mono text-slate-400">Cold vs Warm vs Hot vs Survei</span>
+                  </div>
+                  <div className="h-60">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={lqPeriodType === "weekly" ? leadQualityAnalysis.weeklyTrends : leadQualityAnalysis.monthlyTrends}>
+                        <CartesianGrid strokeDasharray="3 3" opacity={0.1} />
+                        <XAxis dataKey="periode" tick={{ fontSize: 9 }} />
+                        <YAxis tick={{ fontSize: 9 }} />
+                        <Tooltip />
+                        <Bar dataKey="cold" name="Cold Leads" fill="#3B82F6" stackId="a" />
+                        <Bar dataKey="warm" name="Warm Leads" fill="#F59E0B" stackId="a" />
+                        <Bar dataKey="hot" name="Hot Leads" fill="#EF4444" stackId="a" />
+                        <Bar dataKey="survei" name="Survei Lokasi" fill="#10B981" stackId="a" />
+                        <Bar dataKey="closing" name="Closing" fill="#059669" stackId="a" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+
+              {/* Detailed Breakdown Table */}
+              <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-2xs">
+                <div className="p-3.5 bg-slate-50 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <span className="text-xs font-extrabold uppercase text-slate-800 dark:text-slate-200 tracking-wider">
+                    Rincian Tabel & Persentase Kualitas Leads
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    Total: {leadQualityAnalysis.totalCount} Leads
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] text-slate-400 font-bold uppercase tracking-widest bg-slate-50/50 dark:bg-slate-950/20">
+                        <th className="py-2.5 px-4">Status Kualitas</th>
+                        <th className="py-2.5 px-4">Deskripsi Karakteristik Prospek</th>
+                        <th className="py-2.5 px-4 text-center">Jumlah Prospek</th>
+                        <th className="py-2.5 px-4 text-center">Persentase (%)</th>
+                        <th className="py-2.5 px-4">Visual Distribusi</th>
+                        <th className="py-2.5 px-4 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {leadQualityAnalysis.breakdown.map((row) => (
+                        <tr key={row.key} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
+                          <td className="py-3 px-4 font-bold text-slate-900 dark:text-slate-100">
+                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold ${row.bg} ${row.text} border ${row.border}`}>
+                              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: row.color }}></span>
+                              <span>{row.label}</span>
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-slate-500 dark:text-slate-400 text-[11px]">
+                            {row.desc}
+                          </td>
+                          <td className="py-3 px-4 text-center font-mono font-bold text-slate-800 dark:text-slate-200 text-sm">
+                            {row.count}
+                          </td>
+                          <td className="py-3 px-4 text-center font-mono font-extrabold text-slate-900 dark:text-slate-100 text-sm">
+                            {row.percentage}%
+                          </td>
+                          <td className="py-3 px-4 w-48">
+                            <div className="w-full bg-slate-100 dark:bg-slate-800 h-2.5 rounded-full overflow-hidden">
+                              <div 
+                                className="h-full transition-all duration-500 rounded-full" 
+                                style={{ 
+                                  width: `${Math.max(row.percentage, row.count > 0 ? 3 : 0)}%`, 
+                                  backgroundColor: row.color 
+                                }}
+                              />
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDrillDownModal({
+                                  isOpen: true,
+                                  title: `Daftar ${row.label} (${row.percentage}%)`,
+                                  subtitle: `Menampilkan seluruh ${row.count} konsumen dengan status ${row.label} di periode terfilter`,
+                                  metricType: "leads",
+                                  leadsList: row.items
+                                });
+                              }}
+                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-[10px] font-bold transition-colors cursor-pointer"
+                            >
+                              Detail ({row.count})
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
               <div>
-                <h4 className="text-xs font-extrabold uppercase text-slate-400 tracking-wider">Laporan Akumulasi Mingguan & Bulanan</h4>
+                <h4 className="text-xs font-extrabold uppercase text-slate-400 tracking-wider">Laporan Akumulasi Pipeline & Automation Surel</h4>
                 <p className="text-[10px] text-slate-450">Analisis tren pipeline dari penyerahan booking fee hingga penandatanganan akad jual-beli.</p>
               </div>
 
