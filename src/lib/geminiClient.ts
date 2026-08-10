@@ -13,17 +13,71 @@ export interface GeminiStatus {
   fallbackStatus?: string;
 }
 
-export function parseGeminiError(error: any): string {
-  if (!error) return "Gagal terhubung ke Google Gemini API.";
-  let msg = typeof error === "string" ? error : error.message || String(error);
+export class AiGatewayError extends Error {
+  status: string;
+  code?: number;
+  requestId?: string;
 
-  if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("RATE_LIMITED") || msg.includes("Quota exceeded")) {
-    return "Gemini berhasil dikonfigurasi, tetapi layanan sedang mencapai batas quota/rate limit. Coba kembali beberapa saat lagi atau periksa quota/billing Gemini API.";
+  constructor(message: string, status = "SERVER_ERROR", code?: number, requestId?: string) {
+    super(message);
+    this.name = "AiGatewayError";
+    this.status = status;
+    this.code = code;
+    this.requestId = requestId;
   }
-  if (msg.includes("UNAUTHENTICATED") || msg.includes("401") || msg.includes("AUTH_ERROR") || msg.includes("invalid authentication")) {
-    return "API Key Google Gemini pada server tidak valid atau tidak diizinkan (HTTP 401). Mohon periksa kembali GEMINI_API_KEY di Cloud Run Environment / Secret.";
-  }
+}
 
+/**
+ * Safely extract human-readable error message string from any input (prevents [object Object])
+ */
+export function extractErrorMessage(value: unknown, fallback = "Terjadi kesalahan pada layanan AI Gateway."): string {
+  if (!value) return fallback;
+  if (typeof value === "string") return value;
+  if (value instanceof Error) return value.message || fallback;
+  if (typeof value === "object") {
+    const obj = value as any;
+    if (typeof obj.message === "string" && obj.message) return obj.message;
+    if (typeof obj.error === "string" && obj.error) return extractErrorMessage(obj.error, fallback);
+    if (typeof obj.details === "string" && obj.details) return obj.details;
+    if (typeof obj.statusText === "string" && obj.statusText) return obj.statusText;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return fallback;
+    }
+  }
+  return String(value);
+}
+
+/**
+ * Get actionable user guidance based on actual Gateway Status
+ */
+export function getStatusGuidance(status?: string): string {
+  switch (status) {
+    case "NOT_CONFIGURED":
+      return "Gemini API belum dikonfigurasi pada server BEST (GEMINI_API_KEY tidak ditemukan).";
+    case "AUTH_ERROR":
+      return "Kredensial Gemini API (API Key) pada server tidak valid atau tidak memiliki izin.";
+    case "RATE_LIMITED":
+      return "Layanan Gemini sedang mencapai batas kuota (rate limit). Silakan coba kembali beberapa saat lagi.";
+    case "MODEL_ERROR":
+      return "Model Gemini yang dikonfigurasi tidak dapat diakses atau belum diaktifkan pada proyek Google Cloud ini.";
+    case "UPSTREAM_ERROR":
+      return "Layanan Google Gemini API upstream sedang mengalami gangguan sementara (HTTP 500/503).";
+    case "NETWORK_ERROR":
+      return "BEST AI Gateway tidak dapat menjangkau koneksi internet / server Google Gemini API.";
+    case "SERVER_ERROR":
+      return "Terjadi kesalahan internal pada BEST AI Gateway server.";
+    default:
+      return "Silakan periksa log server atau coba beberapa saat lagi.";
+  }
+}
+
+export function parseGeminiError(error: any, status?: string): string {
+  const msg = extractErrorMessage(error);
+  if (status && status !== "CONNECTED" && status !== "ERROR") {
+    return `${msg}\n\n**Petunjuk:** ${getStatusGuidance(status)}`;
+  }
   return msg;
 }
 
@@ -36,24 +90,25 @@ export async function getGeminiStatus(): Promise<GeminiStatus> {
       method: "GET",
       headers: { "Accept": "application/json" },
     });
-    if (res.ok) {
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
       const data = await res.json();
       return data;
     }
-    const errData = await res.json().catch(() => null);
+    const text = await res.text();
     return {
       provider: "gemini",
-      configured: errData?.configured ?? true,
-      status: errData?.status || "ERROR",
-      message: errData?.message || `Server error (${res.status})`,
+      configured: false,
+      status: "NETWORK_ERROR",
+      message: `Server HTTP ${res.status}: ${text.slice(0, 100)}`,
       lastCheck: new Date().toISOString(),
     };
   } catch (err: any) {
     return {
       provider: "gemini",
       configured: false,
-      status: "ERROR",
-      message: err?.message || "Tidak dapat menghubungi server BEST.",
+      status: "NETWORK_ERROR",
+      message: "BEST AI Gateway tidak dapat dijangkau. Pastikan server backend aktif.",
       lastCheck: new Date().toISOString(),
     };
   }
@@ -81,31 +136,43 @@ export async function callGeminiApi(
       }),
     });
 
-    const data = await response.json().catch(() => null);
+    const contentType = response.headers.get("content-type") || "";
+    let data: any = null;
 
-    if (response.ok && data) {
-      return data;
-    }
-
-    if (data && data.error) {
-      return {
+    if (contentType.includes("application/json")) {
+      data = await response.json().catch(() => null);
+    } else {
+      const rawText = await response.text().catch(() => "");
+      data = {
         success: false,
-        status: data.status || "ERROR",
-        error: data.error,
+        status: "NETWORK_ERROR",
+        code: response.status,
+        error: `Respon server non-JSON (HTTP ${response.status}): ${rawText.slice(0, 100)}`,
       };
     }
 
+    if (response.ok && data && data.success !== false) {
+      return data;
+    }
+
+    const rawError = data?.error || data?.message || `Server HTTP ${response.status}: ${response.statusText}`;
+    const cleanErrorStr = extractErrorMessage(rawError);
+    const gatewayStatus = data?.status || (response.status === 401 || response.status === 403 ? "AUTH_ERROR" : response.status === 429 ? "RATE_LIMITED" : "SERVER_ERROR");
+
     return {
       success: false,
-      status: "ERROR",
-      error: `Server HTTP ${response.status}: ${response.statusText}`,
+      status: gatewayStatus,
+      code: data?.code || response.status,
+      error: cleanErrorStr,
+      requestId: data?.requestId,
     };
   } catch (err: any) {
     console.error(`Gemini Gateway API call to ${endpoint} failed:`, err);
     return {
       success: false,
-      status: "ERROR",
-      error: parseGeminiError(err),
+      status: "NETWORK_ERROR",
+      error: "BEST AI Gateway tidak dapat dijangkau. Silakan periksa koneksi internet atau server.",
     };
   }
 }
+

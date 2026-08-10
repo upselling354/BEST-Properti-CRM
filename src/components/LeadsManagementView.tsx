@@ -28,7 +28,7 @@ import {
   Save
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
-import { callGeminiApi } from "../lib/geminiClient";
+import { callGeminiApi, extractErrorMessage } from "../lib/geminiClient";
 import { ImportLeadsModal } from "./ImportLeadsModal";
 import { Lead, LeadStatus, TeamMember } from "../types";
 
@@ -560,12 +560,12 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     try {
       const data = await callGeminiApi("/api/gemini/analyze", { lead: activeLead });
       if (data.success === false) {
-        setAiAnalysisResult(`⚠️ **Gagal Analisis:** ${data.error || "Gagal memproses AI Gateway server."}`);
+        setAiAnalysisResult(`⚠️ **Gagal Analisis:** ${extractErrorMessage(data.error || "Gagal memproses AI Gateway server.")}`);
       } else {
         setAiAnalysisResult(data.analysis);
       }
     } catch (err: any) {
-      setAiAnalysisResult(`Gagal terhubung dengan Layanan AI. Detail: ${err.message || err}`);
+      setAiAnalysisResult(`Gagal terhubung dengan Layanan AI. Detail: ${extractErrorMessage(err)}`);
     } finally {
       setLoadingAi(false);
     }
@@ -577,13 +577,13 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     try {
       const data = await callGeminiApi("/api/gemini/predict", { lead: activeLead });
       if (data.success === false) {
-        setAiAnalysisResult(`⚠️ **Gagal Prediksi:** ${data.error || "Gagal memproses AI Gateway server."}`);
+        setAiAnalysisResult(`⚠️ **Gagal Prediksi:** ${extractErrorMessage(data.error || "Gagal memproses AI Gateway server.")}`);
       } else {
         setAiAnalysisResult(data.prediction);
         if (data.probability) setAiProbability(data.probability);
       }
     } catch (err: any) {
-      setAiAnalysisResult(`Gagal terhubung dengan Layanan AI. Detail: ${err.message || err}`);
+      setAiAnalysisResult(`Gagal terhubung dengan Layanan AI. Detail: ${extractErrorMessage(err)}`);
     } finally {
       setLoadingAi(false);
     }
@@ -596,12 +596,12 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       const stageName = `Tahap ${activeLead.followUpStage} - ${activeLead.status}`;
       const data = await callGeminiApi("/api/gemini/whatsapp", { lead: activeLead, stage: stageName });
       if (data.success === false) {
-        setAiMessageResult(`⚠️ Gagal menghasilkan pesan: ${data.error || "Layanan AI Gateway tidak merespons."}`);
+        setAiMessageResult(`⚠️ Gagal menghasilkan pesan: ${extractErrorMessage(data.error || "Layanan AI Gateway tidak merespons.")}`);
       } else {
         setAiMessageResult(data.message);
       }
     } catch (err: any) {
-      setAiMessageResult(`Gagal menghasilkan pesan. Detail: ${err.message || err}`);
+      setAiMessageResult(`Gagal menghasilkan pesan. Detail: ${extractErrorMessage(err)}`);
     } finally {
       setLoadingAi(false);
     }

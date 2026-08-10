@@ -14,7 +14,7 @@ import {
   MessageSquare
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
-import { callGeminiApi } from "../lib/geminiClient";
+import { callGeminiApi, extractErrorMessage, getStatusGuidance } from "../lib/geminiClient";
 
 interface ChatMessage {
   id: string;
@@ -138,7 +138,9 @@ export const AiAssistantView: React.FC = () => {
       
       let responseText = "";
       if (data.success === false) {
-        responseText = `⚠️ **Gagal terhubung dengan Layanan AI Gateway**\n\nDetail: *${data.error || "Terjadi kesalahan pada layanan AI"}*\n\n**Petunjuk:**\nPastikan **GEMINI_API_KEY** telah dikonfigurasi pada Cloud Run Environment / Secret Manager di server BEST.`;
+        const cleanErr = extractErrorMessage(data.error);
+        const guidance = getStatusGuidance(data.status);
+        responseText = `⚠️ **Gagal memproses permintaan AI**\n\nDetail: *${cleanErr}*\n\n**Petunjuk:**\n${guidance}`;
       } else {
         responseText = data.text || "Asisten AI tidak memberikan tanggapan.";
       }
@@ -151,10 +153,11 @@ export const AiAssistantView: React.FC = () => {
       }]);
 
     } catch (err: any) {
+      const cleanErr = extractErrorMessage(err);
       setMessages(prev => [...prev, {
         id: "ai-err-" + Date.now(),
         sender: "ai",
-        text: `Koneksi asisten AI terputus (${err.message || "Network error"}). Silakan pastikan server Anda berjalan normal dan GEMINI_API_KEY terkonfigurasi di pengaturan.`,
+        text: `Koneksi asisten AI terputus (${cleanErr}). Silakan pastikan server BEST CRM berjalan normal.`,
         time: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
       }]);
     } finally {
