@@ -34,8 +34,27 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
 
   // Selected state
   const [selectedTemplate, setSelectedTemplate] = useState<DocumentTemplate>(templates[0] || null);
-  const [selectedLeadId, setSelectedLeadId] = useState<string>(initialLead?.id || (leads[0]?.id || ""));
+  
+  // Filter leads: Default to "Booking" (and "Closing") status leads only
+  const [onlyBookingFilter, setOnlyBookingFilter] = useState<boolean>(true);
+
+  const filteredLeads = leads.filter((l) => {
+    if (onlyBookingFilter) {
+      return l.status === "Booking" || l.status === "Closing";
+    }
+    return true;
+  });
+
+  const initialLeadId = initialLead?.id || (filteredLeads[0]?.id || leads[0]?.id || "");
+  const [selectedLeadId, setSelectedLeadId] = useState<string>(initialLeadId);
   const [selectedProjectId, setSelectedProjectId] = useState<string>(projects[0]?.id || "");
+
+  // Auto sync selected lead if current selected lead is not in filtered list
+  useEffect(() => {
+    if (filteredLeads.length > 0 && !filteredLeads.some((l) => l.id === selectedLeadId)) {
+      setSelectedLeadId(filteredLeads[0].id);
+    }
+  }, [onlyBookingFilter, filteredLeads]);
 
   // Form values state
   const [formValues, setFormValues] = useState<Record<string, any>>({});
@@ -281,20 +300,52 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Pilih Prospek / Konsumen CRM
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      Pilih Prospek / Konsumen CRM
+                      {onlyBookingFilter && (
+                        <span className="px-2 py-0.5 text-[10px] font-bold bg-pink-100 text-pink-700 dark:bg-pink-950 dark:text-pink-300 rounded-full border border-pink-200 dark:border-pink-800">
+                          Khusus Booking
+                        </span>
+                      )}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setOnlyBookingFilter(!onlyBookingFilter)}
+                      className="text-[11px] font-medium text-pink-600 dark:text-pink-400 hover:underline cursor-pointer flex items-center gap-1"
+                    >
+                      {onlyBookingFilter ? "Tampilkan Semua Prospek" : "Filter Hanya Status Booking"}
+                    </button>
+                  </div>
+
                   <select
                     value={selectedLeadId}
                     onChange={(e) => setSelectedLeadId(e.target.value)}
                     className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-pink-500 outline-none"
                   >
-                    {leads.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.nama} - {l.namaProyek} ({l.pembayaran} | {l.status})
-                      </option>
-                    ))}
+                    {filteredLeads.length === 0 ? (
+                      <option value="">-- Tidak ada prospek berpembayaran/status Booking --</option>
+                    ) : (
+                      filteredLeads.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.nama} - {l.namaProyek} ({l.pembayaran} | {l.status})
+                        </option>
+                      ))
+                    )}
                   </select>
+
+                  {onlyBookingFilter && filteredLeads.length > 0 && (
+                    <p className="text-[10.5px] text-emerald-600 dark:text-emerald-400 mt-1 font-medium flex items-center gap-1">
+                      <CheckCircle className="w-3 h-3" />
+                      Menampilkan {filteredLeads.length} prospek berpembayaran dengan status Booking / UTJ.
+                    </p>
+                  )}
+                  {onlyBookingFilter && filteredLeads.length === 0 && (
+                    <p className="text-[10.5px] text-amber-600 dark:text-amber-400 mt-1 font-medium flex items-center gap-1">
+                      <AlertTriangle className="w-3 h-3" />
+                      Belum ada prospek ber-status Booking. Klik tombol "Tampilkan Semua Prospek" di kanan atas jika ingin memilih lead lain.
+                    </p>
+                  )}
                 </div>
 
                 {/* Selected Lead Summary Card */}
