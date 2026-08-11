@@ -82,6 +82,70 @@ export function parseGeminiError(error: any, status?: string): string {
 }
 
 /**
+ * Fetch status of Hugging Face fallback provider
+ */
+export async function getHuggingFaceStatus(): Promise<any> {
+  try {
+    const res = await fetch("/api/ai/providers/huggingface/status", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    if (res.headers.get("content-type")?.includes("application/json")) {
+      return await res.json();
+    }
+    return {
+      id: "huggingface",
+      configured: false,
+      status: "NETWORK_ERROR",
+      message: `Server HTTP ${res.status}`,
+    };
+  } catch (err: any) {
+    return {
+      id: "huggingface",
+      configured: false,
+      status: "NETWORK_ERROR",
+      message: "Tidak dapat terhubung ke server BEST.",
+    };
+  }
+}
+
+/**
+ * Fetch overall AI Health & Metrics
+ */
+export async function getAiHealth(): Promise<any> {
+  try {
+    const res = await fetch("/api/ai/health", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    if (res.headers.get("content-type")?.includes("application/json")) {
+      return await res.json();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Test Failover Diagnostic
+ */
+export async function triggerFailoverTest(): Promise<any> {
+  try {
+    const res = await fetch("/api/ai/test/failover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+    });
+    if (res.headers.get("content-type")?.includes("application/json")) {
+      return await res.json();
+    }
+    return { ok: false, message: "Respon server non-JSON saat uji failover." };
+  } catch (err: any) {
+    return { ok: false, message: `Gagal menjalankan uji failover: ${extractErrorMessage(err)}` };
+  }
+}
+
+/**
  * Fetch status of the server-side Gemini gateway
  */
 export async function getGeminiStatus(): Promise<GeminiStatus> {

@@ -14,6 +14,9 @@ import {
   isGeminiConfigured,
   DEFAULT_GEMINI_MODEL,
 } from "./src/server/geminiService.js";
+import { aiRouter } from "./src/server/ai/aiRouter";
+import { geminiProvider } from "./src/server/ai/providers/geminiProvider";
+import { huggingFaceProvider } from "./src/server/ai/providers/huggingFaceProvider";
 
 dotenv.config();
 
@@ -516,39 +519,82 @@ app.all("/api/chat/retry", async (req, res) => {
 app.all("/api/ai/gemini/status", async (req, res) => {
   if (req.method === "OPTIONS") return res.sendStatus(200);
   try {
-    const status = await testGeminiConnection();
-    res.status(200).json(status);
+    const health = await geminiProvider.healthCheck();
+    res.status(200).json(health);
   } catch (err: any) {
-    console.error("[Gemini Status Route Exception]", {
-      timestamp: new Date().toISOString(),
-      configured: isGeminiConfigured(),
-      errorName: err?.name,
-      errorMessage: err?.message || String(err),
-      stack: err?.stack,
-    });
     res.status(200).json({
-      provider: "gemini",
-      configured: isGeminiConfigured(),
+      id: "gemini",
+      name: "Google Gemini",
+      configured: geminiProvider.isConfigured(),
       status: "SERVER_ERROR",
-      model: DEFAULT_GEMINI_MODEL,
-      code: 500,
-      message: `Internal Server Error in Gateway: ${err?.message || "Unknown error"}`,
+      model: geminiProvider.getModel(),
+      message: `Internal Server Error: ${err?.message || "Unknown error"}`,
       lastCheck: new Date().toISOString(),
     });
   }
 });
 
-app.get("/api/ai/health", async (_req, res) => {
-  const status = await testGeminiConnection();
-  res.json({
-    ai: {
-      provider: "gemini",
-      configured: status.configured,
-      status: status.status,
-      model: status.model || DEFAULT_GEMINI_MODEL,
-      lastCheck: status.lastCheck || new Date().toISOString(),
-    },
+app.all("/api/ai/providers/huggingface/status", async (req, res) => {
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  try {
+    const health = await huggingFaceProvider.healthCheck();
+    res.status(200).json(health);
+  } catch (err: any) {
+    res.status(200).json({
+      id: "huggingface",
+      name: "Hugging Face",
+      configured: huggingFaceProvider.isConfigured(),
+      status: "SERVER_ERROR",
+      model: huggingFaceProvider.getModel(),
+      message: `Internal Server Error: ${err?.message || "Unknown error"}`,
+      lastCheck: new Date().toISOString(),
+    });
+  }
+});
+
+app.all("/api/ai/health", async (_req, res) => {
+  try {
+    const health = await aiRouter.getOverallHealth();
+    res.status(200).json(health);
+  } catch (err: any) {
+    res.status(500).json({
+      gateway: "DOWN",
+      overallStatus: "SERVER_ERROR",
+      primaryProvider: "gemini",
+      fallbackProvider: "huggingface",
+      circuitBreakerState: "CLOSED",
+      error: err?.message || "Unknown gateway error",
+    });
+  }
+});
+
+app.all("/api/ai/providers", async (_req, res) => {
+  const health = await aiRouter.getOverallHealth();
+  res.status(200).json({
+    primary: health.providers.gemini,
+    fallback: health.providers.huggingface,
+    overallStatus: health.overallStatus,
+    circuitBreaker: health.circuitBreakerState,
   });
+});
+
+app.all("/api/ai/test/failover", async (req, res) => {
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  try {
+    const result = await aiRouter.executeTask({
+      prompt: "Halo, ini adalah simulasi uji failover.",
+      simulateGeminiFailure: true,
+      taskType: "general",
+    });
+    res.status(200).json(result);
+  } catch (err: any) {
+    res.status(200).json({
+      ok: false,
+      provider: "huggingface",
+      status: "SERVER_ERROR",
+      message: `Uji Failover Gagal: ${err?.message || String(err)}`,
+    });
+  }
 });
 
 // AI Assistant endpoint: Analyze Quality of Lead
@@ -557,17 +603,6 @@ app.all("/api/gemini/analyze", async (req, res) => {
   const lead = req.body?.lead;
   if (!lead) {
     return res.status(200).json({ success: false, error: "Lead data is required" });
-  }
-
-  if (!isGeminiConfigured()) {
-    const score = Math.floor(Math.random() * 30) + 65;
-    return res.json({
-      success: true,
-      mode: "simulation",
-      analysis: `### Analisis Kualitas Lead (Simulasi AI)\n- **Nama Prospek**: ${lead.nama}\n- **Pekerjaan**: ${lead.pekerjaan || "Tidak Diketahui"}\n- **Domisili**: ${lead.domisili || "Tidak Diketahui"}\n- **Pekerjaan & Daya Beli**: Pekerjaan sebagai *${lead.pekerjaan}* di kota *${lead.domisili}* menunjukkan estimasi kelas ekonomi menengah ke atas. Sangat potensial untuk unit di proyek *${lead.namaProyek}*.\n- **Metode Pembayaran**: Penggunaan opsi *${lead.pembayaran || "KPR"}* mengindikasikan kelayakan finansial yang terukur.\n- **Kualitas Lead**: **Hot Lead (Skor: ${score}/100)**. Kontak WhatsApp (${lead.nomorWa}) valid dan memiliki tingkat ketertarikan tinggi.`,
-      score,
-      recommendation: "Hubungi kembali dalam 12 jam untuk menawarkan opsi survei langsung di lokasi.",
-    });
   }
 
   const prompt = `Lakukan analisis kualitas dan potensi closing dari lead properti berikut khusus untuk industri properti di Indonesia:
@@ -584,27 +619,22 @@ Catatan Tambahan: ${lead.catatan || "Tidak ada catatan"}
 Berikan output dalam teks Markdown Bahasa Indonesia yang profesional:
 1. Profiling Ekonomi & Kelayakan Finansial Berdasarkan Kombinasi Domisili, Pekerjaan, dan Metode Pembayaran.
 2. Tingkat Minat & Minat Proyek.
-3. Estimasi Skor Kualitas Lead (0-100) dan predikat (Cold, Warm, Hot).
-4. Berikan output JSON dengan format teratur di akhir atau teks Markdown yang komprehensif.`;
+3. Estimasi Skor Kualitas Lead (0-100) dan predikat (Cold, Warm, Hot).`;
 
-  const result = await executeGeminiRequest("lead-analysis", async (ai, model) => {
-    const response = await ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        systemInstruction: "Anda adalah Product Architect & Property Sales Coach Assistant ahli di bidang Real Estate Indonesia. Berikan analisis dengan bahasa Indonesia yang membimbing, profesional, dan tajam.",
-      },
-    });
-    return response.text || "";
+  const result = await aiRouter.executeTask({
+    prompt,
+    systemInstruction: "Anda adalah Product Architect & Property Sales Coach Assistant ahli di bidang Real Estate Indonesia. Berikan analisis dengan bahasa Indonesia yang membimbing, profesional, dan tajam.",
+    taskType: "lead-analysis",
   });
 
-  if (result.success && result.data) {
-    const text = result.data;
+  if (result.ok && result.content) {
+    const text = result.content;
     const matches = text.match(/score.*?(\d+)|skor.*?(\d+)/i);
     const score = matches ? parseInt(matches[1] || matches[2]) : 80;
     return res.json({
       success: true,
-      mode: "live",
+      mode: result.fallbackUsed ? "fallback" : "live",
+      provider: result.provider,
       analysis: text,
       score: score || 80,
     });
@@ -612,8 +642,9 @@ Berikan output dalam teks Markdown Bahasa Indonesia yang profesional:
 
   return res.json({
     success: false,
+    provider: result.provider,
     status: result.status,
-    error: result.error || "Gagal melakukan analisis lead.",
+    error: result.message || "Gagal melakukan analisis lead.",
   });
 });
 
@@ -626,23 +657,12 @@ app.all("/api/gemini/whatsapp", async (req, res) => {
   }
 
   const stages = stage || "Follow Up Pertama";
-
-  if (!isGeminiConfigured()) {
-    const message = `Halo Bpk/Ibu *${lead.nama}*, apa kabar? 😊\n\nPerkenankan saya, Sales dari *${lead.namaProyek}*. Terima kasih telah tertarik dengan produk hunian tipe *${lead.typeMinat || "Standard"}* kami. \n\nBerdasarkan preferensi Bpk/Ibu, tipe ini memiliki cicilan KPR yang sangat fleksibel dengan metode *${lead.pembayaran || "KPR/Tunai"}*. Kebetulan minggu ini kami sedang mengadakan promo khusus free biaya surat-surat dan subsidi DP!\n\nApakah ada waktu senggang di hari Sabtu atau Minggu besok untuk kami undang berkunjung ke show unit kami di lokasi? Kami siap menyambut kehadiran Bpk/Ibu.\n\nSalam hangat,\nTeam Sales *${lead.namaProyek}*`;
-
-    return res.json({
-      success: true,
-      mode: "simulation",
-      message,
-    });
-  }
-
   const prompt = `Generasikan contoh pesan follow up WhatsApp personal, profesional dan persuasif menggunakan Bahasa Indonesia yang ramah, santun, dan modern (menggunakan emoji sewajarnya) untuk produk properti berikut:
 Nama Prospek: ${lead.nama}
 Nama Proyek Properti: ${lead.namaProyek}
 Tipe Proyek/Unit yang diminati: ${lead.typeMinat}
 Skema Pembayaran yang diminati: ${lead.pembayaran}
-Tahapan Follow Up Saat Ini: Tahap ${stages} (bisa berkisar dari perkenalan awal, follow up setelah 3 hari, undangan survey lokasi, promo booking fee, atau negosiasi akad)
+Tahapan Follow Up Saat Ini: Tahap ${stages}
 
 Instruksi Tambahan:
 - Sebut nama prospek dengan Bpk/Ibu yang sopan.
@@ -650,29 +670,26 @@ Instruksi Tambahan:
 - Berikan Call-to-Action (CTA) yang spesifik untuk mengajak berdiskusi atau survey show unit.
 - Output hanya pesan WhatsApp yang siap dicopy tanpa teks tambahan.`;
 
-  const result = await executeGeminiRequest("whatsapp-followup", async (ai, model) => {
-    const response = await ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        systemInstruction: "Anda adalah Copywriter Sales Properti yang sangat handal di Indonesia. Tuliskan pesan WhatsApp yang natural, tidak kaku, dan berkonversi tinggi.",
-      },
-    });
-    return response.text ? response.text.trim() : "";
+  const result = await aiRouter.executeTask({
+    prompt,
+    systemInstruction: "Anda adalah Copywriter Sales Properti yang sangat handal di Indonesia. Tuliskan pesan WhatsApp yang natural, tidak kaku, dan berkonversi tinggi.",
+    taskType: "whatsapp",
   });
 
-  if (result.success && result.data) {
+  if (result.ok && result.content) {
     return res.json({
       success: true,
-      mode: "live",
-      message: result.data,
+      mode: result.fallbackUsed ? "fallback" : "live",
+      provider: result.provider,
+      message: result.content,
     });
   }
 
   return res.json({
     success: false,
+    provider: result.provider,
     status: result.status,
-    error: result.error || "Gagal membuat pesan WhatsApp.",
+    error: result.message || "Gagal membuat pesan WhatsApp.",
   });
 });
 
@@ -682,16 +699,6 @@ app.all("/api/gemini/predict", async (req, res) => {
   const lead = req.body?.lead;
   if (!lead) {
     return res.status(200).json({ success: false, error: "Lead data is required" });
-  }
-
-  if (!isGeminiConfigured()) {
-    const randomPercent = Math.floor(Math.random() * 25) + 60;
-    return res.json({
-      success: true,
-      mode: "simulation",
-      probability: randomPercent,
-      prediction: `### Analisis Peluang Closing: ${randomPercent}% (Simulasi AI)\n\n**Faktor Pendukung:**\n1. Prospek bekerja sebagai *${lead.pekerjaan}*, yang merupakan profil berpenghasilan stabil untuk pembelian properti.\n2. Domisili dekat dengan proyek properti (*${lead.domisili}* ke *${lead.namaProyek}*).\n3. Memilih pembayaran *${lead.pembayaran}*.\n\n**Tantangan / Kendala Terdeteksi:**\n1. Negosiasi cicilan awal atau penyetujuan berkas KPR.\n\n**Langkah Strategis Rekomendasi:**\n- Segera agendakan **Kunjungan Show Unit** jika belum pernah dilakukan.`,
-    });
   }
 
   const prompt = `Berikan prediksi peluang closing (dalam persen %) dan rekomendasi tindakan strategis terbaik untuk lead properti berikut:
@@ -707,27 +714,23 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
 1. Estimasi persentase peluang closing (0-100%).
 2. Faktor-faktor utama yang mendukung closing (finansial, lokasi, minat).
 3. Hambatan utama yang harus diantisipasi.
-4. Rekomendasi langkah taktis operasional selanjutnya yang bisa langsung dieksekusi sales untuk membujuknya closing hari ini/minggu ini.`;
+4. Rekomendasi langkah taktis operasional selanjutnya.`;
 
-  const result = await executeGeminiRequest("predict-closing", async (ai, model) => {
-    const response = await ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        systemInstruction: "Anda adalah Konsultan Bisnis & Direktur Penjualan Properti Indonesia. Beri masukan strategis yang tajam, realistis, dan berorientasi pada pencapaian target closing.",
-      },
-    });
-    return response.text || "";
+  const result = await aiRouter.executeTask({
+    prompt,
+    systemInstruction: "Anda adalah Konsultan Bisnis & Direktur Penjualan Properti Indonesia. Beri masukan strategis yang tajam, realistis, dan berorientasi pada pencapaian target closing.",
+    taskType: "predict",
   });
 
-  if (result.success && result.data) {
-    const text = result.data;
+  if (result.ok && result.content) {
+    const text = result.content;
     const probabilityMatch = text.match(/(\d+)\s*%/);
     const probability = probabilityMatch ? parseInt(probabilityMatch[1]) : 75;
 
     return res.json({
       success: true,
-      mode: "live",
+      mode: result.fallbackUsed ? "fallback" : "live",
+      provider: result.provider,
       probability,
       prediction: text,
     });
@@ -735,59 +738,48 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
 
   return res.json({
     success: false,
+    provider: result.provider,
     status: result.status,
-    error: result.error || "Gagal memprediksi peluang closing.",
+    error: result.message || "Gagal memprediksi peluang closing.",
   });
 });
 
 // AI Assistant endpoint: General chat/question query
 app.all("/api/gemini/general", async (req, res) => {
   if (req.method === "OPTIONS") return res.sendStatus(200);
-  const { prompt = "Tes koneksi API Key Google Gemini", crmContext } = req.body || {};
+  const { prompt = "Tes koneksi AI Gateway", crmContext } = req.body || {};
 
-  const contextHeader = crmContext
-    ? `\n\n--- [DATA PERFORMA REAL-TIME BEST PROPERTY CRM] ---\n${typeof crmContext === 'string' ? crmContext : JSON.stringify(crmContext, null, 2)}\n----------------------------------------------------\n`
-    : "";
+  const systemInstruction =
+    "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan terintegrasi langsung dengan database sistem BEST Property CRM. Anda memiliki akses ke data statistik real-time leads (Cold, Warm, Hot, Survey, Booking, Closing), performa harian/mingguan/bulanan, serta data proyek. Jawablah pertanyaan user secara terstruktur, ringkas, profesional, menggunakan data angka spesifik yang diberikan dalam konteks jika relevan, dan berikan insight bisnis penjualan properti yang tajam.";
 
-  if (!isGeminiConfigured()) {
-    let simulatedText = `### Tanggapan Asisten AI (Simulasi Offline)\n\nAsisten AI saat ini sedang berjalan dalam **Mode Simulasi** (GEMINI_API_KEY belum dikonfigurasi di server environment).\n\n**Pertanyaan Anda:** *"${prompt}"*\n\n`;
-    if (crmContext) {
-      simulatedText += `**Ringkasan Data Terintegrasi CRM Real-time:**\n${typeof crmContext === 'string' ? crmContext : JSON.stringify(crmContext, null, 2)}\n\n`;
-    }
-    simulatedText += `**Analisis Performa & Rekomendasi:**\n1. **Fokus Konversi Hot Lead & Survey**: Prioritaskan tindak lanjut pada lead di tahap Survey & Hot Leads untuk mempercepat pencapaian target Booking/Closing bulan ini.\n2. **Optimalisasi Warm Leads**: Warm leads yang belum dijadwalkan survey perlu dikirimi penawaran promo/diskon terbatas atau simulasi KPR.\n3. **Re-engagement Cold Leads**: Lakukan sapaan berkala lewat WhatsApp Blast untuk mengaktifkan kembali minat calon pembeli.\n\n*Tip: Tambahkan GEMINI_API_KEY pada Cloud Run Environment / Secret.*`;
-
-    return res.json({
-      success: true,
-      mode: "simulation",
-      text: simulatedText,
-    });
-  }
-
-  const fullPrompt = contextHeader ? `${contextHeader}\nPertanyaan/Instruksi User:\n${prompt}` : prompt;
-
-  const result = await executeGeminiRequest("ai-assistant-general", async (ai, model) => {
-    const response = await ai.models.generateContent({
-      model,
-      contents: fullPrompt,
-      config: {
-        systemInstruction: "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan terintegrasi langsung dengan database sistem BEST Property CRM. Anda memiliki akses ke data statistik real-time leads (Cold, Warm, Hot, Survey, Booking, Closing), performa harian/mingguan/bulanan, serta data proyek. Jawablah pertanyaan user secara terstruktur, ringkas, profesional, menggunakan data angka spesifik yang diberikan dalam konteks jika relevan, dan berikan insight bisnis penjualan properti yang tajam.",
-      },
-    });
-    return response.text || "Tidak ada tanggapan dari AI.";
+  const result = await aiRouter.executeTask({
+    prompt,
+    systemInstruction,
+    crmContext,
+    taskType: "general",
   });
 
-  if (result.success && result.data) {
+  if (result.ok && result.content) {
     return res.json({
       success: true,
-      mode: "live",
-      text: result.data,
+      mode: result.fallbackUsed ? "fallback" : "live",
+      provider: result.provider,
+      model: result.model,
+      text: result.content,
+      fallbackUsed: result.fallbackUsed,
+      primaryFailure: result.primaryFailure,
+      requestId: result.requestId,
+      latencyMs: result.latencyMs,
     });
   }
 
   return res.json({
     success: false,
+    provider: result.provider,
     status: result.status,
-    error: result.error || "Gagal memproses pertanyaan AI.",
+    code: result.code || 500,
+    error: result.message || "Gagal memproses pertanyaan AI.",
+    requestId: result.requestId,
   });
 });
 
