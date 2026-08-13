@@ -66,7 +66,7 @@ export const initialDocumentTemplates: DocumentTemplate[] = [
       <div class="col-span-3 font-semibold">Untuk Pembayaran</div>
       <div class="col-span-9">
         : Uang Tanda Jadi pembelian 1 unit [ {{is_rumah}} ] Rumah [ {{is_ruko}} ] Ruko 
-        Blok <span class="font-bold underline">{{unit_blok}}</span>, di Cluster <span class="font-bold underline">{{nama_cluster}}</span>
+        <span class="font-bold underline">{{unit_blok}}</span>, di Cluster <span class="font-bold underline">{{nama_cluster}}</span>
       </div>
     </div>
 
@@ -181,7 +181,7 @@ export const initialDocumentTemplates: DocumentTemplate[] = [
       <div class="col-span-9 border-b border-slate-300 pb-0.5">
         : <span class="font-semibold">{{untuk_pembayaran}}</span> untuk 1 (satu) unit bangunan [ {{is_rumah}} ] Rumah Tinggal [ {{is_ruko}} ] Ruko 
         di Komplek <span class="font-bold">{{nama_komplek}}</span> Cluster <span class="font-bold">{{nama_cluster}}</span> 
-        Blok - No Kavling <span class="font-bold underline">{{unit_blok}}</span>, Kota {{kota_proyek}}
+        <span class="font-bold underline">{{unit_blok}}</span>, Kota {{kota_proyek}}
       </div>
     </div>
 
@@ -299,7 +299,7 @@ export const initialDocumentTemplates: DocumentTemplate[] = [
     <div class="border border-slate-300 p-2.5 rounded">
       <p class="mb-1">
         Dengan ini menyatakan memesan 1 (satu) unit [ {{is_rumah}} ] Rumah Tinggal [ {{is_ruko}} ] Ruko 
-        Blok <span class="font-bold underline">{{unit_blok}}</span> di Cluster <span class="font-bold">{{nama_cluster}}</span>, Desa Tanimulya, Kec. Ngamprah, KBB.
+        <span class="font-bold underline">{{unit_blok}}</span> di Cluster <span class="font-bold">{{nama_cluster}}</span>, Desa Tanimulya, Kec. Ngamprah, KBB.
       </p>
       <div class="grid grid-cols-2 gap-4 text-[11px] mt-2 bg-slate-100 p-2 rounded">
         <div><span class="font-semibold">Type/Luas Bangunan :</span> <span class="font-bold">{{type_luas_bangunan}} m2</span></div>

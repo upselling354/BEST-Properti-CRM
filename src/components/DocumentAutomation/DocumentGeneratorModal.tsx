@@ -680,7 +680,7 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
               {/* Rendered Canvas Preview */}
               <div className="bg-slate-200 dark:bg-slate-950 p-4 sm:p-8 rounded-2xl overflow-x-auto max-h-[600px]">
                 <div
-                  className="bg-white text-slate-900 shadow-2xl rounded-sm mx-auto transition-all"
+                  className="printable-document bg-white text-slate-900 shadow-2xl rounded-sm mx-auto transition-all"
                   dangerouslySetInnerHTML={{ __html: renderedPreviewHtml }}
                 />
               </div>

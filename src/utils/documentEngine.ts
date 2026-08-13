@@ -9,15 +9,19 @@ import { terbilang, formatRupiah, getRomanMonth } from "./terbilang";
 export function generateDocNumber(template: DocumentTemplate, existingCount: number): string {
   const now = new Date();
   const year = now.getFullYear().toString();
+  const yearShort = year.substring(2);
   const month = (now.getMonth() + 1).toString().padStart(2, "0");
   const romanMonth = getRomanMonth(now.getMonth());
   const seq = (existingCount + 1).toString().padStart(3, "0");
+  const seq2 = (existingCount + 1).toString().padStart(2, "0");
   const seq4 = (existingCount + 1).toString().padStart(4, "0");
 
   let result = template.autoNumberFormat || "{000}/ DOC / {YYYY}";
-  result = result.replace("{000}", seq);
   result = result.replace("{0000}", seq4);
+  result = result.replace("{000}", seq);
+  result = result.replace("{00}", seq2);
   result = result.replace("{YYYY}", year);
+  result = result.replace("{YY}", yearShort);
   result = result.replace("{MM}", month);
   result = result.replace("{ROMAN_MONTH}", romanMonth);
 

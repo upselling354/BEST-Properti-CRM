@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { X, Printer, Download, Share2, CheckCircle, ShieldCheck, Lock, Clock, UserCheck, AlertTriangle, FileText, Send } from "lucide-react";
 import { GeneratedDocument } from "../../types/document";
 import { formatRupiah } from "../../utils/terbilang";
+import { initialDocumentTemplates } from "../../data/documentTemplates";
+import { buildPlaceholderMapFromLead, renderDocumentContent } from "../../utils/documentEngine";
 
 interface DocumentDetailModalProps {
   isOpen: boolean;
@@ -84,6 +86,22 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
     );
     window.open(`https://wa.me/${document.leadPhone.replace(/\D/g, "")}?text=${text}`, "_blank");
   };
+
+  // Compute effective rendered HTML (fallback if document.renderedContentHtml is empty)
+  const template = initialDocumentTemplates.find((t) => t.id === document.templateId || t.code === document.templateCode);
+  const fallbackValues = buildPlaceholderMapFromLead(
+    { nama: document.leadName, nomorWa: document.leadPhone, status: "Booking" } as any,
+    undefined,
+    {
+      no_dokumen: document.docNumber,
+      unit_blok: document.unitBlock,
+      amount: document.amount,
+      uang_jumlah_rp: formatRupiah(document.amount).replace("Rp", "").trim(),
+      harga_setelah_diskon: formatRupiah(document.amount).replace("Rp", "").trim(),
+      ...document.placeholderValues
+    }
+  );
+  const docContentHtml = document.renderedContentHtml || (template ? renderDocumentContent(template.defaultContentHtml, fallbackValues) : "");
 
   return (
     <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto animate-fade-in">
@@ -178,8 +196,8 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
             <div className="space-y-4">
               <div className="bg-slate-200 dark:bg-slate-950 p-4 sm:p-8 rounded-2xl overflow-x-auto">
                 <div
-                  className="bg-white text-slate-900 shadow-xl rounded-sm mx-auto"
-                  dangerouslySetInnerHTML={{ __html: document.renderedContentHtml }}
+                  className="printable-document bg-white text-slate-900 shadow-xl rounded-sm mx-auto"
+                  dangerouslySetInnerHTML={{ __html: docContentHtml }}
                 />
               </div>
             </div>
