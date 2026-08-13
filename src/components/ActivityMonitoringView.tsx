@@ -90,8 +90,13 @@ export const ActivityMonitoringView: React.FC = () => {
     leadsCanvas: 0,
   });
 
-  // Success state for toast/alerts
+  // Success state & Undo for toast/alerts
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
+  const [undoState, setUndoState] = useState<{
+    previousFormData: typeof formData;
+    message: string;
+  } | null>(null);
+  const [showMonthlyAccumulation, setShowMonthlyAccumulation] = useState(false);
 
   // Load existing activity record for selected sales + date if any
   useEffect(() => {
@@ -131,28 +136,64 @@ export const ActivityMonitoringView: React.FC = () => {
     }
   }, [selectedSales, selectedDate, activities]);
 
-  // Handle direct changes of numbers
+  // One-Tap Activity Update + Immediate Auto-Save to Firestore
+  const applyActivityUpdate = (updatedData: typeof formData, logMessage?: string) => {
+    setUndoState({
+      previousFormData: formData,
+      message: logMessage || "Aktivitas tersimpan",
+    });
+    setFormData(updatedData);
+    addActivity({
+      salesId: selectedSales,
+      tanggal: selectedDate,
+      ...updatedData,
+    });
+    setSaveStatus(logMessage || "Aktivitas tersimpan otomatis");
+  };
+
+  const handleUndo = () => {
+    if (undoState) {
+      setFormData(undoState.previousFormData);
+      addActivity({
+        salesId: selectedSales,
+        tanggal: selectedDate,
+        ...undoState.previousFormData,
+      });
+      setSaveStatus("Perubahan dibatalkan (Undo berhasil)");
+      setUndoState(null);
+      setTimeout(() => setSaveStatus(null), 3000);
+    }
+  };
+
+  const handleQuickAdd = (field: keyof typeof formData, increment: number, fieldLabel: string) => {
+    const currentVal = formData[field] || 0;
+    const nextVal = Math.max(0, currentVal + increment);
+    const updatedData = { ...formData, [field]: nextVal };
+    const sign = increment >= 0 ? `+${increment}` : `${increment}`;
+    applyActivityUpdate(updatedData, `✓ ${fieldLabel} ${sign} (${nextVal})`);
+  };
+
+  const handleSetTargetAchieved = (field: keyof typeof formData, fieldLabel: string) => {
+    const targetVal = dailyTargets[field] || 1;
+    const isAlreadyAchieved = formData[field] >= targetVal;
+    const nextVal = isAlreadyAchieved ? 0 : targetVal;
+    const updatedData = { ...formData, [field]: nextVal };
+    applyActivityUpdate(
+      updatedData,
+      isAlreadyAchieved ? `↺ ${fieldLabel} di-reset` : `🎉 ${fieldLabel} Target Selesai (${nextVal})`
+    );
+  };
+
+  // Handle direct changes of numbers (with Auto-Save)
   const handleValueChange = (field: keyof typeof formData, val: number) => {
-    setFormData((prev) => ({ ...prev, [field]: Math.max(0, val) }));
+    const nextVal = Math.max(0, val);
+    const updatedData = { ...formData, [field]: nextVal };
+    applyActivityUpdate(updatedData, `✓ ${String(field)} diperbarui (${nextVal})`);
   };
 
-  // Quick preset loader via dropdown or click (Checklist system)
-  const applyPresetPercentage = (field: keyof typeof formData, percent: number) => {
-    const targetVal = dailyTargets[field] || 10;
-    const computed = Math.round((targetVal * percent) / 100);
-    handleValueChange(field, computed);
-  };
-
-  // Toggle checklist completed (Sets to target value or resets to 0)
-  const toggleMetricCheckbox = (field: keyof typeof formData) => {
-    const targetVal = dailyTargets[field];
-    const isCurrentlyAchieved = formData[field] >= targetVal;
-    handleValueChange(field, isCurrentlyAchieved ? 0 : targetVal);
-  };
-
-  // 1. One-click fill all targets
+  // 1. One-click fill all targets (Auto-Save)
   const handleFillAllTargets = () => {
-    setFormData({
+    const nextData = {
       kontenHarian: dailyTargets.kontenHarian || 0,
       listingAktif: dailyTargets.listingAktif || 0,
       hunterIg: dailyTargets.hunterIg || 0,
@@ -165,12 +206,11 @@ export const ActivityMonitoringView: React.FC = () => {
       liveTiktok: dailyTargets.liveTiktok || 0,
       lokasiCanvas: dailyTargets.lokasiCanvas || 0,
       leadsCanvas: dailyTargets.leadsCanvas || 0,
-    });
-    setSaveStatus("Semua target harian berhasil diisi lunas!");
-    setTimeout(() => setSaveStatus(null), 3000);
+    };
+    applyActivityUpdate(nextData, "🎉 Semua target harian diselesaikan (Lunas Target)!");
   };
 
-  // 2. Copy yesterday's activity report
+  // 2. Copy yesterday's activity report (Auto-Save)
   const handleCopyYesterdayActivity = () => {
     const beforeRecords = activities
       .filter((a) => a.salesId === selectedSales && a.tanggal < selectedDate)
@@ -178,7 +218,7 @@ export const ActivityMonitoringView: React.FC = () => {
 
     if (beforeRecords.length > 0) {
       const lastRecord = beforeRecords[0];
-      setFormData({
+      const nextData = {
         kontenHarian: lastRecord.kontenHarian || 0,
         listingAktif: lastRecord.listingAktif || 0,
         hunterIg: lastRecord.hunterIg || 0,
@@ -191,18 +231,17 @@ export const ActivityMonitoringView: React.FC = () => {
         liveTiktok: lastRecord.liveTiktok || 0,
         lokasiCanvas: lastRecord.lokasiCanvas || 0,
         leadsCanvas: lastRecord.leadsCanvas || 0,
-      });
-      setSaveStatus("Berhasil menyalin aktivitas dari tanggal " + lastRecord.tanggal);
-      setTimeout(() => setSaveStatus(null), 3000);
+      };
+      applyActivityUpdate(nextData, `📋 Disalin dari tanggal ${lastRecord.tanggal}`);
     } else {
       setSaveStatus("Tidak ditemukan laporan aktivitas sebelumnya untuk tim sales ini.");
       setTimeout(() => setSaveStatus(null), 3000);
     }
   };
 
-  // 3. Reset all fields
+  // 3. Reset all fields (Auto-Save)
   const handleResetAllFields = () => {
-    setFormData({
+    const nextData = {
       kontenHarian: 0,
       listingAktif: 0,
       hunterIg: 0,
@@ -215,9 +254,141 @@ export const ActivityMonitoringView: React.FC = () => {
       liveTiktok: 0,
       lokasiCanvas: 0,
       leadsCanvas: 0,
-    });
-    setSaveStatus("Semua data checklist dikosongkan.");
-    setTimeout(() => setSaveStatus(null), 3000);
+    };
+    applyActivityUpdate(nextData, "🧹 Semua angka aktivitas di-reset ke 0");
+  };
+
+  // Render clean, One-Tap Activity Card
+  const renderActivityCard = (
+    field: keyof typeof formData,
+    title: string,
+    unit: string,
+    icon: React.ReactNode,
+    smartPresets: number[],
+    accentColor: "blue" | "pink" | "cyan" | "orange" | "indigo" | "amber"
+  ) => {
+    const currentVal = formData[field] || 0;
+    const targetVal = dailyTargets[field] || 1;
+    const sisa = Math.max(0, targetVal - currentVal);
+    const isAchieved = currentVal >= targetVal;
+    const percent = Math.min(100, Math.round((currentVal / targetVal) * 100));
+
+    const colorMap = {
+      blue: {
+        border: isAchieved ? "border-emerald-500/40" : percent >= 50 ? "border-amber-500/30" : "border-blue-500/20",
+        badge: isAchieved ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-extrabold" : percent >= 50 ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+        btn: "bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/50 border-blue-200 dark:border-blue-800",
+      },
+      pink: {
+        border: isAchieved ? "border-emerald-500/40" : percent >= 50 ? "border-amber-500/30" : "border-pink-500/20",
+        badge: isAchieved ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-extrabold" : percent >= 50 ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-pink-500/15 text-pink-600 dark:text-pink-400",
+        btn: "bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-400 hover:bg-pink-100 dark:hover:bg-pink-900/50 border-pink-200 dark:border-pink-800",
+      },
+      cyan: {
+        border: isAchieved ? "border-emerald-500/40" : percent >= 50 ? "border-amber-500/30" : "border-cyan-500/20",
+        badge: isAchieved ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-extrabold" : percent >= 50 ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-cyan-500/15 text-cyan-600 dark:text-cyan-400",
+        btn: "bg-cyan-50 dark:bg-cyan-950/40 text-cyan-600 dark:text-cyan-400 hover:bg-cyan-100 dark:hover:bg-cyan-900/50 border-cyan-200 dark:border-cyan-800",
+      },
+      orange: {
+        border: isAchieved ? "border-emerald-500/40" : percent >= 50 ? "border-amber-500/30" : "border-orange-500/20",
+        badge: isAchieved ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-extrabold" : percent >= 50 ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-orange-500/15 text-orange-600 dark:text-orange-400",
+        btn: "bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-400 hover:bg-orange-100 dark:hover:bg-orange-900/50 border-orange-200 dark:border-orange-800",
+      },
+      indigo: {
+        border: isAchieved ? "border-emerald-500/40" : percent >= 50 ? "border-amber-500/30" : "border-indigo-500/20",
+        badge: isAchieved ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-extrabold" : percent >= 50 ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
+        btn: "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 border-indigo-200 dark:border-indigo-800",
+      },
+      amber: {
+        border: isAchieved ? "border-emerald-500/40" : percent >= 50 ? "border-amber-500/30" : "border-amber-500/20",
+        badge: isAchieved ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-extrabold" : percent >= 50 ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+        btn: "bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 border-amber-200 dark:border-amber-800",
+      },
+    }[accentColor];
+
+    return (
+      <div className={`p-4 rounded-xl border ${colorMap.border} bg-white dark:bg-slate-950/40 shadow-xs hover:shadow-sm transition-all flex flex-col justify-between space-y-3`}>
+        {/* Card Top Row */}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            {icon}
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-200">{title}</span>
+          </div>
+          <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${colorMap.badge}`}>
+            {isAchieved ? "✓ Target Selesai" : `Sisa ${sisa} ${unit}`}
+          </span>
+        </div>
+
+        {/* Big Counter & Goal Progress Bar */}
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between">
+            <div className="flex items-baseline gap-1">
+              <span className="text-2xl font-black font-mono text-slate-900 dark:text-slate-100">{currentVal}</span>
+              <span className="text-xs font-bold text-slate-400 font-mono">/ {targetVal} {unit}</span>
+            </div>
+            <span className={`text-xs font-mono font-extrabold ${isAchieved ? "text-emerald-500" : percent >= 50 ? "text-amber-500" : "text-rose-500"}`}>
+              {percent}%
+            </span>
+          </div>
+
+          <div className="w-full bg-slate-100 dark:bg-slate-800 h-2 rounded-full overflow-hidden p-0.5">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${isAchieved ? "bg-emerald-500" : percent >= 50 ? "bg-amber-500" : "bg-rose-500"}`}
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Quick One-Tap Actions */}
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-850/60 flex items-center justify-between gap-1.5 flex-wrap">
+          {/* Stepper controls */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => handleQuickAdd(field, -1, title)}
+              className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-mono font-bold hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-95 flex items-center justify-center cursor-pointer"
+              title="Kurangi -1"
+            >
+              -1
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuickAdd(field, 1, title)}
+              className="w-7 h-7 rounded-lg bg-slate-800 dark:bg-slate-700 text-white text-xs font-mono font-bold hover:bg-slate-700 active:scale-95 flex items-center justify-center cursor-pointer shadow-xs"
+              title="Tambah +1"
+            >
+              +1
+            </button>
+          </div>
+
+          {/* Quick Increment Presets */}
+          <div className="flex items-center gap-1 flex-wrap">
+            {smartPresets.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => handleQuickAdd(field, preset, title)}
+                className={`px-2 py-1 rounded-lg text-[10px] font-mono font-black border transition-all active:scale-95 cursor-pointer ${colorMap.btn}`}
+              >
+                +{preset}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => handleSetTargetAchieved(field, title)}
+              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all active:scale-95 cursor-pointer ${
+                isAchieved
+                  ? "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 hover:bg-slate-200"
+                  : "bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-700"
+              }`}
+            >
+              {isAchieved ? "Reset" : "✓ Selesai"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   const [localTargets, setLocalTargets] = useState({
@@ -438,9 +609,20 @@ export const ActivityMonitoringView: React.FC = () => {
       </div>
 
       {saveStatus && (
-        <div className="p-3 bg-emerald-100 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 rounded-xl border border-emerald-200 dark:border-emerald-800 text-xs font-bold flex items-center gap-2 animate-fade-in shadow-sm">
-          <CheckCircle className="w-4 h-4 text-emerald-500" />
-          {saveStatus}
+        <div className="p-3 bg-emerald-900 text-emerald-100 dark:bg-emerald-950 dark:text-emerald-200 rounded-xl border border-emerald-700 dark:border-emerald-800 text-xs font-bold flex items-center justify-between gap-3 animate-fade-in shadow-xl sticky top-4 z-50">
+          <div className="flex items-center gap-2">
+            <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{saveStatus}</span>
+          </div>
+          {undoState && (
+            <button
+              type="button"
+              onClick={handleUndo}
+              className="px-3 py-1 bg-emerald-800 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer transition-all active:scale-95 shrink-0 shadow-xs border border-emerald-600"
+            >
+              Urungkan (Undo)
+            </button>
+          )}
         </div>
       )}
 
@@ -690,454 +872,178 @@ export const ActivityMonitoringView: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              
-              {/* Core 1: WhatsApp Blast */}
-              <div className="p-3.5 rounded-xl border border-slate-150 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 hover:border-slate-300 dark:hover:border-slate-700 transition-all">
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <MessageSquare className="w-3.5 h-3.5 text-blue-500" />
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">WhatsApp Blast</span>
-                  </div>
-                  <span className="text-[10px] bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.2 rounded font-mono font-bold">Target: {dailyTargets.waBlast}</span>
-                </div>
-                
-                {/* Simplified choice checklist & dropdown selector */}
-                <div className="flex items-center gap-2 mt-2">
-                  <select
-                    value=""
-                    onChange={(e) => applyPresetPercentage("waBlast", parseInt(e.target.value))}
-                    className="flex-1 px-2 py-1.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-850 text-slate-700 dark:text-slate-300 focus:outline-none"
-                  >
-                    <option value="" disabled>Pilih Level Pencapaian...</option>
-                    <option value="0">0% (Belum Kirim)</option>
-                    <option value="25">25% (25 Pesan)</option>
-                    <option value="50">50% (50 Pesan)</option>
-                    <option value="100">100% (Capai Target! 🎉)</option>
-                    <option value="150">150% (Super 150 Pesan)</option>
-                  </select>
+              {/* Card 1: WhatsApp Blast */}
+              {renderActivityCard(
+                "waBlast",
+                "WhatsApp Blast",
+                "Pesan",
+                <MessageSquare className="w-4 h-4 text-blue-500" />,
+                [10, 25, 50],
+                "blue"
+              )}
 
-                  <button
-                    type="button"
-                    onClick={() => toggleMetricCheckbox("waBlast")}
-                    className={`px-2 py-1.5 rounded text-[10px] font-bold transition-all whitespace-nowrap cursor-pointer ${
-                      formData.waBlast >= dailyTargets.waBlast
-                        ? "bg-emerald-500 text-white"
-                        : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                    }`}
-                  >
-                    {formData.waBlast >= dailyTargets.waBlast ? "✓ Lunas" : "Set Target"}
-                  </button>
-                </div>
+              {/* Card 2: Hunter Instagram */}
+              {renderActivityCard(
+                "hunterIg",
+                "Hunter Instagram (DM/Tanya)",
+                "Prospek",
+                <Instagram className="w-4 h-4 text-pink-500" />,
+                [1, 3, 5],
+                "pink"
+              )}
 
-                {/* Hand adjustment clicker */}
-                <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-200/50 dark:border-slate-800/30">
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast - 10)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">-10</button>
-                    <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast - 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">-1</button>
-                  </div>
-                  <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{formData.waBlast} <span className="text-[10px] font-normal text-slate-400">Pesan</span></span>
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast + 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+1</button>
-                    <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast + 10)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+10</button>
-                  </div>
-                </div>
+              {/* Card 3: Hunter TikTok */}
+              {renderActivityCard(
+                "hunterTiktok",
+                "Hunter TikTok (Komentar/Inbox)",
+                "Prospek",
+                <Activity className="w-4 h-4 text-cyan-500" />,
+                [1, 3, 5],
+                "cyan"
+              )}
 
-                {/* FEATURE 2: Quick Add Presets Row */}
-                <div className="flex items-center gap-1.5 mt-2 justify-center border-t border-slate-100 dark:border-slate-850/40 pt-2">
-                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider font-mono mr-1">Tap Cepat:</span>
-                  <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast + 10)} className="px-2 py-0.5 rounded text-[9px] font-black bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-all cursor-pointer">+10</button>
-                  <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast + 25)} className="px-2 py-0.5 rounded text-[9px] font-black bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-all cursor-pointer">+25</button>
-                  <button type="button" onClick={() => handleValueChange("waBlast", formData.waBlast + 50)} className="px-2 py-0.5 rounded text-[9px] font-black bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-900/30 transition-all cursor-pointer">+50</button>
-                  <button type="button" onClick={() => applyPresetPercentage("waBlast", 100)} className="px-2 py-0.5 rounded text-[9px] font-black bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all cursor-pointer">Lunas</button>
-                </div>
-              </div>
+              {/* Card 4: Follow Up Database Lama */}
+              {renderActivityCard(
+                "fuDatabaseLama",
+                "FU Database Lama",
+                "Kontak",
+                <History className="w-4 h-4 text-orange-500" />,
+                [1, 5, 10],
+                "orange"
+              )}
 
-              {/* Core 2: SPECIAL CATEGORY - Hunter Instagram */}
-              <div className="p-3.5 rounded-xl border border-pink-500/20 bg-gradient-to-br from-pink-500/5 via-transparent to-transparent hover:border-pink-500/40 transition-all relative overflow-hidden">
-                <div className="absolute top-1 right-1">
-                  <span className="text-[8px] bg-gradient-to-r from-purple-500 to-pink-500 text-white font-bold px-1.5 py-0.2 rounded font-mono uppercase tracking-wider">IG Hunter</span>
-                </div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <Instagram className="w-3.5 h-3.5 text-pink-500" />
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Hunter Instagram (DM/Tanya)</span>
-                  </div>
-                  <span className="text-[10px] bg-pink-100 dark:bg-pink-950/40 text-pink-700 dark:text-pink-400 px-1.5 py-0.2 rounded font-mono font-bold">Target: {dailyTargets.hunterIg}</span>
-                </div>
+              {/* Card 5: Posting Sosmed */}
+              {renderActivityCard(
+                "postingSosmed",
+                "Posting Sosmed (Feed/VT)",
+                "Post",
+                <UserCheck className="w-4 h-4 text-indigo-500" />,
+                [1, 2],
+                "indigo"
+              )}
 
-                {/* Dropdown level systems */}
-                <div className="flex items-center gap-2 mt-2">
-                  <select
-                    value=""
-                    onChange={(e) => applyPresetPercentage("hunterIg", parseInt(e.target.value))}
-                    className="flex-1 px-2 py-1.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-850 text-slate-700 dark:text-slate-300 focus:outline-none"
-                  >
-                    <option value="" disabled>Pilih Level Pencapaian...</option>
-                    <option value="0">0% (Belum Prospek)</option>
-                    <option value="33">33% (5 Prospek)</option>
-                    <option value="66">66% (10 Prospek)</option>
-                    <option value="100">100% (Capai Target! 🎉)</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleMetricCheckbox("hunterIg")}
-                    className={`px-2 py-1.5 rounded text-[10px] font-bold transition-all whitespace-nowrap cursor-pointer ${
-                      formData.hunterIg >= dailyTargets.hunterIg
-                        ? "bg-pink-500 text-white"
-                        : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                    }`}
-                  >
-                    {formData.hunterIg >= dailyTargets.hunterIg ? "✓ Lunas" : "Set Target"}
-                  </button>
-                </div>
-
-                {/* Circular click adjuster */}
-                <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-250 dark:border-slate-800/30">
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg - 5)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">-5</button>
-                    <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg - 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">-1</button>
-                  </div>
-                  <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{formData.hunterIg} <span className="text-[10px] font-normal text-slate-400">Kontat</span></span>
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg + 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+1</button>
-                    <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg + 5)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+5</button>
-                  </div>
-                </div>
-
-                {/* FEATURE 2: Quick Add Presets Row */}
-                <div className="flex items-center gap-1.5 mt-2 justify-center border-t border-slate-100 dark:border-slate-850/40 pt-2">
-                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider font-mono mr-1">Tap Cepat:</span>
-                  <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg + 1)} className="px-2 py-0.5 rounded text-[9px] font-black bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-450 border border-pink-500/10 hover:bg-pink-100 dark:hover:bg-pink-900/35 transition-all cursor-pointer">+1</button>
-                  <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg + 3)} className="px-2 py-0.5 rounded text-[9px] font-black bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-450 border border-pink-500/10 hover:bg-pink-100 dark:hover:bg-pink-900/35 transition-all cursor-pointer">+3</button>
-                  <button type="button" onClick={() => handleValueChange("hunterIg", formData.hunterIg + 5)} className="px-2 py-0.5 rounded text-[9px] font-black bg-pink-50 dark:bg-pink-950/40 text-pink-600 dark:text-pink-450 border border-pink-500/10 hover:bg-pink-100 dark:hover:bg-pink-900/35 transition-all cursor-pointer">+5</button>
-                  <button type="button" onClick={() => applyPresetPercentage("hunterIg", 100)} className="px-2 py-0.5 rounded text-[9px] font-black bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all cursor-pointer">Lunas</button>
-                </div>
-              </div>
-
-              {/* Core 3: SPECIAL CATEGORY - Hunter TikTok */}
-              <div className="p-3.5 rounded-xl border border-indigo-500/20 bg-gradient-to-br from-cyan-500/5 via-transparent to-transparent hover:border-cyan-500/40 transition-all relative overflow-hidden">
-                <div className="absolute top-1 right-1">
-                  <span className="text-[8px] bg-slate-950 text-cyan-400 font-bold px-1.5 py-0.2 rounded font-mono uppercase tracking-wider shadow border border-cyan-500/20">TikTok Hunter</span>
-                </div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <Activity className="w-3.5 h-3.5 text-cyan-500" />
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Hunter TikTok (Komentar/Inbox)</span>
-                  </div>
-                  <span className="text-[10px] bg-cyan-100 dark:bg-cyan-950/40 text-cyan-700 dark:text-cyan-400 px-1.5 py-0.2 rounded font-mono font-bold">Target: {dailyTargets.hunterTiktok}</span>
-                </div>
-
-                {/* Dropdown levels */}
-                <div className="flex items-center gap-2 mt-2">
-                  <select
-                    value=""
-                    onChange={(e) => applyPresetPercentage("hunterTiktok", parseInt(e.target.value))}
-                    className="flex-1 px-2 py-1.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-850 text-slate-700 dark:text-slate-300 focus:outline-none"
-                  >
-                    <option value="" disabled>Pilih Level Pencapaian...</option>
-                    <option value="0">0% (Belum Sourcing)</option>
-                    <option value="30">30% (3 Leads)</option>
-                    <option value="50">50% (5 Leads)</option>
-                    <option value="100">100% (Capai Target! 🎉)</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleMetricCheckbox("hunterTiktok")}
-                    className={`px-2 py-1.5 rounded text-[10px] font-bold transition-all whitespace-nowrap cursor-pointer ${
-                      formData.hunterTiktok >= dailyTargets.hunterTiktok
-                        ? "bg-cyan-500 text-white"
-                        : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                    }`}
-                  >
-                    {formData.hunterTiktok >= dailyTargets.hunterTiktok ? "✓ Lunas" : "Set Target"}
-                  </button>
-                </div>
-
-                {/* Tap adjustments */}
-                <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-250 dark:border-slate-800/30">
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok - 5)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">-5</button>
-                    <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok - 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">-1</button>
-                  </div>
-                  <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{formData.hunterTiktok} <span className="text-[10px] font-normal text-slate-400">Prospek</span></span>
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok + 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+1</button>
-                    <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok + 5)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+5</button>
-                  </div>
-                </div>
-
-                {/* FEATURE 2: Quick Add Presets Row */}
-                <div className="flex items-center gap-1.5 mt-2 justify-center border-t border-slate-100 dark:border-slate-850/40 pt-2">
-                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider font-mono mr-1">Tap Cepat:</span>
-                  <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok + 1)} className="px-2 py-0.5 rounded text-[9px] font-black bg-cyan-50 dark:bg-cyan-950/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/10 hover:bg-cyan-100 dark:hover:bg-cyan-900/30 transition-all cursor-pointer">+1</button>
-                  <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok + 2)} className="px-2 py-0.5 rounded text-[9px] font-black bg-cyan-50 dark:bg-cyan-950/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/10 hover:bg-cyan-100 dark:hover:bg-cyan-900/30 transition-all cursor-pointer">+2</button>
-                  <button type="button" onClick={() => handleValueChange("hunterTiktok", formData.hunterTiktok + 5)} className="px-2 py-0.5 rounded text-[9px] font-black bg-cyan-50 dark:bg-cyan-950/20 text-cyan-600 dark:text-cyan-400 border border-cyan-500/10 hover:bg-cyan-100 dark:hover:bg-cyan-900/30 transition-all cursor-pointer">+5</button>
-                  <button type="button" onClick={() => applyPresetPercentage("hunterTiktok", 100)} className="px-2 py-0.5 rounded text-[9px] font-black bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all cursor-pointer">Lunas</button>
-                </div>
-              </div>
-
-              {/* Core 4: Follow Up Database Lama */}
-              <div className="p-3.5 rounded-xl border border-slate-150 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 hover:border-slate-300 dark:hover:border-slate-700 transition-all">
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <History className="w-3.5 h-3.5 text-orange-500" />
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">FU Database Lama</span>
-                  </div>
-                  <span className="text-[10px] bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.2 rounded font-mono font-bold">Target: {dailyTargets.fuDatabaseLama}</span>
-                </div>
-
-                {/* Dropdown levels options */}
-                <div className="flex items-center gap-2 mt-2">
-                  <select
-                    value=""
-                    onChange={(e) => applyPresetPercentage("fuDatabaseLama", parseInt(e.target.value))}
-                    className="flex-1 px-2 py-1.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-850 text-slate-700 dark:text-slate-300 focus:outline-none"
-                  >
-                    <option value="" disabled>Pilih Level Pencapaian...</option>
-                    <option value="0">0% (Belum Selesai)</option>
-                    <option value="25">25% (5 Leads)</option>
-                    <option value="50">50% (10 Leads)</option>
-                    <option value="100">100% (Capai Target! 🎉)</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleMetricCheckbox("fuDatabaseLama")}
-                    className={`px-2 py-1.5 rounded text-[10px] font-bold transition-all whitespace-nowrap cursor-pointer ${
-                      formData.fuDatabaseLama >= dailyTargets.fuDatabaseLama
-                        ? "bg-orange-500 text-white"
-                        : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                    }`}
-                  >
-                    {formData.fuDatabaseLama >= dailyTargets.fuDatabaseLama ? "✓ Lunas" : "Set Target"}
-                  </button>
-                </div>
-
-                {/* Tweaker adjusters */}
-                <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-250 dark:border-slate-800/30">
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama - 5)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">-5</button>
-                    <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama - 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">-1</button>
-                  </div>
-                  <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{formData.fuDatabaseLama} <span className="text-[10px] font-normal text-slate-400">Kontat</span></span>
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama + 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+1</button>
-                    <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama + 5)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+5</button>
-                  </div>
-                </div>
-
-                {/* FEATURE 2: Quick Add Presets Row */}
-                <div className="flex items-center gap-1.5 mt-2 justify-center border-t border-slate-100 dark:border-slate-850/40 pt-2">
-                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider font-mono mr-1">Tap Cepat:</span>
-                  <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama + 1)} className="px-2 py-0.5 rounded text-[9px] font-black bg-orange-50 dark:bg-orange-950/25 text-orange-600 dark:text-orange-400 border border-orange-500/10 hover:bg-orange-100 dark:hover:bg-orange-900/30 transition-all cursor-pointer">+1</button>
-                  <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama + 3)} className="px-2 py-0.5 rounded text-[9px] font-black bg-orange-50 dark:bg-orange-950/25 text-orange-600 dark:text-orange-400 border border-orange-500/10 hover:bg-orange-100 dark:hover:bg-orange-900/30 transition-all cursor-pointer">+3</button>
-                  <button type="button" onClick={() => handleValueChange("fuDatabaseLama", formData.fuDatabaseLama + 5)} className="px-2 py-0.5 rounded text-[9px] font-black bg-orange-50 dark:bg-orange-950/25 text-orange-600 dark:text-orange-400 border border-orange-500/10 hover:bg-orange-100 dark:hover:bg-orange-900/30 transition-all cursor-pointer">+5</button>
-                  <button type="button" onClick={() => applyPresetPercentage("fuDatabaseLama", 100)} className="px-2 py-0.5 rounded text-[9px] font-black bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all cursor-pointer">Lunas</button>
-                </div>
-              </div>
-
-              {/* Core 5: Posting Sosmed */}
-              <div className="p-3.5 rounded-xl border border-slate-150 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 hover:border-slate-300 dark:hover:border-slate-700 transition-all">
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-indigo-500" />
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Posting Sosmed (Feed/VT)</span>
-                  </div>
-                  <span className="text-[10px] bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.2 rounded font-mono font-bold">Target: {dailyTargets.postingSosmed}</span>
-                </div>
-
-                <div className="flex items-center gap-2 mt-2">
-                  <select
-                    value=""
-                    onChange={(e) => applyPresetPercentage("postingSosmed", parseInt(e.target.value))}
-                    className="flex-1 px-2 py-1.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-850 text-slate-700 dark:text-slate-300 focus:outline-none"
-                  >
-                    <option value="" disabled>Pilih Jumlah Posting...</option>
-                    <option value="0">0 Post</option>
-                    <option value="50">1 Post (50%)</option>
-                    <option value="100">2 Posts (100% Target) 🎉</option>
-                    <option value="150">3+ Posts (Super) 🔥</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleMetricCheckbox("postingSosmed")}
-                    className={`px-2 py-1.5 rounded text-[10px] font-bold transition-all whitespace-nowrap cursor-pointer ${
-                      formData.postingSosmed >= dailyTargets.postingSosmed
-                        ? "bg-indigo-500 text-white"
-                        : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                    }`}
-                  >
-                    {formData.postingSosmed >= dailyTargets.postingSosmed ? "✓ Selesai" : "Set Target"}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-250 dark:border-slate-800/30">
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("postingSosmed", formData.postingSosmed - 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">-1</button>
-                  </div>
-                  <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{formData.postingSosmed} <span className="text-[10px] font-normal text-slate-400">Post</span></span>
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("postingSosmed", formData.postingSosmed + 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+1</button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Core 6: Live TikTok & Others */}
-              <div className="p-3.5 rounded-xl border border-slate-150 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 hover:border-slate-300 dark:hover:border-slate-700 transition-all">
-                <div className="flex items-center justify-between mb-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-yellow-500" />
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Live Streaming TikTok</span>
-                  </div>
-                  <span className="text-[10px] bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.2 rounded font-mono font-bold">Target: {dailyTargets.liveTiktok}</span>
-                </div>
-
-                <div className="flex items-center gap-2 mt-2">
-                  <select
-                    value=""
-                    onChange={(e) => applyPresetPercentage("liveTiktok", parseInt(e.target.value))}
-                    className="flex-1 px-2 py-1.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-850 text-slate-700 dark:text-slate-300 focus:outline-none"
-                  >
-                    <option value="" disabled>Pilih Sesi Live...</option>
-                    <option value="0">0 Sesi (Belum Live)</option>
-                    <option value="100">1 Sesi (100% Target) 🎥</option>
-                    <option value="200">2 Sesi (200% Super) 🙌</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleMetricCheckbox("liveTiktok")}
-                    className={`px-2 py-1.5 rounded text-[10px] font-bold transition-all whitespace-nowrap cursor-pointer ${
-                      formData.liveTiktok >= dailyTargets.liveTiktok
-                        ? "bg-yellow-500 text-slate-950"
-                        : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                    }`}
-                  >
-                    {formData.liveTiktok >= dailyTargets.liveTiktok ? "✓ Live Selesai" : "Set Target"}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-slate-250 dark:border-slate-800/30">
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("liveTiktok", formData.liveTiktok - 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">-1</button>
-                  </div>
-                  <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{formData.liveTiktok} <span className="text-[10px] font-normal text-slate-400">Sesi</span></span>
-                  <div className="flex gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("liveTiktok", formData.liveTiktok + 1)} className="w-6 h-6 rounded-full bg-slate-200 dark:bg-slate-800 text-xs font-mono font-bold hover:bg-slate-300 active:scale-95 flex items-center justify-center">+1</button>
-                  </div>
-                </div>
-              </div>
-
+              {/* Card 6: Live Streaming TikTok */}
+              {renderActivityCard(
+                "liveTiktok",
+                "Live Streaming TikTok",
+                "Sesi",
+                <Zap className="w-4 h-4 text-amber-500" />,
+                [1],
+                "amber"
+              )}
             </div>
 
-            {/* Additional parameters (Listing, Affiliate, Referral, Konten) hidden in an accordion/collapsible for ultimate simplicity */}
+            {/* Additional parameters (Listing, Affiliate, Referral, Canvasing) inside clean collapsible accordion */}
             <details className="group border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
               <summary className="list-none flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900/60 cursor-pointer text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100/60 selection:bg-transparent">
-                <span>➕ Tampilkan Metrik Tambahan (Listing Iklan, Konten Harian, Mitra Affiliate, dll)</span>
+                <span>➕ Tampilkan Metrik Tambahan (Listing Iklan, Konten Harian, Canvasing, dll)</span>
                 <ChevronDown className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180" />
               </summary>
               
               <div className="p-4 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-4">
-                
                 {/* listingAktif */}
-                <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/20">
+                <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/20 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Listing Iklan Aktif (Olx/Rumah123)</span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Listing Iklan Aktif</span>
                     <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-500 px-1.5 py-0.2 rounded font-mono">Tgt: {dailyTargets.listingAktif}</span>
                   </div>
-                  <div className="flex items-center gap-3">
-                    <select
-                      value={formData.listingAktif}
-                      onChange={(e) => handleValueChange("listingAktif", parseInt(e.target.value))}
-                      className="flex-1 px-2 py-1 text-xs rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
-                    >
-                      <option value="0">0 Terbit</option>
-                      <option value="3">3 Listing</option>
-                      <option value="5">5 Listing</option>
-                      <option value="10">10 Listing (Lunas KPI) 🎉</option>
-                    </select>
+                  <div className="flex items-center justify-between gap-2 mt-2">
+                    <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{formData.listingAktif || 0} Listing</span>
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => handleQuickAdd("listingAktif", -1, "Listing Iklan")} className="w-7 h-7 rounded bg-slate-100 dark:bg-slate-800 font-bold text-xs hover:bg-slate-200 cursor-pointer">-1</button>
+                      <button type="button" onClick={() => handleQuickAdd("listingAktif", 1, "Listing Iklan")} className="w-7 h-7 rounded bg-slate-800 dark:bg-slate-700 text-white font-bold text-xs hover:bg-slate-700 cursor-pointer">+1</button>
+                    </div>
                   </div>
                 </div>
 
                 {/* kontenHarian */}
-                <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/20">
+                <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/20 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Video Konten Harian Dibuat</span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Video Konten Harian</span>
                     <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-500 px-1.5 py-0.2 rounded font-mono">Tgt: {dailyTargets.kontenHarian}</span>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("kontenHarian", formData.kontenHarian - 1)} className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded font-bold">-</button>
-                    <span className="flex-1 text-center font-mono font-bold text-xs">{formData.kontenHarian} Konten</span>
-                    <button type="button" onClick={() => handleValueChange("kontenHarian", formData.kontenHarian + 1)} className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded font-bold">+</button>
+                  <div className="flex items-center justify-between gap-2 mt-2">
+                    <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{formData.kontenHarian || 0} Video</span>
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => handleQuickAdd("kontenHarian", -1, "Video Konten")} className="w-7 h-7 rounded bg-slate-100 dark:bg-slate-800 font-bold text-xs hover:bg-slate-200 cursor-pointer">-1</button>
+                      <button type="button" onClick={() => handleQuickAdd("kontenHarian", 1, "Video Konten")} className="w-7 h-7 rounded bg-slate-800 dark:bg-slate-700 text-white font-bold text-xs hover:bg-slate-700 cursor-pointer">+1</button>
+                    </div>
                   </div>
                 </div>
 
                 {/* affiliateAgen */}
-                <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/20">
+                <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/20 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Affiliate / Broker Di-prospek</span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Affiliate / Broker Prospek</span>
                     <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-500 px-1.5 py-0.2 rounded font-mono">Tgt: {dailyTargets.affiliateAgen}</span>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("affiliateAgen", formData.affiliateAgen - 1)} className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded font-bold">-</button>
-                    <span className="flex-1 text-center font-mono font-bold text-xs">{formData.affiliateAgen} Broker</span>
-                    <button type="button" onClick={() => handleValueChange("affiliateAgen", formData.affiliateAgen + 1)} className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded font-bold">+</button>
+                  <div className="flex items-center justify-between gap-2 mt-2">
+                    <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{formData.affiliateAgen || 0} Broker</span>
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => handleQuickAdd("affiliateAgen", -1, "Affiliate/Broker")} className="w-7 h-7 rounded bg-slate-100 dark:bg-slate-800 font-bold text-xs hover:bg-slate-200 cursor-pointer">-1</button>
+                      <button type="button" onClick={() => handleQuickAdd("affiliateAgen", 1, "Affiliate/Broker")} className="w-7 h-7 rounded bg-slate-800 dark:bg-slate-700 text-white font-bold text-xs hover:bg-slate-700 cursor-pointer">+1</button>
+                    </div>
                   </div>
                 </div>
 
                 {/* referral */}
-                <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/20">
+                <div className="p-3.5 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/20 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Referral Database Terdaftar</span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Referral Database</span>
                     <span className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-500 px-1.5 py-0.2 rounded font-mono">Tgt: {dailyTargets.referral}</span>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("referral", formData.referral - 1)} className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded font-bold">-</button>
-                    <span className="flex-1 text-center font-mono font-bold text-xs">{formData.referral} Client</span>
-                    <button type="button" onClick={() => handleValueChange("referral", formData.referral + 1)} className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded font-bold">+</button>
+                  <div className="flex items-center justify-between gap-2 mt-2">
+                    <span className="text-sm font-black font-mono text-slate-800 dark:text-slate-100">{formData.referral || 0} Client</span>
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => handleQuickAdd("referral", -1, "Referral Database")} className="w-7 h-7 rounded bg-slate-100 dark:bg-slate-800 font-bold text-xs hover:bg-slate-200 cursor-pointer">-1</button>
+                      <button type="button" onClick={() => handleQuickAdd("referral", 1, "Referral Database")} className="w-7 h-7 rounded bg-slate-800 dark:bg-slate-700 text-white font-bold text-xs hover:bg-slate-700 cursor-pointer">+1</button>
+                    </div>
                   </div>
                 </div>
 
-                {/* lokasiCanvas (Indikator Utama Canvasing) */}
-                <div className="p-3.5 rounded-xl border border-amber-100 dark:border-amber-900 bg-amber-50/10 dark:bg-amber-950/5">
+                {/* lokasiCanvas */}
+                <div className="p-3.5 rounded-xl border border-amber-200/60 dark:border-amber-900/40 bg-amber-50/20 dark:bg-amber-950/10 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-amber-800 dark:text-amber-400">Lokasi/Tempat Strategis Dicanvas</span>
-                    <span className="text-[10px] bg-amber-100 dark:bg-amber-950/40 text-amber-700 px-1.5 py-0.2 rounded font-mono font-bold">Tgt: {dailyTargets.lokasiCanvas || 2}</span>
+                    <span className="text-xs font-bold text-amber-800 dark:text-amber-300">Lokasi Canvasing</span>
+                    <span className="text-[10px] bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 px-1.5 py-0.2 rounded font-mono font-bold">Tgt: {dailyTargets.lokasiCanvas || 2}</span>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("lokasiCanvas", (formData.lokasiCanvas || 0) - 1)} className="px-2.5 py-1 bg-amber-100 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 rounded font-bold hover:bg-amber-200 dark:hover:bg-amber-900/30">-</button>
-                    <span className="flex-1 text-center font-mono font-black text-xs text-amber-900 dark:text-amber-300">{(formData.lokasiCanvas || 0)} Lokasi</span>
-                    <button type="button" onClick={() => handleValueChange("lokasiCanvas", (formData.lokasiCanvas || 0) + 1)} className="px-2.5 py-1 bg-amber-100 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 rounded font-bold hover:bg-amber-200 dark:hover:bg-amber-900/30">+</button>
+                  <div className="flex items-center justify-between gap-2 mt-2">
+                    <span className="text-sm font-black font-mono text-amber-900 dark:text-amber-200">{formData.lokasiCanvas || 0} Lokasi</span>
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => handleQuickAdd("lokasiCanvas", -1, "Lokasi Canvasing")} className="w-7 h-7 rounded bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 font-bold text-xs hover:bg-amber-200 cursor-pointer">-1</button>
+                      <button type="button" onClick={() => handleQuickAdd("lokasiCanvas", 1, "Lokasi Canvasing")} className="w-7 h-7 rounded bg-amber-600 text-white font-bold text-xs hover:bg-amber-700 cursor-pointer">+1</button>
+                    </div>
                   </div>
                 </div>
 
-                {/* leadsCanvas (Indikator Keberhasilan Canvasing) */}
-                <div className="p-3.5 rounded-xl border border-emerald-100 dark:border-emerald-900 bg-emerald-50/10 dark:bg-emerald-950/5">
+                {/* leadsCanvas */}
+                <div className="p-3.5 rounded-xl border border-emerald-200/60 dark:border-emerald-900/40 bg-emerald-50/20 dark:bg-emerald-950/10 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-emerald-800 dark:text-emerald-400">Kontak Prospek/Leads Didapatkan</span>
-                    <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 px-1.5 py-0.2 rounded font-mono font-bold">Tgt: {dailyTargets.leadsCanvas || 5}</span>
+                    <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">Leads Hasil Canvasing</span>
+                    <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 px-1.5 py-0.2 rounded font-mono font-bold">Tgt: {dailyTargets.leadsCanvas || 5}</span>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button type="button" onClick={() => handleValueChange("leadsCanvas", (formData.leadsCanvas || 0) - 1)} className="px-2.5 py-1 bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 rounded font-bold hover:bg-emerald-200 dark:hover:bg-emerald-900/30">-</button>
-                    <span className="flex-1 text-center font-mono font-black text-xs text-emerald-900 dark:text-emerald-300">{(formData.leadsCanvas || 0)} Kontak</span>
-                    <button type="button" onClick={() => handleValueChange("leadsCanvas", (formData.leadsCanvas || 0) + 1)} className="px-2.5 py-1 bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 rounded font-bold hover:bg-emerald-200 dark:hover:bg-emerald-900/30">+</button>
+                  <div className="flex items-center justify-between gap-2 mt-2">
+                    <span className="text-sm font-black font-mono text-emerald-900 dark:text-emerald-200">{formData.leadsCanvas || 0} Kontak</span>
+                    <div className="flex gap-1">
+                      <button type="button" onClick={() => handleQuickAdd("leadsCanvas", -1, "Leads Canvasing")} className="w-7 h-7 rounded bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 font-bold text-xs hover:bg-emerald-200 cursor-pointer">-1</button>
+                      <button type="button" onClick={() => handleQuickAdd("leadsCanvas", 1, "Leads Canvasing")} className="w-7 h-7 rounded bg-emerald-600 text-white font-bold text-xs hover:bg-emerald-700 cursor-pointer">+1</button>
+                    </div>
                   </div>
                 </div>
-
               </div>
             </details>
 
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end">
-              <button
-                type="submit"
-                className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-all hover:-translate-y-0.5 shadow-md shadow-blue-500/20 flex items-center gap-2 cursor-pointer"
-              >
-                <CheckCircle className="w-4 h-4" />
-                Simpan Log Aktivitas Hari Ini
-              </button>
+            {/* Instant Auto-Save Indicator Banner (Replacing global manual Simpan button) */}
+            <div className="p-3.5 bg-blue-50/80 dark:bg-blue-950/30 rounded-xl border border-blue-200/70 dark:border-blue-900/50 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-blue-800 dark:text-blue-300">
+              <div className="flex items-center gap-2">
+                <CheckCircle className="w-4 h-4 text-blue-500 shrink-0" />
+                <span>
+                  <strong>Penyimpanan Otomatis Aktif:</strong> Setiap sentuhan/ketukan tombol langsung tersimpan ke database.
+                </span>
+              </div>
+              <span className="text-[10px] font-mono font-black uppercase tracking-wider bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-200 px-2.5 py-1 rounded-lg shrink-0">
+                ⚡ Instant Auto-Save
+              </span>
             </div>
           </form>
         </div>
