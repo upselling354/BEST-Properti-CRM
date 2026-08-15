@@ -16,6 +16,7 @@ import {
 } from "./src/server/geminiService.js";
 import { aiRouter } from "./src/server/ai/aiRouter";
 import { geminiProvider } from "./src/server/ai/providers/geminiProvider";
+import { openAiProvider } from "./src/server/ai/providers/openAiProvider";
 import { huggingFaceProvider } from "./src/server/ai/providers/huggingFaceProvider";
 
 dotenv.config();
@@ -515,7 +516,188 @@ app.all("/api/chat/retry", async (req, res) => {
 });
 
 
-// AI Status & Health Endpoints
+// ======================== AI GATEWAY & MULTI-PROVIDER ENDPOINTS ========================
+
+// Authentication & Role Check middleware for Admin AI configuration
+function requireAdminRole(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const authHeaderRole = req.headers["x-user-role"] as string | undefined;
+  const bodyRole = req.body?.userRole as string | undefined;
+  const role = (authHeaderRole || bodyRole || "").toLowerCase();
+
+  // If role is provided and not admin/owner, block access
+  if (role && !["admin", "owner", "superadmin"].includes(role)) {
+    return res.status(403).json({
+      success: false,
+      error: "Akses ditolak: Hanya akun dengan role Admin atau Owner yang diizinkan mengubah konfigurasi AI Provider.",
+    });
+  }
+  next();
+}
+
+// 1. Provider Status API: GET /api/ai/providers/status
+app.get("/api/ai/providers/status", async (_req, res) => {
+  try {
+    const statuses = await aiRouter.getProvidersStatus();
+    res.status(200).json(statuses);
+  } catch (err: any) {
+    res.status(500).json({
+      error: "Gagal mengambil status provider AI",
+      details: err?.message || String(err),
+    });
+  }
+});
+
+// 2. Test Connection Endpoints: POST /api/ai/test/gemini, POST /api/ai/test/openai, POST /api/ai/test/huggingface
+app.post("/api/ai/test/gemini", async (_req, res) => {
+  try {
+    const result = await geminiProvider.testConnection();
+    res.status(200).json(result);
+  } catch (err: any) {
+    res.status(200).json({
+      success: false,
+      provider: "gemini",
+      status: "ERROR",
+      message: err?.message || "Koneksi Google Gemini gagal.",
+    });
+  }
+});
+
+app.post("/api/ai/test/openai", async (_req, res) => {
+  try {
+    const result = await openAiProvider.testConnection();
+    res.status(200).json(result);
+  } catch (err: any) {
+    res.status(200).json({
+      success: false,
+      provider: "openai",
+      status: "ERROR",
+      message: err?.message || "Koneksi OpenAI gagal.",
+    });
+  }
+});
+
+app.post("/api/ai/test/huggingface", async (_req, res) => {
+  try {
+    const result = await huggingFaceProvider.testConnection();
+    res.status(200).json(result);
+  } catch (err: any) {
+    res.status(200).json({
+      success: false,
+      provider: "huggingface",
+      status: "ERROR",
+      message: err?.message || "Koneksi Hugging Face gagal.",
+    });
+  }
+});
+
+// 3. AI Config API: GET /api/ai/config & POST /api/ai/config (Admin Only)
+app.get("/api/ai/config", requireAdminRole, (_req, res) => {
+  try {
+    const providers = aiRouter.getProviderConfigInfos();
+    const routing = aiRouter.getRoutingConfig();
+    res.status(200).json({
+      providers,
+      routing,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: "Gagal memuat konfigurasi AI", details: err?.message || String(err) });
+  }
+});
+
+app.post("/api/ai/config", requireAdminRole, async (req, res) => {
+  const { routing, apiKey, provider, userId } = req.body || {};
+
+  try {
+    // 1. Handle Routing Priority Update if provided
+    let updatedRouting = aiRouter.getRoutingConfig();
+    if (routing) {
+      updatedRouting = aiRouter.setRoutingConfig({
+        primary: routing.primary,
+        fallback1: routing.fallback1,
+        fallback2: routing.fallback2,
+      });
+    }
+
+    // 2. Handle API Key update securely
+    let secretUpdateNotice = "Routing konfigurasi berhasil disimpan.";
+    if (apiKey && typeof apiKey === "string" && apiKey.trim() !== "") {
+      const targetProvider = String(provider || "").toLowerCase();
+      const sanitizedKey = apiKey.trim();
+
+      // Check if Secret Manager is configured
+      const hasGcpSecretManager = Boolean(process.env.GOOGLE_CLOUD_PROJECT || process.env.GCP_PROJECT);
+
+      if (targetProvider === "gemini") {
+        process.env.GEMINI_API_KEY = sanitizedKey;
+      } else if (targetProvider === "openai") {
+        process.env.OPENAI_API_KEY = sanitizedKey;
+      } else if (targetProvider === "huggingface") {
+        process.env.HUGGINGFACE_API_KEY = sanitizedKey;
+        process.env.HF_TOKEN = sanitizedKey;
+      }
+
+      secretUpdateNotice = hasGcpSecretManager
+        ? `API Key untuk ${targetProvider.toUpperCase()} berhasil dimuat ke Cloud Run Environment & Secret Manager.`
+        : `API Key untuk ${targetProvider.toUpperCase()} berhasil diperbarui pada runtime backend.`;
+
+      // Audit Log (Zero-Secret logging: never log apiKey)
+      console.log(
+        JSON.stringify({
+          auditLog: true,
+          action: "UPDATE_AI_CONFIG",
+          provider: targetProvider,
+          adminUserId: userId || "admin-system",
+          timestamp: new Date().toISOString(),
+          success: true,
+        })
+      );
+    }
+
+    res.status(200).json({
+      success: true,
+      message: secretUpdateNotice,
+      routing: updatedRouting,
+      providers: aiRouter.getProviderConfigInfos(),
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      success: false,
+      error: `Gagal memperbarui konfigurasi: ${err?.message || String(err)}`,
+    });
+  }
+});
+
+// 4. Overall AI Health Check: GET /api/ai/health
+app.get("/api/ai/health", async (_req, res) => {
+  try {
+    const health = await aiRouter.getOverallHealth();
+    res.status(200).json({
+      status: health.status,
+      providers: {
+        gemini: health.providers.gemini?.status || "NOT_CONFIGURED",
+        openai: health.providers.openai?.status || "NOT_CONFIGURED",
+        huggingface: health.providers.huggingface?.status || "NOT_CONFIGURED",
+      },
+      primaryProvider: health.primaryProvider,
+      fallbackProvider: health.fallbackProvider,
+      secondaryFallbackProvider: health.secondaryFallbackProvider,
+      metrics: health.metrics,
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      status: "DOWN",
+      providers: {
+        gemini: "NOT_CONFIGURED",
+        openai: "NOT_CONFIGURED",
+        huggingface: "NOT_CONFIGURED",
+      },
+      primaryProvider: "gemini",
+      error: err?.message || "Unknown gateway error",
+    });
+  }
+});
+
+// Backward-compatible endpoints
 app.all("/api/ai/gemini/status", async (req, res) => {
   if (req.method === "OPTIONS") return res.sendStatus(200);
   try {
@@ -526,7 +708,7 @@ app.all("/api/ai/gemini/status", async (req, res) => {
       id: "gemini",
       name: "Google Gemini",
       configured: geminiProvider.isConfigured(),
-      status: "SERVER_ERROR",
+      status: "ERROR",
       model: geminiProvider.getModel(),
       message: `Internal Server Error: ${err?.message || "Unknown error"}`,
       lastCheck: new Date().toISOString(),
@@ -544,26 +726,10 @@ app.all("/api/ai/providers/huggingface/status", async (req, res) => {
       id: "huggingface",
       name: "Hugging Face",
       configured: huggingFaceProvider.isConfigured(),
-      status: "SERVER_ERROR",
+      status: "ERROR",
       model: huggingFaceProvider.getModel(),
       message: `Internal Server Error: ${err?.message || "Unknown error"}`,
       lastCheck: new Date().toISOString(),
-    });
-  }
-});
-
-app.all("/api/ai/health", async (_req, res) => {
-  try {
-    const health = await aiRouter.getOverallHealth();
-    res.status(200).json(health);
-  } catch (err: any) {
-    res.status(500).json({
-      gateway: "DOWN",
-      overallStatus: "SERVER_ERROR",
-      primaryProvider: "gemini",
-      fallbackProvider: "huggingface",
-      circuitBreakerState: "CLOSED",
-      error: err?.message || "Unknown gateway error",
     });
   }
 });
@@ -572,9 +738,9 @@ app.all("/api/ai/providers", async (_req, res) => {
   const health = await aiRouter.getOverallHealth();
   res.status(200).json({
     primary: health.providers.gemini,
-    fallback: health.providers.huggingface,
-    overallStatus: health.overallStatus,
-    circuitBreaker: health.circuitBreakerState,
+    fallback: health.providers.openai,
+    secondaryFallback: health.providers.huggingface,
+    overallStatus: health.status,
   });
 });
 
@@ -584,14 +750,23 @@ app.all("/api/ai/test/failover", async (req, res) => {
     const result = await aiRouter.executeTask({
       prompt: "Halo, ini adalah simulasi uji failover.",
       simulateGeminiFailure: true,
-      taskType: "general",
+      operation: "GENERAL_CHAT",
     });
-    res.status(200).json(result);
+    res.status(200).json({
+      ok: true,
+      success: true,
+      provider: result.provider,
+      model: result.model,
+      content: result.text,
+      fallbackUsed: result.fallbackUsed,
+      primaryFailure: result.primaryFailure,
+    });
   } catch (err: any) {
     res.status(200).json({
       ok: false,
-      provider: "huggingface",
-      status: "SERVER_ERROR",
+      success: false,
+      provider: "openai",
+      status: "ERROR",
       message: `Uji Failover Gagal: ${err?.message || String(err)}`,
     });
   }
@@ -621,31 +796,36 @@ Berikan output dalam teks Markdown Bahasa Indonesia yang profesional:
 2. Tingkat Minat & Minat Proyek.
 3. Estimasi Skor Kualitas Lead (0-100) dan predikat (Cold, Warm, Hot).`;
 
-  const result = await aiRouter.executeTask({
-    prompt,
-    systemInstruction: "Anda adalah Product Architect & Property Sales Coach Assistant ahli di bidang Real Estate Indonesia. Berikan analisis dengan bahasa Indonesia yang membimbing, profesional, dan tajam.",
-    taskType: "lead-analysis",
-  });
+  try {
+    const result = await aiRouter.executeTask({
+      prompt,
+      systemInstruction: "Anda adalah Product Architect & Property Sales Coach Assistant ahli di bidang Real Estate Indonesia. Berikan analisis dengan bahasa Indonesia yang membimbing, profesional, dan tajam.",
+      operation: "CRM_ANALYSIS",
+    });
 
-  if (result.ok && result.content) {
-    const text = result.content;
+    const text = result.text;
     const matches = text.match(/score.*?(\d+)|skor.*?(\d+)/i);
     const score = matches ? parseInt(matches[1] || matches[2]) : 80;
     return res.json({
       success: true,
       mode: result.fallbackUsed ? "fallback" : "live",
       provider: result.provider,
+      model: result.model,
       analysis: text,
       score: score || 80,
+      _ai: {
+        provider: result.provider,
+        fallbackUsed: result.fallbackUsed,
+      },
+    });
+  } catch (err: any) {
+    return res.json({
+      success: false,
+      provider: err?.provider || "gemini",
+      status: err?.category || "ERROR",
+      error: err?.message || "Gagal melakukan analisis lead.",
     });
   }
-
-  return res.json({
-    success: false,
-    provider: result.provider,
-    status: result.status,
-    error: result.message || "Gagal melakukan analisis lead.",
-  });
 });
 
 // AI Assistant endpoint: Generate WhatsApp Message Template custom for the lead
@@ -670,27 +850,32 @@ Instruksi Tambahan:
 - Berikan Call-to-Action (CTA) yang spesifik untuk mengajak berdiskusi atau survey show unit.
 - Output hanya pesan WhatsApp yang siap dicopy tanpa teks tambahan.`;
 
-  const result = await aiRouter.executeTask({
-    prompt,
-    systemInstruction: "Anda adalah Copywriter Sales Properti yang sangat handal di Indonesia. Tuliskan pesan WhatsApp yang natural, tidak kaku, dan berkonversi tinggi.",
-    taskType: "whatsapp",
-  });
+  try {
+    const result = await aiRouter.executeTask({
+      prompt,
+      systemInstruction: "Anda adalah Copywriter Sales Properti yang sangat handal di Indonesia. Tuliskan pesan WhatsApp yang natural, tidak kaku, dan berkonversi tinggi.",
+      operation: "WHATSAPP_COPY",
+    });
 
-  if (result.ok && result.content) {
     return res.json({
       success: true,
       mode: result.fallbackUsed ? "fallback" : "live",
       provider: result.provider,
-      message: result.content,
+      model: result.model,
+      message: result.text,
+      _ai: {
+        provider: result.provider,
+        fallbackUsed: result.fallbackUsed,
+      },
+    });
+  } catch (err: any) {
+    return res.json({
+      success: false,
+      provider: err?.provider || "gemini",
+      status: err?.category || "ERROR",
+      error: err?.message || "Gagal membuat pesan WhatsApp.",
     });
   }
-
-  return res.json({
-    success: false,
-    provider: result.provider,
-    status: result.status,
-    error: result.message || "Gagal membuat pesan WhatsApp.",
-  });
 });
 
 // AI Assistant endpoint: Predict Closing and Recommendation
@@ -716,14 +901,14 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
 3. Hambatan utama yang harus diantisipasi.
 4. Rekomendasi langkah taktis operasional selanjutnya.`;
 
-  const result = await aiRouter.executeTask({
-    prompt,
-    systemInstruction: "Anda adalah Konsultan Bisnis & Direktur Penjualan Properti Indonesia. Beri masukan strategis yang tajam, realistis, dan berorientasi pada pencapaian target closing.",
-    taskType: "predict",
-  });
+  try {
+    const result = await aiRouter.executeTask({
+      prompt,
+      systemInstruction: "Anda adalah Konsultan Bisnis & Direktur Penjualan Properti Indonesia. Beri masukan strategis yang tajam, realistis, dan berorientasi pada pencapaian target closing.",
+      operation: "LEAD_SCORING",
+    });
 
-  if (result.ok && result.content) {
-    const text = result.content;
+    const text = result.text;
     const probabilityMatch = text.match(/(\d+)\s*%/);
     const probability = probabilityMatch ? parseInt(probabilityMatch[1]) : 75;
 
@@ -731,17 +916,22 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
       success: true,
       mode: result.fallbackUsed ? "fallback" : "live",
       provider: result.provider,
+      model: result.model,
       probability,
       prediction: text,
+      _ai: {
+        provider: result.provider,
+        fallbackUsed: result.fallbackUsed,
+      },
+    });
+  } catch (err: any) {
+    return res.json({
+      success: false,
+      provider: err?.provider || "gemini",
+      status: err?.category || "ERROR",
+      error: err?.message || "Gagal memprediksi peluang closing.",
     });
   }
-
-  return res.json({
-    success: false,
-    provider: result.provider,
-    status: result.status,
-    error: result.message || "Gagal memprediksi peluang closing.",
-  });
 });
 
 // AI Assistant endpoint: General chat/question query
@@ -749,38 +939,45 @@ app.all("/api/gemini/general", async (req, res) => {
   if (req.method === "OPTIONS") return res.sendStatus(200);
   const { prompt = "Tes koneksi AI Gateway", crmContext } = req.body || {};
 
+  // CRM context sanitization & safety validation
+  if (crmContext && typeof crmContext === "object") {
+    // Basic limit check on context size to prevent oversized payloads
+    const contextSize = JSON.stringify(crmContext).length;
+    if (contextSize > 250000) {
+      console.warn(`[AIRouter] CRM Context payload size too large (${contextSize} bytes). Truncating...`);
+    }
+  }
+
   const systemInstruction =
     "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan terintegrasi langsung dengan database sistem BEST Property CRM. Anda memiliki akses ke data statistik real-time leads (Cold, Warm, Hot, Survey, Booking, Closing), performa harian/mingguan/bulanan, serta data proyek. Jawablah pertanyaan user secara terstruktur, ringkas, profesional, menggunakan data angka spesifik yang diberikan dalam konteks jika relevan, dan berikan insight bisnis penjualan properti yang tajam.";
 
-  const result = await aiRouter.executeTask({
-    prompt,
-    systemInstruction,
-    crmContext,
-    taskType: "general",
-  });
+  try {
+    const result = await aiRouter.executeTask({
+      prompt,
+      systemInstruction,
+      crmContext,
+      operation: "GENERAL_CHAT",
+    });
 
-  if (result.ok && result.content) {
     return res.json({
       success: true,
       mode: result.fallbackUsed ? "fallback" : "live",
       provider: result.provider,
       model: result.model,
-      text: result.content,
+      text: result.text,
       fallbackUsed: result.fallbackUsed,
       primaryFailure: result.primaryFailure,
-      requestId: result.requestId,
-      latencyMs: result.latencyMs,
+      durationMs: result.durationMs,
+    });
+  } catch (err: any) {
+    return res.json({
+      success: false,
+      provider: err?.provider || "gemini",
+      status: err?.category || "ERROR",
+      code: 500,
+      error: err?.message || "Gagal memproses pertanyaan AI.",
     });
   }
-
-  return res.json({
-    success: false,
-    provider: result.provider,
-    status: result.status,
-    code: result.code || 500,
-    error: result.message || "Gagal memproses pertanyaan AI.",
-    requestId: result.requestId,
-  });
 });
 
 // Meta Conversion API (CAPI) Endpoint

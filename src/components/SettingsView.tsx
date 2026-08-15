@@ -30,7 +30,8 @@ import {
   Trash2,
   Eye,
   EyeOff,
-  ExternalLink
+  ExternalLink,
+  Cpu
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { 
@@ -44,6 +45,7 @@ import {
 import { UserRole } from "../types";
 import { motion, AnimatePresence } from "motion/react";
 import { ShieldCheck, Zap } from "lucide-react";
+import { AiProviderSettings } from "./Settings/AiProviderSettings";
 
 export const SettingsView: React.FC = () => {
   const { 
@@ -61,7 +63,7 @@ export const SettingsView: React.FC = () => {
   } = useCRM();
 
   // Active navigation tab inside Settings
-  const [activeTab, setActiveTab] = useState<"integrations" | "team">("team");
+  const [activeTab, setActiveTab] = useState<"team" | "ai-config" | "integrations">("ai-config");
 
   // Local state inputs for Meta Settings
   const [pixelIdInput, setPixelIdInput] = useState(metaPixelId);
@@ -364,23 +366,38 @@ export const SettingsView: React.FC = () => {
         <div className="inline-flex p-1 bg-slate-100 dark:bg-slate-900 rounded-xl border border-slate-200/60 dark:border-slate-800">
           <button
             type="button"
+            id="tab-ai-config-btn"
+            onClick={() => setActiveTab("ai-config")}
+            className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg cursor-pointer transition-all ${
+              activeTab === "ai-config"
+                ? "bg-white dark:bg-slate-800 text-slate-950 dark:text-slate-50 shadow-sm"
+                : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+            }`}
+          >
+            <Cpu className="w-4 h-4 text-blue-600" />
+            <span>AI Configuration</span>
+          </button>
+          <button
+            type="button"
+            id="tab-team-btn"
             onClick={() => setActiveTab("team")}
             className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg cursor-pointer transition-all ${
               activeTab === "team"
                 ? "bg-white dark:bg-slate-800 text-slate-950 dark:text-slate-50 shadow-sm"
-                : "text-slate-550 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
             }`}
           >
-            <Users className="w-4 h-4 text-blue-600" />
+            <Users className="w-4 h-4 text-indigo-600" />
             <span>Anggota Tim ({teamMembers.length})</span>
           </button>
           <button
             type="button"
+            id="tab-integrations-btn"
             onClick={() => setActiveTab("integrations")}
             className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg cursor-pointer transition-all ${
               activeTab === "integrations"
                 ? "bg-white dark:bg-slate-800 text-slate-950 dark:text-slate-50 shadow-sm"
-                : "text-slate-550 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
             }`}
           >
             <Globe className="w-4 h-4 text-orange-500" />
@@ -389,7 +406,10 @@ export const SettingsView: React.FC = () => {
         </div>
       </div>
 
-      {activeTab === "team" ? (
+      {activeTab === "ai-config" ? (
+        /* ======================== TAB: AI CONFIGURATION & MULTI PROVIDERS ======================== */
+        <AiProviderSettings userRole={currentUser?.role} userId={currentUser?.id} />
+      ) : activeTab === "team" ? (
         /* ======================== TAB 2: TEAM & MEMBERS LIST & CREATE ======================== */
         <div className="space-y-6">
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-sm">

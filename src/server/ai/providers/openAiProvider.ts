@@ -1,0 +1,304 @@
+import OpenAI from "openai";
+import { AIProvider, maskApiKey } from "../AIProvider";
+import {
+  AICapability,
+  AIErrorCategory,
+  AIProviderResult,
+  AIStatus,
+  AITask,
+  ProviderHealth,
+  TestConnectionResponse,
+} from "../types";
+
+export class OpenAIProvider implements AIProvider {
+  public readonly id = "openai" as const;
+  public readonly name = "OpenAI (ChatGPT)";
+  public readonly capabilities: AICapability[] = [
+    "GENERAL_CHAT",
+    "CRM_ANALYSIS",
+    "WHATSAPP_COPY",
+    "LEAD_SCORING",
+  ];
+
+  private client: OpenAI | null = null;
+  private cachedKey: string | null = null;
+
+  public getModel(): string {
+    return process.env.OPENAI_MODEL || "gpt-4o-mini";
+  }
+
+  public isConfigured(): boolean {
+    const key = process.env.OPENAI_API_KEY;
+    return Boolean(key && key.trim() !== "" && key !== "MY_OPENAI_API_KEY");
+  }
+
+  public getMaskedKey(): string {
+    return maskApiKey(process.env.OPENAI_API_KEY);
+  }
+
+  public supportsCapability(capability?: AICapability): boolean {
+    if (!capability) return true;
+    return this.capabilities.includes(capability);
+  }
+
+  private getClient(): OpenAI | null {
+    if (!this.isConfigured()) return null;
+    const currentKey = process.env.OPENAI_API_KEY!.trim();
+
+    if (!this.client || this.cachedKey !== currentKey) {
+      this.cachedKey = currentKey;
+      this.client = new OpenAI({
+        apiKey: currentKey,
+      });
+    }
+    return this.client;
+  }
+
+  public classifyError(err: any): { category: AIErrorCategory; isTransient: boolean; message: string } {
+    if (!err) {
+      return { category: "PROVIDER_ERROR", isTransient: false, message: "Unknown error" };
+    }
+    const msg = typeof err === "string" ? err : err.message || String(err);
+    const code = err.status || err.statusCode || err.code || 500;
+
+    if (
+      msg.includes("401") ||
+      msg.includes("403") ||
+      msg.includes("invalid_api_key") ||
+      msg.includes("Incorrect API key") ||
+      msg.includes("AuthenticationError") ||
+      code === 401 ||
+      code === 403
+    ) {
+      return {
+        category: "AUTH_ERROR",
+        isTransient: false,
+        message: "API Key OpenAI tidak valid atau autentikasi ditolak (401/403).",
+      };
+    }
+
+    if (
+      msg.includes("429") ||
+      msg.includes("insufficient_quota") ||
+      msg.includes("rate_limit_exceeded") ||
+      msg.includes("RateLimitError") ||
+      code === 429
+    ) {
+      return {
+        category: "RATE_LIMIT",
+        isTransient: true,
+        message: "Batas kuota atau rate limit OpenAI terlampaui (429).",
+      };
+    }
+
+    if (
+      msg.includes("404") ||
+      msg.includes("model_not_found") ||
+      msg.includes("The model does not exist") ||
+      code === 404
+    ) {
+      return {
+        category: "MODEL_UNAVAILABLE",
+        isTransient: false,
+        message: `Model OpenAI '${this.getModel()}' tidak ditemukan atau akun tidak memiliki akses.`,
+      };
+    }
+
+    if (
+      msg.includes("ETIMEDOUT") ||
+      msg.includes("timeout") ||
+      msg.includes("Timeout") ||
+      code === 504
+    ) {
+      return {
+        category: "TIMEOUT",
+        isTransient: true,
+        message: "Koneksi ke OpenAI API mengalami timeout.",
+      };
+    }
+
+    if (msg.includes("ECONNRESET") || msg.includes("ENOTFOUND") || msg.includes("fetch failed")) {
+      return {
+        category: "NETWORK_ERROR",
+        isTransient: true,
+        message: "Gagal terhubung ke server OpenAI API (Network Error).",
+      };
+    }
+
+    if (code === 400 || msg.includes("invalid_request_error")) {
+      return {
+        category: "INVALID_REQUEST",
+        isTransient: false,
+        message: `Permintaan ke OpenAI tidak valid: ${msg}`,
+      };
+    }
+
+    if (code >= 500 || msg.includes("InternalServerError")) {
+      return {
+        category: "UPSTREAM_ERROR",
+        isTransient: true,
+        message: `Server OpenAI upstream mengalami gangguan (HTTP ${code}).`,
+      };
+    }
+
+    return {
+      category: "PROVIDER_ERROR",
+      isTransient: false,
+      message: msg || "Kesalahan tidak terduga pada provider OpenAI.",
+    };
+  }
+
+  public async generate(task: AITask): Promise<AIProviderResult> {
+    const startTime = Date.now();
+
+    if (!this.isConfigured()) {
+      throw {
+        category: "NOT_CONFIGURED" as AIErrorCategory,
+        message: "OPENAI_API_KEY belum dikonfigurasi pada server.",
+        isTransient: false,
+      };
+    }
+
+    const client = this.getClient();
+    if (!client) {
+      throw {
+        category: "NOT_CONFIGURED" as AIErrorCategory,
+        message: "Gagal menginisialisasi OpenAI client.",
+        isTransient: false,
+      };
+    }
+
+    const model = this.getModel();
+    let promptContent = task.prompt;
+    if (task.crmContext) {
+      const contextStr = typeof task.crmContext === "string"
+        ? task.crmContext
+        : JSON.stringify(task.crmContext, null, 2);
+      promptContent = `--- [DATA CONTEXT BEST CRM] ---\n${contextStr}\n------------------------------\n\n${task.prompt}`;
+    }
+
+    const messages: Array<{ role: "system" | "user"; content: string }> = [];
+    if (task.systemInstruction) {
+      messages.push({ role: "system", content: task.systemInstruction });
+    }
+    messages.push({ role: "user", content: promptContent });
+
+    try {
+      // Prioritize modern OpenAI Chat Completions API with safe model fallbacks
+      const response = await client.chat.completions.create({
+        model,
+        messages,
+        temperature: task.temperature ?? 0.7,
+        max_tokens: task.maxOutputTokens ?? 2048,
+      });
+
+      const text = response.choices?.[0]?.message?.content || "";
+      const durationMs = Date.now() - startTime;
+
+      return {
+        text,
+        provider: this.id,
+        model,
+        durationMs,
+      };
+    } catch (err: any) {
+      const classified = this.classifyError(err);
+      throw {
+        ...classified,
+        durationMs: Date.now() - startTime,
+      };
+    }
+  }
+
+  public async testConnection(): Promise<TestConnectionResponse> {
+    const startTime = Date.now();
+    if (!this.isConfigured()) {
+      return {
+        success: false,
+        provider: this.id,
+        status: "NOT_CONFIGURED",
+        message: "OPENAI_API_KEY belum diisi.",
+      };
+    }
+
+    try {
+      const res = await this.generate({
+        prompt: "Reply only with OK",
+        systemInstruction: "You are a health check bot. Reply strictly with the word 'OK'.",
+        temperature: 0.1,
+        maxOutputTokens: 10,
+      });
+
+      return {
+        success: true,
+        provider: this.id,
+        status: "CONNECTED",
+        message: "Koneksi OpenAI berhasil dan aktif.",
+        model: res.model,
+        latencyMs: Date.now() - startTime,
+      };
+    } catch (err: any) {
+      const category = err.category || this.classifyError(err).category;
+      return {
+        success: false,
+        provider: this.id,
+        status: category === "AUTH_ERROR" ? "AUTH_ERROR" : category === "RATE_LIMIT" ? "RATE_LIMIT" : category === "TIMEOUT" ? "TIMEOUT" : "ERROR",
+        message: err.message || "Gagal menghubungi OpenAI API.",
+        model: this.getModel(),
+        latencyMs: Date.now() - startTime,
+      };
+    }
+  }
+
+  public async healthCheck(circuitState: "CLOSED" | "OPEN" | "HALF_OPEN" = "CLOSED"): Promise<ProviderHealth> {
+    const configured = this.isConfigured();
+    const model = this.getModel();
+
+    if (!configured) {
+      return {
+        id: this.id,
+        name: this.name,
+        configured: false,
+        status: "NOT_CONFIGURED",
+        model,
+        circuitBreakerState: circuitState,
+        capabilities: this.capabilities,
+        lastCheck: new Date().toISOString(),
+        error: "OPENAI_API_KEY belum dikonfigurasi.",
+        errorCategory: "NOT_CONFIGURED",
+      };
+    }
+
+    if (circuitState === "OPEN") {
+      return {
+        id: this.id,
+        name: this.name,
+        configured: true,
+        status: "ERROR",
+        model,
+        circuitBreakerState: "OPEN",
+        capabilities: this.capabilities,
+        lastCheck: new Date().toISOString(),
+        error: "Circuit breaker is OPEN (cooldown in progress).",
+        errorCategory: "PROVIDER_ERROR",
+      };
+    }
+
+    const testRes = await this.testConnection();
+    return {
+      id: this.id,
+      name: this.name,
+      configured: true,
+      status: testRes.status as AIStatus,
+      model,
+      circuitBreakerState: circuitState,
+      capabilities: this.capabilities,
+      lastCheck: new Date().toISOString(),
+      latencyMs: testRes.latencyMs,
+      error: testRes.success ? undefined : testRes.message,
+      errorCategory: testRes.success ? undefined : (testRes.status as AIErrorCategory),
+    };
+  }
+}
+
+export const openAiProvider = new OpenAIProvider();

@@ -1,75 +1,116 @@
-export type AiProviderId = "gemini" | "huggingface" | "openai";
+export type AIProviderId = "gemini" | "openai" | "huggingface";
 
-export type AiGatewayStatus =
-  | "CONNECTED"
-  | "RATE_LIMITED"
+export type AIErrorCategory =
   | "NOT_CONFIGURED"
   | "AUTH_ERROR"
-  | "MODEL_ERROR"
-  | "UPSTREAM_ERROR"
+  | "RATE_LIMIT"
+  | "TIMEOUT"
   | "NETWORK_ERROR"
-  | "SERVER_ERROR"
-  | "DEGRADED";
+  | "PROVIDER_ERROR"
+  | "UPSTREAM_ERROR"
+  | "MODEL_UNAVAILABLE"
+  | "INVALID_REQUEST"
+  | "VALIDATION_ERROR"
+  | "PERMISSION_ERROR"
+  | "MALFORMED_CRM_CONTEXT";
 
-export type TaskType =
-  | "text"
-  | "chat"
-  | "lead-analysis"
-  | "whatsapp"
-  | "predict"
-  | "general"
-  | "vision"
-  | "structuredJson";
+export type AIStatus =
+  | "CONNECTED"
+  | "NOT_CONFIGURED"
+  | "AUTH_ERROR"
+  | "RATE_LIMIT"
+  | "TIMEOUT"
+  | "ERROR";
 
-export interface AiRequestOptions {
+export type AICapability =
+  | "GENERAL_CHAT"
+  | "CRM_ANALYSIS"
+  | "WHATSAPP_COPY"
+  | "LEAD_SCORING";
+
+export interface AITask {
   prompt: string;
   systemInstruction?: string;
   crmContext?: any;
-  taskType?: TaskType;
-  maxTokens?: number;
+  operation?: AICapability;
+  temperature?: number;
+  maxOutputTokens?: number;
   simulateGeminiFailure?: boolean;
+  simulateFailureProvider?: AIProviderId;
 }
 
-export interface AiResult {
-  ok: boolean;
-  provider: AiProviderId;
+export interface AIProviderResult {
+  text: string;
+  provider: AIProviderId;
   model: string;
-  status: AiGatewayStatus;
-  content?: string;
-  data?: any;
-  fallbackUsed: boolean;
-  primaryFailure?: string;
-  requestId: string;
-  latencyMs: number;
-  message?: string;
-  code?: number;
+  durationMs: number;
+  fallbackUsed?: boolean;
+  primaryFailure?: {
+    provider: AIProviderId;
+    errorCategory: AIErrorCategory;
+    message: string;
+  };
+  attempts?: Array<{
+    provider: AIProviderId;
+    status: "success" | "failed";
+    durationMs: number;
+    errorCategory?: AIErrorCategory;
+    message?: string;
+  }>;
 }
 
 export interface ProviderHealth {
-  id: AiProviderId;
+  id: AIProviderId;
   name: string;
   configured: boolean;
-  status: AiGatewayStatus;
+  status: AIStatus;
   model: string;
-  message: string;
-  lastCheck: string;
+  circuitBreakerState: "CLOSED" | "OPEN" | "HALF_OPEN";
+  lastCheck?: string;
+  latencyMs?: number;
+  capabilities: AICapability[];
+  error?: string;
+  errorCategory?: AIErrorCategory;
 }
 
-export interface AiHealthResponse {
-  gateway: "UP" | "DOWN" | "DEGRADED";
-  overallStatus: AiGatewayStatus;
-  primaryProvider: AiProviderId;
-  fallbackProvider: AiProviderId;
-  circuitBreakerState: "CLOSED" | "OPEN" | "HALF_OPEN";
-  providers: {
-    gemini: ProviderHealth;
-    huggingface: ProviderHealth;
+export interface OverallAIHealth {
+  status: "OK" | "DEGRADED" | "DOWN";
+  primaryProvider: AIProviderId;
+  fallbackProvider: AIProviderId;
+  secondaryFallbackProvider?: AIProviderId;
+  providers: Record<AIProviderId, ProviderHealth>;
+  metrics: {
+    totalRequests: number;
+    primarySuccessCount: number;
+    fallbackSuccessCount: number;
+    totalFailures: number;
+    lastFailoverAt?: string;
+    lastFailoverReason?: string;
   };
-  metrics?: {
-    requestsToday: number;
-    geminiSuccess: number;
-    fallbackUsed: number;
-    rateLimited: number;
-    avgLatencyMs: number;
-  };
+}
+
+export interface ProviderConfigInfo {
+  provider: AIProviderId;
+  name: string;
+  configured: boolean;
+  maskedKey: string;
+  model: string;
+  capabilities: AICapability[];
+  isPrimary: boolean;
+  priorityRank: number; // 1 = Primary, 2 = Fallback 1, 3 = Fallback 2
+}
+
+export interface AIProviderRoutingConfig {
+  primary: AIProviderId;
+  fallback1: AIProviderId;
+  fallback2: AIProviderId;
+}
+
+export interface TestConnectionResponse {
+  success: boolean;
+  provider: AIProviderId;
+  status: AIStatus | AIErrorCategory;
+  message?: string;
+  model?: string;
+  latencyMs?: number;
 }

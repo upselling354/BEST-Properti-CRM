@@ -1,147 +1,315 @@
-import { HfInference } from "@huggingface/inference";
-import { AiGatewayStatus, AiRequestOptions, ProviderHealth } from "../types";
+import { AIProvider, maskApiKey } from "../AIProvider";
+import {
+  AICapability,
+  AIErrorCategory,
+  AIProviderResult,
+  AIStatus,
+  AITask,
+  ProviderHealth,
+  TestConnectionResponse,
+} from "../types";
 
-export class HuggingFaceProvider {
-  public readonly id = "huggingface";
-  public readonly name = "Hugging Face";
+export class HuggingFaceProvider implements AIProvider {
+  public readonly id = "huggingface" as const;
+  public readonly name = "Hugging Face Inference";
+  public readonly capabilities: AICapability[] = [
+    "GENERAL_CHAT",
+    "CRM_ANALYSIS",
+    "WHATSAPP_COPY",
+    "LEAD_SCORING",
+  ];
 
   public getModel(): string {
-    return process.env.HF_MODEL || "Qwen/Qwen2.5-Coder-32B-Instruct";
+    return process.env.HUGGINGFACE_MODEL || "meta-llama/Llama-3.2-3B-Instruct";
+  }
+
+  private getKey(): string | undefined {
+    return process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN;
   }
 
   public isConfigured(): boolean {
-    const token = process.env.HF_TOKEN;
-    return Boolean(token && token.trim() !== "" && token !== "MY_HF_TOKEN");
+    const key = this.getKey();
+    return Boolean(key && key.trim() !== "" && key !== "MY_HF_TOKEN");
   }
 
-  private getClient(): HfInference | null {
-    if (!this.isConfigured()) return null;
-    return new HfInference(process.env.HF_TOKEN!.trim());
+  public getMaskedKey(): string {
+    return maskApiKey(this.getKey());
   }
 
-  public classifyError(err: any): { status: AiGatewayStatus; code: number; message: string } {
+  public supportsCapability(capability?: AICapability): boolean {
+    if (!capability) return true;
+    return this.capabilities.includes(capability);
+  }
+
+  public classifyError(err: any): { category: AIErrorCategory; isTransient: boolean; message: string } {
     if (!err) {
-      return { status: "CONNECTED", code: 200, message: "OK" };
+      return { category: "PROVIDER_ERROR", isTransient: false, message: "Unknown error" };
     }
     const msg = typeof err === "string" ? err : err.message || String(err);
-    const code = err.status || err.code || err.statusCode || 500;
+    const code = err.status || err.statusCode || err.code || 500;
 
     if (
       msg.includes("401") ||
       msg.includes("403") ||
-      msg.includes("Unauthorized") ||
       msg.includes("Invalid token") ||
-      msg.includes("Bearer token")
+      msg.includes("Unauthorized") ||
+      code === 401 ||
+      code === 403
     ) {
-      return { status: "AUTH_ERROR", code: 401, message: "HF_TOKEN Hugging Face tidak valid atau tidak memiliki akses." };
+      return {
+        category: "AUTH_ERROR",
+        isTransient: false,
+        message: "API Key / Token Hugging Face tidak valid atau izin ditolak (401/403).",
+      };
     }
 
-    if (msg.includes("429") || msg.includes("Rate limit") || msg.includes("too many requests") || code === 429) {
-      return { status: "RATE_LIMITED", code: 429, message: "Batas kuota / rate limit Hugging Face Inference API tercapai." };
+    if (
+      msg.includes("429") ||
+      msg.includes("Rate limit reached") ||
+      msg.includes("Too Many Requests") ||
+      code === 429
+    ) {
+      return {
+        category: "RATE_LIMIT",
+        isTransient: true,
+        message: "Batas kuota atau rate limit Hugging Face Inference tercapai (429).",
+      };
     }
 
-    if (msg.includes("404") || msg.includes("Model not found") || msg.includes("is currently loading") || code === 404) {
-      return { status: "MODEL_ERROR", code: 404, message: `Model Hugging Face '${this.getModel()}' sedang dimuat atau tidak ditemukan.` };
+    if (
+      msg.includes("404") ||
+      msg.includes("Model not found") ||
+      msg.includes("is currently loading") ||
+      msg.includes("not available") ||
+      code === 404 ||
+      code === 503
+    ) {
+      return {
+        category: "MODEL_UNAVAILABLE",
+        isTransient: true,
+        message: `Model Hugging Face '${this.getModel()}' sedang dimuat atau tidak tersedia pada serverless inference.`,
+      };
     }
 
-    if (msg.includes("500") || msg.includes("502") || msg.includes("503") || msg.includes("504") || code >= 500) {
-      return { status: "UPSTREAM_ERROR", code: code >= 500 ? code : 500, message: `Hugging Face API upstream mengalami gangguan (HTTP ${code}).` };
+    if (msg.includes("ETIMEDOUT") || msg.includes("timeout") || code === 504) {
+      return {
+        category: "TIMEOUT",
+        isTransient: true,
+        message: "Koneksi ke Hugging Face Inference API mengalami timeout.",
+      };
     }
 
-    if (msg.includes("ETIMEDOUT") || msg.includes("ECONNRESET") || msg.includes("ENOTFOUND") || msg.includes("fetch failed")) {
-      return { status: "NETWORK_ERROR", code: 504, message: "Gagal terhubung ke jaringan Hugging Face API." };
+    if (msg.includes("ECONNRESET") || msg.includes("ENOTFOUND") || msg.includes("fetch failed")) {
+      return {
+        category: "NETWORK_ERROR",
+        isTransient: true,
+        message: "Gagal terhubung ke jaringan Hugging Face API (Network Error).",
+      };
     }
 
-    return { status: "SERVER_ERROR", code: 500, message: msg || "Kesalahan internal pada Hugging Face Provider." };
+    if (code >= 500) {
+      return {
+        category: "UPSTREAM_ERROR",
+        isTransient: true,
+        message: `Hugging Face upstream server mengalami gangguan (HTTP ${code}).`,
+      };
+    }
+
+    return {
+      category: "PROVIDER_ERROR",
+      isTransient: false,
+      message: msg || "Kesalahan tidak terduga pada provider Hugging Face.",
+    };
   }
 
-  public async generateText(options: AiRequestOptions): Promise<{
-    success: boolean;
-    content?: string;
-    status: AiGatewayStatus;
-    code: number;
-    message?: string;
-  }> {
+  public async generate(task: AITask): Promise<AIProviderResult> {
+    const startTime = Date.now();
+
+    if (!this.isConfigured()) {
+      throw {
+        category: "NOT_CONFIGURED" as AIErrorCategory,
+        message: "HUGGINGFACE_API_KEY / HF_TOKEN belum dikonfigurasi pada server.",
+        isTransient: false,
+      };
+    }
+
+    const key = this.getKey()!.trim();
+    const model = this.getModel();
+
+    let fullPrompt = "";
+    if (task.systemInstruction) {
+      fullPrompt += `<|system|>\n${task.systemInstruction}\n`;
+    }
+    if (task.crmContext) {
+      const contextStr = typeof task.crmContext === "string"
+        ? task.crmContext
+        : JSON.stringify(task.crmContext, null, 2);
+      fullPrompt += `<|user|>\n--- [DATA CONTEXT BEST CRM] ---\n${contextStr}\n------------------------------\n\n${task.prompt}\n<|assistant|>\n`;
+    } else {
+      fullPrompt += `<|user|>\n${task.prompt}\n<|assistant|>\n`;
+    }
+
+    // Official Hugging Face Serverless Inference API endpoint
+    const url = `https://api-inference.huggingface.co/models/${model}`;
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000); // 20s timeout
+
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": "application/json",
+          "User-Agent": "aistudio-build",
+        },
+        body: JSON.stringify({
+          inputs: fullPrompt,
+          parameters: {
+            max_new_tokens: task.maxOutputTokens ?? 1024,
+            temperature: task.temperature ?? 0.7,
+            return_full_text: false,
+          },
+          options: {
+            wait_for_model: true,
+          },
+        }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => "");
+        let errorData: any = {};
+        try {
+          errorData = JSON.parse(errorText);
+        } catch {
+          errorData = { error: errorText };
+        }
+
+        const errorMsg = errorData.error || errorData.message || errorText || `HTTP ${response.status}`;
+        throw {
+          status: response.status,
+          message: errorMsg,
+        };
+      }
+
+      const data = await response.json();
+      let generatedText = "";
+      if (Array.isArray(data) && data[0]?.generated_text) {
+        generatedText = data[0].generated_text;
+      } else if (typeof data === "object" && data.generated_text) {
+        generatedText = data.generated_text;
+      } else if (typeof data === "string") {
+        generatedText = data;
+      }
+
+      const durationMs = Date.now() - startTime;
+      return {
+        text: generatedText.trim(),
+        provider: this.id,
+        model,
+        durationMs,
+      };
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      const isAbort = err.name === "AbortError";
+      const classified = this.classifyError(isAbort ? { status: 504, message: "ETIMEDOUT: Hugging Face request timed out after 20s" } : err);
+      throw {
+        ...classified,
+        durationMs: Date.now() - startTime,
+      };
+    }
+  }
+
+  public async testConnection(): Promise<TestConnectionResponse> {
+    const startTime = Date.now();
     if (!this.isConfigured()) {
       return {
         success: false,
+        provider: this.id,
         status: "NOT_CONFIGURED",
-        code: 400,
-        message: "HF_TOKEN belum dikonfigurasi pada server environment.",
+        message: "HUGGINGFACE_API_KEY / HF_TOKEN belum diisi.",
       };
     }
-
-    const client = this.getClient();
-    if (!client) {
-      return {
-        success: false,
-        status: "NOT_CONFIGURED",
-        code: 400,
-        message: "Gagal menginisialisasi Hugging Face SDK client.",
-      };
-    }
-
-    const modelName = this.getModel();
-    const fullPrompt = options.crmContext
-      ? `\n--- [DATA CONTEXT BEST CRM] ---\n${typeof options.crmContext === "string" ? options.crmContext : JSON.stringify(options.crmContext, null, 2)}\n------------------------------\n\n${options.prompt}`
-      : options.prompt;
 
     try {
-      const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [];
-      if (options.systemInstruction) {
-        messages.push({ role: "system", content: options.systemInstruction });
-      }
-      messages.push({ role: "user", content: fullPrompt });
-
-      const response = await client.chatCompletion({
-        model: modelName,
-        messages,
-        max_tokens: options.maxTokens || 1200,
+      const res = await this.generate({
+        prompt: "Reply only with OK",
+        systemInstruction: "Reply strictly with the word 'OK'.",
+        temperature: 0.1,
+        maxOutputTokens: 10,
       });
 
-      const text = response.choices[0]?.message?.content || "";
       return {
         success: true,
-        content: text,
+        provider: this.id,
         status: "CONNECTED",
-        code: 200,
+        message: "Koneksi Hugging Face Inference berhasil dan aktif.",
+        model: res.model,
+        latencyMs: Date.now() - startTime,
       };
     } catch (err: any) {
-      const classified = this.classifyError(err);
+      const category = err.category || this.classifyError(err).category;
       return {
         success: false,
-        status: classified.status,
-        code: classified.code,
-        message: classified.message,
+        provider: this.id,
+        status: category === "AUTH_ERROR" ? "AUTH_ERROR" : category === "RATE_LIMIT" ? "RATE_LIMIT" : category === "TIMEOUT" ? "TIMEOUT" : "ERROR",
+        message: err.message || "Gagal menghubungi Hugging Face Inference API.",
+        model: this.getModel(),
+        latencyMs: Date.now() - startTime,
       };
     }
   }
 
-  public async healthCheck(): Promise<ProviderHealth> {
+  public async healthCheck(circuitState: "CLOSED" | "OPEN" | "HALF_OPEN" = "CLOSED"): Promise<ProviderHealth> {
     const configured = this.isConfigured();
     const model = this.getModel();
 
     if (!configured) {
       return {
-        id: "huggingface",
+        id: this.id,
         name: this.name,
         configured: false,
         status: "NOT_CONFIGURED",
         model,
-        message: "HF_TOKEN belum dikonfigurasi pada Cloud Run Secret Manager.",
+        circuitBreakerState: circuitState,
+        capabilities: this.capabilities,
         lastCheck: new Date().toISOString(),
+        error: "HUGGINGFACE_API_KEY / HF_TOKEN belum dikonfigurasi.",
+        errorCategory: "NOT_CONFIGURED",
       };
     }
 
-    const res = await this.generateText({ prompt: "Jawab hanya OK.", taskType: "text", maxTokens: 10 });
+    if (circuitState === "OPEN") {
+      return {
+        id: this.id,
+        name: this.name,
+        configured: true,
+        status: "ERROR",
+        model,
+        circuitBreakerState: "OPEN",
+        capabilities: this.capabilities,
+        lastCheck: new Date().toISOString(),
+        error: "Circuit breaker is OPEN (cooldown in progress).",
+        errorCategory: "PROVIDER_ERROR",
+      };
+    }
+
+    const testRes = await this.testConnection();
     return {
-      id: "huggingface",
+      id: this.id,
       name: this.name,
       configured: true,
-      status: res.status,
+      status: testRes.status as AIStatus,
       model,
-      message: res.success ? "Layanan Hugging Face Fallback aktif dan merespons normal." : res.message || "Gagal melakukan health check Hugging Face.",
+      circuitBreakerState: circuitState,
+      capabilities: this.capabilities,
       lastCheck: new Date().toISOString(),
+      latencyMs: testRes.latencyMs,
+      error: testRes.success ? undefined : testRes.message,
+      errorCategory: testRes.success ? undefined : (testRes.status as AIErrorCategory),
     };
   }
 }

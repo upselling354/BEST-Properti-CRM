@@ -1,20 +1,44 @@
 import { GoogleGenAI } from "@google/genai";
-import { AiGatewayStatus, AiRequestOptions, ProviderHealth } from "../types";
+import { AIProvider, maskApiKey } from "../AIProvider";
+import {
+  AICapability,
+  AIErrorCategory,
+  AIProviderResult,
+  AIStatus,
+  AITask,
+  ProviderHealth,
+  TestConnectionResponse,
+} from "../types";
 
-export class GeminiProvider {
-  public readonly id = "gemini";
+export class GeminiProvider implements AIProvider {
+  public readonly id = "gemini" as const;
   public readonly name = "Google Gemini";
+  public readonly capabilities: AICapability[] = [
+    "GENERAL_CHAT",
+    "CRM_ANALYSIS",
+    "WHATSAPP_COPY",
+    "LEAD_SCORING",
+  ];
 
   private client: GoogleGenAI | null = null;
   private cachedKey: string | null = null;
 
   public getModel(): string {
-    return process.env.GEMINI_MODEL || "gemini-3.6-flash";
+    return process.env.GEMINI_MODEL || "gemini-2.0-flash";
   }
 
   public isConfigured(): boolean {
     const key = process.env.GEMINI_API_KEY;
     return Boolean(key && key.trim() !== "" && key !== "MY_GEMINI_API_KEY");
+  }
+
+  public getMaskedKey(): string {
+    return maskApiKey(process.env.GEMINI_API_KEY);
+  }
+
+  public supportsCapability(capability?: AICapability): boolean {
+    if (!capability) return true;
+    return this.capabilities.includes(capability);
   }
 
   private getClient(): GoogleGenAI | null {
@@ -35,9 +59,9 @@ export class GeminiProvider {
     return this.client;
   }
 
-  public classifyError(err: any): { status: AiGatewayStatus; code: number; message: string } {
+  public classifyError(err: any): { category: AIErrorCategory; isTransient: boolean; message: string } {
     if (!err) {
-      return { status: "CONNECTED", code: 200, message: "OK" };
+      return { category: "PROVIDER_ERROR", isTransient: false, message: "Unknown error" };
     }
     const msg = typeof err === "string" ? err : err.message || String(err);
     const code = err.status || err.code || err.statusCode || 500;
@@ -50,140 +74,205 @@ export class GeminiProvider {
       msg.includes("invalid authentication") ||
       msg.includes("API key not valid")
     ) {
-      return { status: "AUTH_ERROR", code: 401, message: "API Key Google Gemini tidak valid atau tidak memiliki izin." };
+      return {
+        category: "AUTH_ERROR",
+        isTransient: false,
+        message: "API Key Google Gemini tidak valid atau izin ditolak (401/403).",
+      };
     }
 
     if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("Quota exceeded") || code === 429) {
-      return { status: "RATE_LIMITED", code: 429, message: "Batas kuota / rate limit Gemini tercapai." };
+      return {
+        category: "RATE_LIMIT",
+        isTransient: true,
+        message: "Batas kuota atau rate limit Google Gemini terlampaui (429).",
+      };
     }
 
     if (msg.includes("404") || msg.includes("NOT_FOUND") || msg.includes("not found") || code === 404) {
-      return { status: "MODEL_ERROR", code: 404, message: `Model Gemini '${this.getModel()}' tidak ditemukan atau tidak tersedia.` };
+      return {
+        category: "MODEL_UNAVAILABLE",
+        isTransient: false,
+        message: `Model Gemini '${this.getModel()}' tidak ditemukan atau tidak didukung.`,
+      };
     }
 
-    if (
-      msg.includes("500") ||
-      msg.includes("502") ||
-      msg.includes("503") ||
-      msg.includes("504") ||
-      msg.includes("INTERNAL") ||
-      code >= 500
-    ) {
-      return { status: "UPSTREAM_ERROR", code: code >= 500 ? code : 500, message: `Google Gemini API upstream mengalami gangguan (HTTP ${code}).` };
+    if (msg.includes("ETIMEDOUT") || msg.includes("timeout") || msg.includes("Deadline exceeded") || code === 504) {
+      return {
+        category: "TIMEOUT",
+        isTransient: true,
+        message: "Koneksi ke Google Gemini mengalami timeout.",
+      };
     }
 
-    if (msg.includes("ETIMEDOUT") || msg.includes("ECONNRESET") || msg.includes("ENOTFOUND") || msg.includes("fetch failed")) {
-      return { status: "NETWORK_ERROR", code: 504, message: "Gagal terhubung ke jaringan Google Gemini API." };
+    if (msg.includes("ECONNRESET") || msg.includes("ENOTFOUND") || msg.includes("fetch failed")) {
+      return {
+        category: "NETWORK_ERROR",
+        isTransient: true,
+        message: "Gagal terhubung ke server Google Gemini API (Network Error).",
+      };
     }
 
-    return { status: "SERVER_ERROR", code: 500, message: msg || "Kesalahan internal pada Gemini Provider." };
+    if (msg.includes("500") || msg.includes("502") || msg.includes("503") || code >= 500) {
+      return {
+        category: "UPSTREAM_ERROR",
+        isTransient: true,
+        message: `Layanan upstream Google Gemini mengalami gangguan (HTTP ${code}).`,
+      };
+    }
+
+    return {
+      category: "PROVIDER_ERROR",
+      isTransient: false,
+      message: msg || "Kesalahan tidak terduga pada provider Google Gemini.",
+    };
   }
 
-  public async generateText(options: AiRequestOptions): Promise<{
-    success: boolean;
-    content?: string;
-    status: AiGatewayStatus;
-    code: number;
-    message?: string;
-  }> {
+  public async generate(task: AITask): Promise<AIProviderResult> {
+    const startTime = Date.now();
+
     if (!this.isConfigured()) {
-      return {
-        success: false,
-        status: "NOT_CONFIGURED",
-        code: 400,
-        message: "GEMINI_API_KEY belum dikonfigurasi pada server environment.",
+      throw {
+        category: "NOT_CONFIGURED" as AIErrorCategory,
+        message: "GEMINI_API_KEY belum dikonfigurasi pada server.",
+        isTransient: false,
       };
     }
 
     const client = this.getClient();
     if (!client) {
-      return {
-        success: false,
-        status: "NOT_CONFIGURED",
-        code: 400,
-        message: "Gagal menginisialisasi Gemini SDK client.",
+      throw {
+        category: "NOT_CONFIGURED" as AIErrorCategory,
+        message: "Gagal menginisialisasi Google Gemini client.",
+        isTransient: false,
       };
     }
 
-    const modelName = this.getModel();
-    const prompt = options.crmContext
-      ? `\n--- [DATA CONTEXT BEST CRM] ---\n${typeof options.crmContext === "string" ? options.crmContext : JSON.stringify(options.crmContext, null, 2)}\n------------------------------\n\n${options.prompt}`
-      : options.prompt;
-
-    const maxRetries = 2; // Retry transient up to 2 additional attempts
-    let attempt = 0;
-
-    while (attempt <= maxRetries) {
-      attempt++;
-      try {
-        const response = await client.models.generateContent({
-          model: modelName,
-          contents: prompt,
-          config: options.systemInstruction
-            ? { systemInstruction: options.systemInstruction }
-            : undefined,
-        });
-
-        const text = response.text || "";
-        return {
-          success: true,
-          content: text,
-          status: "CONNECTED",
-          code: 200,
-        };
-      } catch (err: any) {
-        const classified = this.classifyError(err);
-        const isTransient = classified.status === "RATE_LIMITED" || classified.status === "UPSTREAM_ERROR" || classified.status === "NETWORK_ERROR";
-
-        if (isTransient && attempt <= maxRetries) {
-          const delay = Math.pow(2, attempt) * 500 + Math.floor(Math.random() * 200);
-          console.warn(`[GeminiProvider] Transient error (${classified.status}). Retrying attempt ${attempt + 1} in ${delay}ms...`);
-          await new Promise((resolve) => setTimeout(resolve, delay));
-          continue;
-        }
-
-        return {
-          success: false,
-          status: classified.status,
-          code: classified.code,
-          message: classified.message,
-        };
-      }
+    const model = this.getModel();
+    let promptContent = task.prompt;
+    if (task.crmContext) {
+      const contextStr = typeof task.crmContext === "string"
+        ? task.crmContext
+        : JSON.stringify(task.crmContext, null, 2);
+      promptContent = `--- [DATA CONTEXT BEST CRM] ---\n${contextStr}\n------------------------------\n\n${task.prompt}`;
     }
 
-    return {
-      success: false,
-      status: "RATE_LIMITED",
-      code: 429,
-      message: "Batas maksimum percobaan koneksi ke Google Gemini tercapai.",
-    };
+    try {
+      const response = await client.models.generateContent({
+        model,
+        contents: promptContent,
+        config: {
+          systemInstruction: task.systemInstruction,
+          temperature: task.temperature,
+          maxOutputTokens: task.maxOutputTokens,
+        },
+      });
+
+      const text = response.text || "";
+      const durationMs = Date.now() - startTime;
+
+      return {
+        text,
+        provider: this.id,
+        model,
+        durationMs,
+      };
+    } catch (err: any) {
+      const classified = this.classifyError(err);
+      throw {
+        ...classified,
+        durationMs: Date.now() - startTime,
+      };
+    }
   }
 
-  public async healthCheck(): Promise<ProviderHealth> {
+  public async testConnection(): Promise<TestConnectionResponse> {
+    const startTime = Date.now();
+    if (!this.isConfigured()) {
+      return {
+        success: false,
+        provider: this.id,
+        status: "NOT_CONFIGURED",
+        message: "GEMINI_API_KEY belum diisi.",
+      };
+    }
+
+    try {
+      const res = await this.generate({
+        prompt: "Reply only with OK",
+        systemInstruction: "You are a healthcheck bot. Reply strictly with the word 'OK'.",
+        temperature: 0.1,
+        maxOutputTokens: 10,
+      });
+
+      return {
+        success: true,
+        provider: this.id,
+        status: "CONNECTED",
+        message: "Koneksi Google Gemini berhasil dan aktif.",
+        model: res.model,
+        latencyMs: Date.now() - startTime,
+      };
+    } catch (err: any) {
+      const category = err.category || this.classifyError(err).category;
+      return {
+        success: false,
+        provider: this.id,
+        status: category === "AUTH_ERROR" ? "AUTH_ERROR" : category === "RATE_LIMIT" ? "RATE_LIMIT" : category === "TIMEOUT" ? "TIMEOUT" : "ERROR",
+        message: err.message || "Gagal menghubungi Google Gemini API.",
+        model: this.getModel(),
+        latencyMs: Date.now() - startTime,
+      };
+    }
+  }
+
+  public async healthCheck(circuitState: "CLOSED" | "OPEN" | "HALF_OPEN" = "CLOSED"): Promise<ProviderHealth> {
     const configured = this.isConfigured();
     const model = this.getModel();
 
     if (!configured) {
       return {
-        id: "gemini",
+        id: this.id,
         name: this.name,
         configured: false,
         status: "NOT_CONFIGURED",
         model,
-        message: "GEMINI_API_KEY tidak ditemukan pada Cloud Run Secret Manager / Environment.",
+        circuitBreakerState: circuitState,
+        capabilities: this.capabilities,
         lastCheck: new Date().toISOString(),
+        error: "GEMINI_API_KEY belum dikonfigurasi.",
+        errorCategory: "NOT_CONFIGURED",
       };
     }
 
-    const res = await this.generateText({ prompt: "OK", taskType: "text" });
+    if (circuitState === "OPEN") {
+      return {
+        id: this.id,
+        name: this.name,
+        configured: true,
+        status: "ERROR",
+        model,
+        circuitBreakerState: "OPEN",
+        capabilities: this.capabilities,
+        lastCheck: new Date().toISOString(),
+        error: "Circuit breaker is OPEN (cooldown in progress).",
+        errorCategory: "PROVIDER_ERROR",
+      };
+    }
+
+    const testRes = await this.testConnection();
     return {
-      id: "gemini",
+      id: this.id,
       name: this.name,
       configured: true,
-      status: res.status,
+      status: testRes.status as AIStatus,
       model,
-      message: res.success ? "Layanan Google Gemini aktif dan merespons normal." : res.message || "Gagal melakukan health check Gemini.",
+      circuitBreakerState: circuitState,
+      capabilities: this.capabilities,
       lastCheck: new Date().toISOString(),
+      latencyMs: testRes.latencyMs,
+      error: testRes.success ? undefined : testRes.message,
+      errorCategory: testRes.success ? undefined : (testRes.status as AIErrorCategory),
     };
   }
 }

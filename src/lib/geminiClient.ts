@@ -55,21 +55,26 @@ export function extractErrorMessage(value: unknown, fallback = "Terjadi kesalaha
 export function getStatusGuidance(status?: string): string {
   switch (status) {
     case "NOT_CONFIGURED":
-      return "Gemini API belum dikonfigurasi pada server BEST (GEMINI_API_KEY tidak ditemukan).";
+      return "API Key belum dikonfigurasi pada server BEST CRM.";
     case "AUTH_ERROR":
-      return "Kredensial Gemini API (API Key) pada server tidak valid atau tidak memiliki izin.";
+      return "Kredensial API Key tidak valid atau izin ditolak (401/403).";
     case "RATE_LIMITED":
-      return "Layanan Gemini sedang mencapai batas kuota (rate limit). Silakan coba kembali beberapa saat lagi.";
+    case "RATE_LIMIT":
+      return "Layanan sedang mencapai batas kuota (rate limit 429). Silakan tunggu beberapa saat lagi.";
     case "MODEL_ERROR":
-      return "Model Gemini yang dikonfigurasi tidak dapat diakses atau belum diaktifkan pada proyek Google Cloud ini.";
+    case "MODEL_UNAVAILABLE":
+      return "Model AI yang dipilih tidak tersedia atau sedang offline.";
+    case "TIMEOUT":
+      return "Koneksi ke AI Provider mengalami timeout (batas waktu tercapai).";
     case "UPSTREAM_ERROR":
-      return "Layanan Google Gemini API upstream sedang mengalami gangguan sementara (HTTP 500/503).";
+      return "Layanan AI provider upstream sedang mengalami gangguan sementara.";
     case "NETWORK_ERROR":
-      return "BEST AI Gateway tidak dapat menjangkau koneksi internet / server Google Gemini API.";
+      return "BEST AI Gateway tidak dapat menjangkau koneksi internet / server AI.";
     case "SERVER_ERROR":
-      return "Terjadi kesalahan internal pada BEST AI Gateway server.";
+    case "ERROR":
+      return "Terjadi kesalahan pada AI Gateway server.";
     default:
-      return "Silakan periksa log server atau coba beberapa saat lagi.";
+      return "Silakan periksa konfigurasi server atau coba beberapa saat lagi.";
   }
 }
 
@@ -82,7 +87,133 @@ export function parseGeminiError(error: any, status?: string): string {
 }
 
 /**
- * Fetch status of Hugging Face fallback provider
+ * Test individual AI provider connection (Gemini, OpenAI, Hugging Face)
+ */
+export async function testAiProvider(provider: "gemini" | "openai" | "huggingface"): Promise<{
+  success: boolean;
+  provider: string;
+  status: string;
+  message?: string;
+  model?: string;
+  latencyMs?: number;
+}> {
+  try {
+    const res = await fetch(`/api/ai/test/${provider}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+    });
+    const data = await res.json().catch(() => ({
+      success: false,
+      provider,
+      status: "ERROR",
+      message: `HTTP ${res.status}: ${res.statusText}`,
+    }));
+    return data;
+  } catch (err: any) {
+    return {
+      success: false,
+      provider,
+      status: "NETWORK_ERROR",
+      message: extractErrorMessage(err, "Gagal menghubungi server."),
+    };
+  }
+}
+
+/**
+ * Get AI provider statuses
+ */
+export async function getAiProvidersStatus(): Promise<any> {
+  try {
+    const res = await fetch("/api/ai/providers/status", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    if (res.headers.get("content-type")?.includes("application/json")) {
+      return await res.json();
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Get AI Admin configuration info (masked keys & priority)
+ */
+export async function getAiConfig(userRole?: string): Promise<{
+  providers: Array<{
+    provider: "gemini" | "openai" | "huggingface";
+    name: string;
+    configured: boolean;
+    maskedKey: string;
+    model: string;
+    capabilities: string[];
+    isPrimary: boolean;
+    priorityRank: number;
+  }>;
+  routing: {
+    primary: "gemini" | "openai" | "huggingface";
+    fallback1: "gemini" | "openai" | "huggingface";
+    fallback2: "gemini" | "openai" | "huggingface";
+  };
+} | null> {
+  try {
+    const res = await fetch("/api/ai/config", {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "X-User-Role": userRole || "admin",
+      },
+    });
+    if (res.ok) {
+      return await res.json();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Save AI configuration & routing priority
+ */
+export async function saveAiConfig(
+  payload: {
+    routing?: {
+      primary: string;
+      fallback1: string;
+      fallback2: string;
+    };
+    apiKey?: string;
+    provider?: string;
+    userId?: string;
+  },
+  userRole?: string
+): Promise<{ success: boolean; message?: string; error?: string; routing?: any; providers?: any }> {
+  try {
+    const res = await fetch("/api/ai/config", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "X-User-Role": userRole || "admin",
+      },
+      body: JSON.stringify(payload),
+    });
+    return await res.json();
+  } catch (err: any) {
+    return {
+      success: false,
+      error: extractErrorMessage(err, "Gagal menghubungi server untuk menyimpan konfigurasi."),
+    };
+  }
+}
+
+/**
+ * Fetch status of Hugging Face fallback provider (backward compatible)
  */
 export async function getHuggingFaceStatus(): Promise<any> {
   try {
@@ -152,7 +283,7 @@ export async function getGeminiStatus(): Promise<GeminiStatus> {
   try {
     const res = await fetch("/api/ai/gemini/status", {
       method: "GET",
-      headers: { "Accept": "application/json" },
+      headers: { Accept: "application/json" },
     });
     const contentType = res.headers.get("content-type") || "";
     if (contentType.includes("application/json")) {
@@ -192,7 +323,7 @@ export async function callGeminiApi(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Accept": "application/json",
+        Accept: "application/json",
       },
       body: JSON.stringify({
         ...bodyPayload,
@@ -239,4 +370,3 @@ export async function callGeminiApi(
     };
   }
 }
-
