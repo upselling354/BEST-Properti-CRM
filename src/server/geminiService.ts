@@ -1,7 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
+import { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL } from "./ai/config";
 
-export const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.6-flash";
-export const FALLBACK_GEMINI_MODEL = "gemini-2.5-flash";
+export { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL };
 
 export interface GeminiStatusResponse {
   provider: "gemini";
@@ -192,6 +192,7 @@ export async function executeGeminiRequest<T>(
 }> {
   const requestId = `req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const modelToUse = overrideModel || DEFAULT_GEMINI_MODEL;
+  const normalizedModel = modelToUse.startsWith("models/") ? modelToUse : `models/${modelToUse}`;
   const configured = isGeminiConfigured();
 
   const ai = getGeminiClient();
@@ -226,8 +227,8 @@ export async function executeGeminiRequest<T>(
     while (attempt <= maxRetries) {
       attempt++;
       try {
-        console.log(`[Gemini Gateway] SDK call started. requestId=${requestId}, feature=${featureName}, model=${modelToUse}, attempt=${attempt}`);
-        const result = await requestFn(ai, modelToUse);
+        console.log(`[Gemini Gateway] SDK call started. requestId=${requestId}, feature=${featureName}, model=${normalizedModel}, attempt=${attempt}`);
+        const result = await requestFn(ai, normalizedModel);
         const latencyMs = Date.now() - startTime;
         console.log(`[Gemini Gateway] SDK call completed successfully. requestId=${requestId}, latency=${latencyMs}ms`);
 

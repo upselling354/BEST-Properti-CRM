@@ -18,6 +18,9 @@ import { aiRouter } from "./src/server/ai/aiRouter";
 import { geminiProvider } from "./src/server/ai/providers/geminiProvider";
 import { openAiProvider } from "./src/server/ai/providers/openAiProvider";
 import { huggingFaceProvider } from "./src/server/ai/providers/huggingFaceProvider";
+import { verifyFirebaseTokenAndRole, AuthVerificationResult } from "./src/server/firebaseAdmin";
+import { aiSecretService } from "./src/server/ai/secretService";
+import { saveRoutingConfigToFirestore } from "./src/server/ai/routingPersistence";
 
 dotenv.config();
 
@@ -519,18 +522,18 @@ app.all("/api/chat/retry", async (req, res) => {
 // ======================== AI GATEWAY & MULTI-PROVIDER ENDPOINTS ========================
 
 // Authentication & Role Check middleware for Admin AI configuration
-function requireAdminRole(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const authHeaderRole = req.headers["x-user-role"] as string | undefined;
-  const bodyRole = req.body?.userRole as string | undefined;
-  const role = (authHeaderRole || bodyRole || "").toLowerCase();
+async function requireAdminRole(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const authHeader = req.headers.authorization;
+  const result: AuthVerificationResult = await verifyFirebaseTokenAndRole(authHeader);
 
-  // If role is provided and not admin/owner, block access
-  if (role && !["admin", "owner", "superadmin"].includes(role)) {
-    return res.status(403).json({
+  if (result.ok === false) {
+    return res.status(result.status).json({
       success: false,
-      error: "Akses ditolak: Hanya akun dengan role Admin atau Owner yang diizinkan mengubah konfigurasi AI Provider.",
+      error: result.error,
     });
   }
+
+  (req as any).auth = result.user;
   next();
 }
 
@@ -547,8 +550,8 @@ app.get("/api/ai/providers/status", async (_req, res) => {
   }
 });
 
-// 2. Test Connection Endpoints: POST /api/ai/test/gemini, POST /api/ai/test/openai, POST /api/ai/test/huggingface
-app.post("/api/ai/test/gemini", async (_req, res) => {
+// 2. Test Connection Endpoints: Protected with requireAdminRole
+app.post("/api/ai/test/gemini", requireAdminRole, async (_req, res) => {
   try {
     const result = await geminiProvider.testConnection();
     res.status(200).json(result);
@@ -562,7 +565,7 @@ app.post("/api/ai/test/gemini", async (_req, res) => {
   }
 });
 
-app.post("/api/ai/test/openai", async (_req, res) => {
+app.post("/api/ai/test/openai", requireAdminRole, async (_req, res) => {
   try {
     const result = await openAiProvider.testConnection();
     res.status(200).json(result);
@@ -576,7 +579,7 @@ app.post("/api/ai/test/openai", async (_req, res) => {
   }
 });
 
-app.post("/api/ai/test/huggingface", async (_req, res) => {
+app.post("/api/ai/test/huggingface", requireAdminRole, async (_req, res) => {
   try {
     const result = await huggingFaceProvider.testConnection();
     res.status(200).json(result);
@@ -605,48 +608,52 @@ app.get("/api/ai/config", requireAdminRole, (_req, res) => {
 });
 
 app.post("/api/ai/config", requireAdminRole, async (req, res) => {
-  const { routing, apiKey, provider, userId } = req.body || {};
+  const { routing, apiKey, provider } = req.body || {};
+  const currentUid = (req as any).auth?.uid || "admin-system";
 
   try {
-    // 1. Handle Routing Priority Update if provided
+    // 1. Handle Routing Priority Update if provided (Persisted to Firestore)
     let updatedRouting = aiRouter.getRoutingConfig();
     if (routing) {
-      updatedRouting = aiRouter.setRoutingConfig({
-        primary: routing.primary,
-        fallback1: routing.fallback1,
-        fallback2: routing.fallback2,
-      });
+      const persistedRouting = await saveRoutingConfigToFirestore(routing, currentUid);
+      updatedRouting = aiRouter.setRoutingConfig(persistedRouting);
+
+      console.log(
+        JSON.stringify({
+          auditLog: true,
+          action: "UPDATE_AI_ROUTING",
+          adminUid: currentUid,
+          primary: updatedRouting.primary,
+          timestamp: new Date().toISOString(),
+          success: true,
+        })
+      );
     }
 
-    // 2. Handle API Key update securely
-    let secretUpdateNotice = "Routing konfigurasi berhasil disimpan.";
+    // 2. Handle API Key update securely (Secret Manager + Invalidation)
+    let secretUpdateNotice = "Konfigurasi routing AI berhasil disimpan ke database Firestore.";
     if (apiKey && typeof apiKey === "string" && apiKey.trim() !== "") {
       const targetProvider = String(provider || "").toLowerCase();
       const sanitizedKey = apiKey.trim();
 
-      // Check if Secret Manager is configured
-      const hasGcpSecretManager = Boolean(process.env.GOOGLE_CLOUD_PROJECT || process.env.GCP_PROJECT);
-
-      if (targetProvider === "gemini") {
-        process.env.GEMINI_API_KEY = sanitizedKey;
-      } else if (targetProvider === "openai") {
-        process.env.OPENAI_API_KEY = sanitizedKey;
-      } else if (targetProvider === "huggingface") {
-        process.env.HUGGINGFACE_API_KEY = sanitizedKey;
-        process.env.HF_TOKEN = sanitizedKey;
+      if (!["gemini", "openai", "huggingface"].includes(targetProvider)) {
+        return res.status(400).json({
+          success: false,
+          error: `Provider '${targetProvider}' tidak valid.`,
+        });
       }
 
-      secretUpdateNotice = hasGcpSecretManager
-        ? `API Key untuk ${targetProvider.toUpperCase()} berhasil dimuat ke Cloud Run Environment & Secret Manager.`
-        : `API Key untuk ${targetProvider.toUpperCase()} berhasil diperbarui pada runtime backend.`;
+      const secretResult = await aiSecretService.setSecret(targetProvider as any, sanitizedKey);
+      secretUpdateNotice = secretResult.message;
 
-      // Audit Log (Zero-Secret logging: never log apiKey)
+      // Audit Log (Zero-Secret logging: never log apiKey or bearer tokens)
       console.log(
         JSON.stringify({
           auditLog: true,
-          action: "UPDATE_AI_CONFIG",
+          action: "UPDATE_AI_KEY",
           provider: targetProvider,
-          adminUserId: userId || "admin-system",
+          persistent: secretResult.persistent,
+          adminUid: currentUid,
           timestamp: new Date().toISOString(),
           success: true,
         })
@@ -1614,6 +1621,13 @@ app.post("/api/webhooks/berdu", async (req, res) => {
 // ======================== STATIC FILE SERVING & VITE ========================
 
 async function startServer() {
+  // Initialize AI routing from Firestore persistence (cold-start recovery)
+  try {
+    await aiRouter.initFromPersistence();
+  } catch (initErr: any) {
+    console.warn("[Server] Initializing AI routing from persistence failed, using env defaults:", initErr?.message || initErr);
+  }
+
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },

@@ -1,4 +1,6 @@
 import { AIProvider, maskApiKey } from "../AIProvider";
+import { DEFAULT_HUGGINGFACE_MODEL } from "../config";
+import { aiSecretService } from "../secretService";
 import {
   AICapability,
   AIErrorCategory,
@@ -20,11 +22,11 @@ export class HuggingFaceProvider implements AIProvider {
   ];
 
   public getModel(): string {
-    return process.env.HUGGINGFACE_MODEL || "meta-llama/Llama-3.2-3B-Instruct";
+    return DEFAULT_HUGGINGFACE_MODEL;
   }
 
-  private getKey(): string | undefined {
-    return process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN;
+  private getKey(): string | null {
+    return aiSecretService.getSecretSync("huggingface");
   }
 
   public isConfigured(): boolean {

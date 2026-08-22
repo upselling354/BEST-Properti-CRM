@@ -1,3 +1,5 @@
+import { auth } from "../firebase";
+
 export interface GeminiStatus {
   provider: "gemini";
   configured: boolean;
@@ -98,11 +100,13 @@ export async function testAiProvider(provider: "gemini" | "openai" | "huggingfac
   latencyMs?: number;
 }> {
   try {
+    const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => "") : "";
     const res = await fetch(`/api/ai/test/${provider}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
       },
     });
     const data = await res.json().catch(() => ({
@@ -143,7 +147,7 @@ export async function getAiProvidersStatus(): Promise<any> {
 /**
  * Get AI Admin configuration info (masked keys & priority)
  */
-export async function getAiConfig(userRole?: string): Promise<{
+export async function getAiConfig(_userRole?: string): Promise<{
   providers: Array<{
     provider: "gemini" | "openai" | "huggingface";
     name: string;
@@ -161,11 +165,12 @@ export async function getAiConfig(userRole?: string): Promise<{
   };
 } | null> {
   try {
+    const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => "") : "";
     const res = await fetch("/api/ai/config", {
       method: "GET",
       headers: {
         Accept: "application/json",
-        "X-User-Role": userRole || "admin",
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
       },
     });
     if (res.ok) {
@@ -191,15 +196,16 @@ export async function saveAiConfig(
     provider?: string;
     userId?: string;
   },
-  userRole?: string
+  _userRole?: string
 ): Promise<{ success: boolean; message?: string; error?: string; routing?: any; providers?: any }> {
   try {
+    const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => "") : "";
     const res = await fetch("/api/ai/config", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
-        "X-User-Role": userRole || "admin",
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
       },
       body: JSON.stringify(payload),
     });

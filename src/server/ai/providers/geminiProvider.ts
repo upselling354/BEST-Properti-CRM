@@ -1,5 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { AIProvider, maskApiKey } from "../AIProvider";
+import { DEFAULT_GEMINI_MODEL } from "../config";
+import { aiSecretService } from "../secretService";
 import {
   AICapability,
   AIErrorCategory,
@@ -24,16 +26,16 @@ export class GeminiProvider implements AIProvider {
   private cachedKey: string | null = null;
 
   public getModel(): string {
-    return process.env.GEMINI_MODEL || "gemini-2.0-flash";
+    return DEFAULT_GEMINI_MODEL;
   }
 
   public isConfigured(): boolean {
-    const key = process.env.GEMINI_API_KEY;
+    const key = aiSecretService.getSecretSync("gemini");
     return Boolean(key && key.trim() !== "" && key !== "MY_GEMINI_API_KEY");
   }
 
   public getMaskedKey(): string {
-    return maskApiKey(process.env.GEMINI_API_KEY);
+    return maskApiKey(aiSecretService.getSecretSync("gemini"));
   }
 
   public supportsCapability(capability?: AICapability): boolean {
@@ -41,9 +43,11 @@ export class GeminiProvider implements AIProvider {
     return this.capabilities.includes(capability);
   }
 
-  private getClient(): GoogleGenAI | null {
-    if (!this.isConfigured()) return null;
-    const currentKey = process.env.GEMINI_API_KEY!.trim();
+  private async getClient(): Promise<GoogleGenAI | null> {
+    const currentKey = await aiSecretService.getSecret("gemini");
+    if (!currentKey || currentKey.trim() === "" || currentKey === "MY_GEMINI_API_KEY") {
+      return null;
+    }
 
     if (!this.client || this.cachedKey !== currentKey) {
       this.cachedKey = currentKey;
@@ -139,7 +143,7 @@ export class GeminiProvider implements AIProvider {
       };
     }
 
-    const client = this.getClient();
+    const client = await this.getClient();
     if (!client) {
       throw {
         category: "NOT_CONFIGURED" as AIErrorCategory,
@@ -148,7 +152,8 @@ export class GeminiProvider implements AIProvider {
       };
     }
 
-    const model = this.getModel();
+    const rawModel = this.getModel();
+    const model = rawModel.startsWith("models/") ? rawModel : `models/${rawModel}`;
     let promptContent = task.prompt;
     if (task.crmContext) {
       const contextStr = typeof task.crmContext === "string"
@@ -174,7 +179,7 @@ export class GeminiProvider implements AIProvider {
       return {
         text,
         provider: this.id,
-        model,
+        model: rawModel,
         durationMs,
       };
     } catch (err: any) {

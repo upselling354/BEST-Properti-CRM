@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@google-cloud/secret-manager": "^7.0.0",
     "@google/genai": "^2.4.0",
     "@huggingface/inference": "^4.13.25",
     "@tailwindcss/vite": "^4.1.14",
@@ -19,6 +20,7 @@
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "firebase": "^12.15.0",
+    "firebase-admin": "^14.2.0",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "openai": "^7.4.0",

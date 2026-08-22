@@ -3,6 +3,8 @@ import { ProviderCircuitBreaker } from "./circuitBreaker";
 import { geminiProvider } from "./providers/geminiProvider";
 import { huggingFaceProvider } from "./providers/huggingFaceProvider";
 import { openAiProvider } from "./providers/openAiProvider";
+import { loadRoutingConfigFromFirestore, saveRoutingConfigToFirestore } from "./routingPersistence";
+import { aiSecretService } from "./secretService";
 import {
   AICapability,
   AIErrorCategory,
@@ -51,6 +53,20 @@ export class AIProviderRouter {
     };
 
     this.normalizeRoutingConfig();
+  }
+
+  /**
+   * Cold-start initialization from persistent Firestore config
+   */
+  public async initFromPersistence(): Promise<void> {
+    try {
+      const persisted = await loadRoutingConfigFromFirestore();
+      this.routingConfig = persisted;
+      this.normalizeRoutingConfig();
+      console.log(`[AIRouter] Initialized routing from persistence: Primary=${this.routingConfig.primary}`);
+    } catch (err: any) {
+      console.warn("[AIRouter] Could not load persisted routing, using env defaults:", err?.message || err);
+    }
   }
 
   private normalizeRoutingConfig(): void {

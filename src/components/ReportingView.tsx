@@ -1225,6 +1225,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
         const cumulativeActivities = totalDashboardActivities + clientLogsCount;
 
+        // Calculate survey visits brought by this sales agent
+        const salesSurveyLeads = salesLeads.filter(hasEverReachedSurvey);
+
         // Calculate closing deals
         const closings = salesLeads.filter(l => l.status === "Closing");
         const bookings = salesLeads.filter(l => l.status === "Booking");
@@ -1246,13 +1249,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           nama: member.name,
           email: member.email,
           totalLeads: salesLeads.length,
+          surveysCount: salesSurveyLeads.length,
+          surveyLeadsList: salesSurveyLeads,
           aktivitasHarian: cumulativeActivities,
           revenue: revenueIDR,
           closings: closings.length,
           bookings: bookings.length,
           rate: rate
         };
-      }).sort((a, b) => b.revenue - a.revenue || b.aktivitasHarian - a.aktivitasHarian); // Sorted by money produced then activities
+      }).sort((a, b) => b.revenue - a.revenue || b.surveysCount - a.surveysCount || b.aktivitasHarian - a.aktivitasHarian); // Sorted by revenue then surveys then activities
   }, [teamMembers, filteredLeads, activities, projects]);
 
   // Daily activities details for Laporan Harian
@@ -4344,6 +4349,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       <th className="py-3 px-4 text-center">Rangking</th>
                       <th className="py-3 px-4">Nama Agen Sales</th>
                       <th className="py-3 px-4 text-center">Prospek Terbina (Leads)</th>
+                      <th className="py-3 px-4 text-center">Mendatangkan Survei</th>
                       <th className="py-3 px-4 text-center">Aktivitas Harian (WhatsApp/Calls)</th>
                       <th className="py-3 px-4 text-center">Pencapaian Unit Deal</th>
                       <th className="py-3 px-4 text-right">Uang Jual yang Dihasilkan (Revenue IDR)</th>
@@ -4366,6 +4372,25 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             <span className="block text-[8.5px] text-slate-400 font-normal italic lowercase">{row.email}</span>
                           </td>
                           <td className="py-3 px-4 text-center font-mono">{row.totalLeads} Prospek</td>
+                          <td className="py-3 px-4 text-center">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDrillDownModal({
+                                  isOpen: true,
+                                  title: `Daftar Survei Lokasi Sales: ${row.nama}`,
+                                  subtitle: `Total ${row.surveysCount} konsumen prospek yang berhasil didatangkan survei oleh ${row.nama}`,
+                                  metricType: "leads",
+                                  leadsList: row.surveyLeadsList || []
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20 font-bold font-mono text-xs cursor-pointer transition-all hover:scale-105"
+                              title="Klik untuk melihat daftar konsumen yang survei"
+                            >
+                              <span>{row.surveysCount}</span>
+                              <span className="text-[10px] font-medium text-slate-400">Survei ↗</span>
+                            </button>
+                          </td>
                           <td className="py-3 px-4 text-center font-mono font-semibold text-slate-700 dark:text-slate-300">
                             {row.aktivitasHarian} Aktivitas
                           </td>

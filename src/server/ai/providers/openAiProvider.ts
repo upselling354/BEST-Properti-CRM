@@ -1,5 +1,7 @@
 import OpenAI from "openai";
 import { AIProvider, maskApiKey } from "../AIProvider";
+import { DEFAULT_OPENAI_MODEL } from "../config";
+import { aiSecretService } from "../secretService";
 import {
   AICapability,
   AIErrorCategory,
@@ -24,16 +26,16 @@ export class OpenAIProvider implements AIProvider {
   private cachedKey: string | null = null;
 
   public getModel(): string {
-    return process.env.OPENAI_MODEL || "gpt-4o-mini";
+    return DEFAULT_OPENAI_MODEL;
   }
 
   public isConfigured(): boolean {
-    const key = process.env.OPENAI_API_KEY;
+    const key = aiSecretService.getSecretSync("openai");
     return Boolean(key && key.trim() !== "" && key !== "MY_OPENAI_API_KEY");
   }
 
   public getMaskedKey(): string {
-    return maskApiKey(process.env.OPENAI_API_KEY);
+    return maskApiKey(aiSecretService.getSecretSync("openai"));
   }
 
   public supportsCapability(capability?: AICapability): boolean {
@@ -41,9 +43,11 @@ export class OpenAIProvider implements AIProvider {
     return this.capabilities.includes(capability);
   }
 
-  private getClient(): OpenAI | null {
-    if (!this.isConfigured()) return null;
-    const currentKey = process.env.OPENAI_API_KEY!.trim();
+  private async getClient(): Promise<OpenAI | null> {
+    const currentKey = await aiSecretService.getSecret("openai");
+    if (!currentKey || currentKey.trim() === "" || currentKey === "MY_OPENAI_API_KEY") {
+      return null;
+    }
 
     if (!this.client || this.cachedKey !== currentKey) {
       this.cachedKey = currentKey;
@@ -159,7 +163,7 @@ export class OpenAIProvider implements AIProvider {
       };
     }
 
-    const client = this.getClient();
+    const client = await this.getClient();
     if (!client) {
       throw {
         category: "NOT_CONFIGURED" as AIErrorCategory,
