@@ -442,7 +442,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       { key: "Cold Leads", label: "Cold Leads", color: "#3B82F6", bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30", desc: "Konsumen baru, respon pasif / belum ada minat beli mendesak" },
       { key: "Warm Leads", label: "Warm Leads", color: "#F59E0B", bg: "bg-amber-500/10", text: "text-amber-600 dark:text-amber-400", border: "border-amber-500/30", desc: "Tertarik & aktif bertanya, berpotensi dijadwalkan survei" },
       { key: "Hot Leads", label: "Hot Leads", color: "#EF4444", bg: "bg-rose-500/10", text: "text-rose-600 dark:text-rose-400", border: "border-rose-500/30", desc: "Prioritas tinggi, siap survei lokasi / minta harga & skema bayar" },
-      { key: "Survey", label: "Survei Lokasi", color: "#10B981", bg: "bg-emerald-500/10", text: "text-emerald-600 dark:text-emerald-400", border: "border-emerald-500/30", desc: "Konsumen sudah datang / pernah melakukan survei ke lokasi proyek" },
+      { key: "Survey", label: "Leads Survei", color: "#10B981", bg: "bg-emerald-500/10", text: "text-emerald-600 dark:text-emerald-400", border: "border-emerald-500/30", desc: "Konsumen sudah datang / pernah melakukan survei ke lokasi proyek" },
       { key: "Negosiasi", label: "Tahap Negosiasi", color: "#8B5CF6", bg: "bg-purple-500/10", text: "text-purple-600 dark:text-purple-400", border: "border-purple-500/30", desc: "Diskusi harga, diskon, skema KPR, atau pemilihan unit" },
       { key: "Booking", label: "Booking Fee", color: "#6366F1", bg: "bg-indigo-500/10", text: "text-indigo-600 dark:text-indigo-400", border: "border-indigo-500/30", desc: "Konsumen telah membayar UTJ / Booking Fee resmi" },
       { key: "Closing", label: "Closing / Akad", color: "#059669", bg: "bg-emerald-600/10", text: "text-emerald-700 dark:text-emerald-300", border: "border-emerald-600/30", desc: "Pemberkasan lengkap / Akad kredit / Lunas Cash" },
@@ -450,7 +450,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     ];
 
     const breakdown = categories.map(cat => {
-      const items = periodLeads.filter(l => l.status === cat.key);
+      const items = periodLeads.filter(l => {
+        if (cat.key === "Survey") {
+          return l.status === "Survey" || l.status === "Survei" || (l.status && l.status.toLowerCase().includes("survei")) || (l.status && l.status.toLowerCase().includes("survey"));
+        }
+        return l.status === cat.key;
+      });
       const count = items.length;
       const percentage = totalCount > 0 ? ((count / totalCount) * 100).toFixed(1) : "0.0";
       return {
@@ -465,10 +470,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const coldItem = breakdown.find(b => b.key === "Cold Leads");
     const warmItem = breakdown.find(b => b.key === "Warm Leads");
     const hotItem = breakdown.find(b => b.key === "Hot Leads");
+    const surveyItem = breakdown.find(b => b.key === "Survey");
 
     const coldPct = coldItem ? coldItem.percentage : 0;
     const warmPct = warmItem ? warmItem.percentage : 0;
     const hotPct = hotItem ? hotItem.percentage : 0;
+    const surveyPct = surveyItem ? surveyItem.percentage : 0;
+    const surveyCount = surveyItem ? surveyItem.count : 0;
 
     // Monthly historical trends for Cold, Warm, Hot over last 6 months
     const monthlyTrends = [];
@@ -489,7 +497,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         cold: mLeads.filter(l => l.status === "Cold Leads").length,
         warm: mLeads.filter(l => l.status === "Warm Leads").length,
         hot: mLeads.filter(l => l.status === "Hot Leads").length,
-        survei: mLeads.filter(l => l.status === "Survey").length,
+        survei: mLeads.filter(l => l.status === "Survey" || l.status === "Survei" || (l.status && l.status.toLowerCase().includes("survei")) || (l.status && l.status.toLowerCase().includes("survey"))).length,
         closing: mLeads.filter(l => l.status === "Closing").length,
         total: mLeads.length
       });
@@ -503,7 +511,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       
       const wMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - distanceToMonday - (i * 7), 0, 0, 0);
 
-      const wSunday = new Date(wMonday.getFullYear(), wMonday.getMonth(), wMonday.getDate() + 6, 23, 59, 59, 999);
+      const wSunday = new Date(wMonday.getFullYear(), wMonday.getDate() + 6, 23, 59, 59, 999);
 
       const label = i === 0 ? "Minggu Ini" : i === 1 ? "1 Mgg Lalu" : i === 2 ? "2 Mgg Lalu" : "3 Mgg Lalu";
 
@@ -518,7 +526,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         cold: wLeads.filter(l => l.status === "Cold Leads").length,
         warm: wLeads.filter(l => l.status === "Warm Leads").length,
         hot: wLeads.filter(l => l.status === "Hot Leads").length,
-        survei: wLeads.filter(l => l.status === "Survey").length,
+        survei: wLeads.filter(l => l.status === "Survey" || l.status === "Survei" || (l.status && l.status.toLowerCase().includes("survei")) || (l.status && l.status.toLowerCase().includes("survey"))).length,
         closing: wLeads.filter(l => l.status === "Closing").length,
         total: wLeads.length
       });
@@ -531,6 +539,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       coldPct,
       warmPct,
       hotPct,
+      surveyPct,
+      surveyCount,
       monthlyTrends,
       weeklyTrends
     };
@@ -3835,7 +3845,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       <Target className="w-4 h-4" />
                     </span>
                     <h4 className="text-xs font-black uppercase text-slate-800 dark:text-slate-100 tracking-wider">
-                      Analisis Persentase & Distribusi Kualitas Leads (Cold, Warm, Hot)
+                      Analisis Persentase & Distribusi Kualitas Leads (Cold, Warm, Hot, Survei)
                     </h4>
                     <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                       CRM Quality Audit
@@ -3969,7 +3979,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               </div>
 
               {/* Summary Metrics Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
                 {/* Total Leads */}
                 <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl">
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Leads In Period</span>
@@ -4073,15 +4083,51 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
                   </div>
                 </div>
+
+                {/* Leads Survei Card */}
+                <div 
+                  onClick={() => {
+                    const surveyData = leadQualityAnalysis.breakdown.find(b => b.key === "Survey");
+                    if (surveyData) {
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Daftar Leads Survei (${surveyData.percentage}%)`,
+                        subtitle: `Konsumen yang telah mencapai tahap survei lokasi di periode terfilter`,
+                        metricType: "survey",
+                        leadsList: surveyData.items
+                      });
+                    }
+                  }}
+                  className="bg-emerald-500/5 border border-emerald-500/20 p-3.5 rounded-xl cursor-pointer hover:border-emerald-500/50 transition-all group col-span-2 sm:col-span-1"
+                >
+                  <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 text-[10px] uppercase font-bold tracking-wider">
+                    <span>Leads Survei</span>
+                    <span className="text-xs font-black bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                      {leadQualityAnalysis.surveyPct}%
+                    </span>
+                  </div>
+                  <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1 font-mono">
+                    {leadQualityAnalysis.surveyCount} <span className="text-xs font-normal text-slate-400">orang</span>
+                  </div>
+                  <div className="text-[9.5px] text-emerald-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Klik Drill-down</span>
+                    <span className="group-hover:translate-x-1 transition-transform">→</span>
+                  </div>
+                </div>
               </div>
 
               {/* Visual Charts Grid: Donut Breakdown + Trend Chart */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-2">
                 {/* Donut Chart Distribution */}
                 <div className="lg:col-span-5 bg-slate-50 dark:bg-slate-950/30 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col justify-between">
-                  <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider mb-2 text-center">
-                    Komposisi Persentase Status Leads
-                  </h5>
+                  <div className="flex items-center justify-between mb-2">
+                    <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider">
+                      Komposisi Persentase Status Leads
+                    </h5>
+                    <span className="text-[9px] font-bold px-2 py-0.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-full border border-emerald-500/20">
+                      Survei: {leadQualityAnalysis.surveyPct}% ({leadQualityAnalysis.surveyCount} orang)
+                    </span>
+                  </div>
                   <div className="h-60 relative flex items-center justify-center">
                     <ResponsiveContainer width="100%" height="100%">
                       <PieChart>
@@ -4114,24 +4160,42 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-2 justify-center pt-2 text-[9.5px] font-bold">
-                    {leadQualityAnalysis.breakdown.filter(b => b.count > 0).map((b) => (
-                      <div key={b.key} className="flex items-center gap-1 bg-white dark:bg-slate-900 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-800 shadow-2xs">
-                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: b.color }}></span>
-                        <span className="text-slate-700 dark:text-slate-300">{b.label}:</span>
-                        <span className="font-mono text-slate-900 dark:text-white">{b.percentage}%</span>
-                      </div>
-                    ))}
+                  <div className="flex flex-wrap gap-1.5 justify-center pt-2 text-[9.5px] font-bold">
+                    {leadQualityAnalysis.breakdown.map((b) => {
+                      const isSurvey = b.key === "Survey";
+                      return (
+                        <div 
+                          key={b.key} 
+                          className={`flex items-center gap-1 px-2 py-1 rounded-md border transition-all ${
+                            isSurvey 
+                              ? "bg-emerald-500/10 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/20" 
+                              : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-2xs text-slate-700 dark:text-slate-300"
+                          }`}
+                        >
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: b.color }}></span>
+                          <span>{b.label}:</span>
+                          <span className="font-mono font-black text-slate-900 dark:text-white">{b.count} ({b.percentage}%)</span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
                 {/* Trend Comparison Chart (Weekly vs Monthly) */}
-                <div className="lg:col-span-7 bg-slate-50 dark:bg-slate-950/30 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider">
-                      {lqPeriodType === "weekly" ? "Tren Kualitas Leads 4 Minggu Terakhir" : "Tren Kualitas Leads 6 Bulan Terakhir"}
-                    </h5>
-                    <span className="text-[9px] font-mono text-slate-400">Cold vs Warm vs Hot vs Survei</span>
+                <div className="lg:col-span-7 bg-slate-50 dark:bg-slate-950/30 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                      <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider">
+                        {lqPeriodType === "weekly" ? "Tren Kualitas Leads 4 Minggu Terakhir" : "Tren Kualitas Leads 6 Bulan Terakhir"}
+                      </h5>
+                      <span className="text-[9px] font-mono text-slate-400">Cold vs Warm vs Hot vs Survei vs Closing</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-bold text-[9px] rounded-full border border-emerald-500/20">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                        Indikator Leads Survei (Hijau)
+                      </span>
+                    </div>
                   </div>
                   <div className="h-60">
                     <ResponsiveContainer width="100%" height="100%">
@@ -4140,11 +4204,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         <XAxis dataKey="periode" tick={{ fontSize: 9 }} />
                         <YAxis tick={{ fontSize: 9 }} />
                         <Tooltip />
+                        <Legend 
+                          wrapperStyle={{ fontSize: "10px", paddingTop: "8px" }}
+                          iconType="circle"
+                        />
                         <Bar dataKey="cold" name="Cold Leads" fill="#3B82F6" stackId="a" />
                         <Bar dataKey="warm" name="Warm Leads" fill="#F59E0B" stackId="a" />
                         <Bar dataKey="hot" name="Hot Leads" fill="#EF4444" stackId="a" />
-                        <Bar dataKey="survei" name="Survei Lokasi" fill="#10B981" stackId="a" />
-                        <Bar dataKey="closing" name="Closing" fill="#059669" stackId="a" />
+                        <Bar dataKey="survei" name="Leads Survei" fill="#10B981" stackId="a" />
+                        <Bar dataKey="closing" name="Closing Akad" fill="#059669" stackId="a" />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
