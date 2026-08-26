@@ -1138,6 +1138,23 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     </div>
                   </div>
 
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="p-3 bg-slate-50 dark:bg-slate-900 text-xs rounded-xl border border-slate-100 dark:border-slate-800">
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block mb-1">Tanggal Masuk (Registrasi)</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 font-mono">
+                        <Calendar className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                        {activeLead.createdAt ? new Date(activeLead.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : "-"}
+                      </span>
+                    </div>
+                    <div className="p-3 bg-slate-50 dark:bg-slate-900 text-xs rounded-xl border border-slate-100 dark:border-slate-800">
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block mb-1">Jadwal / Tanggal Survei</span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 font-mono">
+                        <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        {activeLead.surveyDate ? new Date(activeLead.surveyDate).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : "Belum Dijadwalkan"}
+                      </span>
+                    </div>
+                  </div>
+
                   <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-100 dark:border-slate-800 space-y-2 text-xs">
                     <h4 className="font-bold text-slate-800 dark:text-slate-200 border-b border-slate-200 dark:border-slate-800 pb-1 flex items-center gap-1.5">
                       <Building className="w-4 h-4 text-orange-600" />
@@ -1870,6 +1887,73 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     <option value="Live TikTok">Live TikTok</option>
                     <option value="Marketplace">Marketplace</option>
                     <option value="Lainnya">Lainnya</option>
+                  </select>
+                </div>
+
+                {/* Tanggal Masuk Lead */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Tanggal Masuk (Registrasi Lead)</label>
+                  <input
+                    type="date"
+                    value={leadToEdit.createdAt ? leadToEdit.createdAt.split("T")[0] : ""}
+                    onChange={(e) => {
+                      const dateVal = e.target.value;
+                      if (dateVal) {
+                        const timePart = leadToEdit.createdAt && leadToEdit.createdAt.includes("T")
+                          ? leadToEdit.createdAt.split("T")[1]
+                          : "12:00:00.000Z";
+                        setLeadToEdit(prev => prev ? ({ ...prev, createdAt: `${dateVal}T${timePart}` }) : null);
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 font-medium focus:outline-none"
+                  />
+                </div>
+
+                {/* Tanggal Jadwal / Pelaksanaan Survei */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Tanggal Survei Lokasi (Opsional)</label>
+                  <input
+                    type="date"
+                    value={leadToEdit.surveyDate ? leadToEdit.surveyDate.split("T")[0] : ""}
+                    onChange={(e) => {
+                      const dateVal = e.target.value;
+                      setLeadToEdit(prev => prev ? ({ ...prev, surveyDate: dateVal ? `${dateVal}T10:00:00.000Z` : undefined }) : null);
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 font-medium focus:outline-none"
+                  />
+                </div>
+
+                {/* Kategori Leads */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Kategori Leads</label>
+                  <select
+                    value={leadToEdit.kategoriLeads || "Database Baru"}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, kategoriLeads: e.target.value as any }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:outline-none"
+                  >
+                    <option value="Database Baru">Database Baru</option>
+                    <option value="Database Lama">Database Lama</option>
+                    <option value="Walk-In">Walk-In</option>
+                    <option value="Event">Event</option>
+                  </select>
+                </div>
+
+                {/* Status Pipeline */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">Status Pipeline</label>
+                  <select
+                    value={leadToEdit.status}
+                    onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, status: e.target.value as LeadStatus }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs font-bold focus:outline-none"
+                  >
+                    <option value="Cold Leads">Cold Leads</option>
+                    <option value="Warm Leads">Warm Leads</option>
+                    <option value="Hot Leads">Hot Leads</option>
+                    <option value="Survey">Survey</option>
+                    <option value="Negosiasi">Negosiasi</option>
+                    <option value="Booking">Booking</option>
+                    <option value="Closing">Closing</option>
+                    <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
                   </select>
                 </div>
 

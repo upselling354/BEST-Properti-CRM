@@ -45,6 +45,7 @@ const TARGET_FIELDS: CRMTargetField[] = [
   { key: "sumberLeads", label: "Sumber Leads", required: false, patterns: ["sumber leads", "sumber", "source", "sumber lead", "channel"] },
   { key: "kategoriLeads", label: "Kategori Leads", required: false, patterns: ["kategori leads", "kategori", "lead category", "kategori lead", "category"] },
   { key: "status", label: "Status Leads", required: false, patterns: ["status", "status lead", "lead status"] },
+  { key: "tanggalMasuk", label: "Tanggal Masuk / Registrasi", required: false, patterns: ["tanggal", "tgl", "tanggal masuk", "tgl masuk", "date", "created at", "created_at", "tanggal lead", "entry date"] },
   { key: "catatan", label: "Catatan", required: false, patterns: ["catatan", "keterangan", "notes", "catatan tambahan"] },
   { key: "email", label: "Email", required: false, patterns: ["email", "alamat email", "mail"] }
 ];
@@ -127,6 +128,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
       "Sumber Leads",
       "Kategori Leads",
       "Status",
+      "Tanggal Masuk",
       "Catatan",
       "Email"
     ];
@@ -137,9 +139,11 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
       "Jakarta Selatan",
       "PNS",
       projects[0]?.name || "Arcadia Townhouse",
+      "Tipe 36",
       "Canvasing",
       "Database Baru",
       "Cold Leads",
+      new Date().toISOString().split("T")[0],
       "Tertarik unit hook 3 lantai di pojok timur",
       "ahmad.fauzi@example.com"
     ];
@@ -170,6 +174,45 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
       str = "62" + str.slice(1);
     }
     return str;
+  };
+
+  // Helper: parse flexible date formats from Excel/CSV
+  const parseDateToISO = (val: any): string => {
+    if (!val) return new Date().toISOString();
+    if (typeof val === "number") {
+      // Excel serial date format
+      const parsed = new Date(Math.round((val - 25569) * 86400 * 1000));
+      if (!isNaN(parsed.getTime())) return parsed.toISOString();
+    }
+    const str = String(val).trim();
+    if (!str) return new Date().toISOString();
+
+    // Match DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
+    const dmyMatch = str.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})/);
+    if (dmyMatch) {
+      const day = parseInt(dmyMatch[1], 10);
+      const month = parseInt(dmyMatch[2], 10) - 1;
+      const year = parseInt(dmyMatch[3], 10);
+      const parsed = new Date(year, month, day, 12, 0, 0);
+      if (!isNaN(parsed.getTime())) return parsed.toISOString();
+    }
+
+    // Match YYYY-MM-DD
+    const ymdMatch = str.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})/);
+    if (ymdMatch) {
+      const year = parseInt(ymdMatch[1], 10);
+      const month = parseInt(ymdMatch[2], 10) - 1;
+      const day = parseInt(ymdMatch[3], 10);
+      const parsed = new Date(year, month, day, 12, 0, 0);
+      if (!isNaN(parsed.getTime())) return parsed.toISOString();
+    }
+
+    const timestamp = Date.parse(str);
+    if (!isNaN(timestamp)) {
+      return new Date(timestamp).toISOString();
+    }
+
+    return new Date().toISOString();
   };
 
   // Drag & Drop event handlers
@@ -327,6 +370,8 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
       }
 
       const catatan = getFileCellValue("catatan") || "-";
+      const rawTanggal = getFileCellValue("tanggalMasuk");
+      const resolvedCreatedAt = rawTanggal ? parseDateToISO(rawTanggal) : new Date().toISOString();
 
       const getFallbackSalesId = () => {
         const activeSales = teamMembers.find(m => m.role === "Sales" && !m.isDeleted && (m.status || "active") === "active");
@@ -356,6 +401,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
         status,
         followUpStage: 1,
         catatan,
+        createdAt: resolvedCreatedAt,
         assignedSalesId: assignedSalesIdByRole,
         inputtedBySalesId: currentUser?.id || "system",
         inputtedBySalesName: currentUser?.name || "System Importer"
@@ -393,6 +439,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
 
     // First, process direct valid leads (no duplicates)
     valid.forEach((row, i) => {
+      const itemCreatedAt = row.createdAt || new Date().toISOString();
       const newLeadObj: Lead = {
         id: `lead-import-${Date.now()}-${idxToHex(i)}-${Math.floor(Math.random() * 1000)}`,
         nama: row.nama,
@@ -411,12 +458,12 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
         assignedSalesId: row.assignedSalesId,
         inputtedBySalesId: row.inputtedBySalesId || "system",
         inputtedBySalesName: row.inputtedBySalesName || "System Importer",
-        createdAt: new Date().toISOString(),
+        createdAt: itemCreatedAt,
         updatedAt: new Date().toISOString(),
         followUpHistory: [
           {
             id: `hist-import-${Date.now()}-${i}`,
-            date: new Date().toISOString(),
+            date: itemCreatedAt,
             stage: 1,
             note: `Diimpor secara massal dari berkas ${file?.name || "database"}. Sumber data: ${row.sumberLeads}`,
             status: "Database Baru",
@@ -434,6 +481,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
       // Tetap buat baru, append suffix/index
       duplicates.forEach((row, i) => {
         const uniqueSuffix = `lead-import-dup-${Date.now()}-${idxToHex(i)}-${Math.floor(Math.random() * 1000)}`;
+        const itemCreatedAt = row.createdAt || new Date().toISOString();
         const newLeadObj: Lead = {
           id: uniqueSuffix,
           nama: `${row.nama} (Import Dup)`,
@@ -452,12 +500,12 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
           assignedSalesId: row.assignedSalesId,
           inputtedBySalesId: row.inputtedBySalesId || "system",
           inputtedBySalesName: row.inputtedBySalesName || "System Importer",
-          createdAt: new Date().toISOString(),
+          createdAt: itemCreatedAt,
           updatedAt: new Date().toISOString(),
           followUpHistory: [
             {
               id: `hist-import-dup-${Date.now()}-${i}`,
-              date: new Date().toISOString(),
+              date: itemCreatedAt,
               stage: 1,
               note: `Diimpor ganda atas permintaan user dari berkas ${file?.name || "database"}.`,
               status: "Database Baru",
