@@ -2248,10 +2248,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                           {displayedAnalyses.map((group, index) => {
                             const ctr = group.impressions > 0 ? parseFloat(((group.clicks / group.impressions) * 100).toFixed(2)) : 0;
                             const cpc = group.clicks > 0 ? Math.round(group.spend / group.clicks) : 0;
+                            const cpm = group.impressions > 0 ? Math.round((group.spend / group.impressions) * 1000) : 0;
                             const cpl = group.leads > 0 ? Math.round(group.spend / group.leads) : 0;
 
                             const isCtrOk = ctr >= (adKpiTargets?.ctr || 1.5);
                             const isCpcOk = cpc <= (adKpiTargets?.cpc || 3000);
+                            const isCpmOk = cpm <= (adKpiTargets?.cpm || 50000);
                             const isCplOk = cpl <= (adKpiTargets?.cpl || 45000);
 
                             const isCampActive = campaignStatusMap[group.campaignName]?.isActive;
@@ -2293,7 +2295,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                   </div>
                                 </div>
 
-                                <div className="grid grid-cols-4 gap-2 border-t border-slate-200/50 dark:border-slate-800/50 pt-2 text-[10px]">
+                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 border-t border-slate-200/50 dark:border-slate-800/50 pt-2 text-[10px]">
                                   <div>
                                     <span className="text-slate-400 font-medium block">Total Spend</span>
                                     <span className="font-mono font-bold text-slate-800 dark:text-slate-200">Rp {group.spend.toLocaleString("id-ID")}</span>
@@ -2306,6 +2308,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                     <span className="text-slate-400 font-medium block">CPL</span>
                                     <span className={`font-mono font-bold ${isCplOk ? "text-emerald-600" : "text-rose-600"}`}>
                                       Rp {cpl.toLocaleString("id-ID")}
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <span className="text-slate-400 font-medium block">CPM</span>
+                                    <span className={`font-mono font-bold ${isCpmOk ? "text-emerald-600" : "text-rose-600"}`}>
+                                      Rp {cpm.toLocaleString("id-ID")}
                                     </span>
                                   </div>
                                   <div>
@@ -2349,6 +2357,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             <th className="py-3 px-4 text-center">Impressions & Clicks</th>
                             <th className="py-3 px-4 text-center">CTR</th>
                             <th className="py-3 px-4 text-center">CPC</th>
+                            <th className="py-3 px-4 text-center">CPM</th>
                             <th className="py-3 px-4 text-center">Leads & CPL</th>
                             <th className="py-3 px-4 text-center">Survei & CPS</th>
                             <th className="py-3 px-4 text-center">Closing & CPA</th>
@@ -2361,12 +2370,17 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             filteredMetrics.map((item) => {
                               const isCtrOk = item.ctr >= (adKpiTargets?.ctr || 1.5);
                               const isCpcOk = item.cpc <= (adKpiTargets?.cpc || 3000);
+                              const cpmVal = item.cpm || (item.impressions > 0 ? Math.round((item.spend / item.impressions) * 1000) : 0);
+                              const isCpmOk = cpmVal <= (adKpiTargets?.cpm || 50000);
                               const isCplOk = item.cpl <= (adKpiTargets?.cpl || 45000);
                               const isCpsOk = (item.cps || 0) <= (adKpiTargets?.cps || 300000);
                               const isCpaOk = item.cpa <= (adKpiTargets?.cpa || 500000);
 
                               const targetCpl = adKpiTargets?.cpl || 45000;
                               const cplDev = Math.round(((item.cpl - targetCpl) / targetCpl) * 100);
+
+                              const targetCpm = adKpiTargets?.cpm || 50000;
+                              const cpmDev = targetCpm > 0 ? Math.round(((cpmVal - targetCpm) / targetCpm) * 100) : 0;
                               
                               const targetCps = adKpiTargets?.cps || 300000;
                               const cpsDev = Math.round((((item.cps || 0) - targetCps) / targetCps) * 100);
@@ -2407,6 +2421,24 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                     }`}>
                                       Rp {item.cpc.toLocaleString("id-ID")}
                                     </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-center font-mono">
+                                    <div className="flex flex-col items-center">
+                                      <span className={`px-2 py-1 rounded text-[10px] font-extrabold ${
+                                        isCpmOk
+                                          ? "bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-400"
+                                          : "bg-rose-50 dark:bg-rose-950/20 text-rose-600 dark:text-rose-400"
+                                      }`}>
+                                        Rp {cpmVal.toLocaleString("id-ID")}
+                                      </span>
+                                      <span className={`text-[8.5px] font-black mt-0.5 px-1 rounded ${
+                                        cpmDev > 0 
+                                          ? "text-rose-600 dark:text-rose-400 bg-rose-500/10" 
+                                          : "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
+                                      }`}>
+                                        {cpmDev > 0 ? `+${cpmDev}% Over` : `${cpmDev}% Off`}
+                                      </span>
+                                    </div>
                                   </td>
                                   <td className="py-3 px-4 text-center font-mono">
                                     <div className="text-slate-800 dark:text-slate-200 text-[11px] font-bold">{item.leads || 0} leads</div>
@@ -2495,7 +2527,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             })
                           ) : (
                             <tr>
-                              <td colSpan={9} className="py-12 text-center text-slate-400 italic">
+                              <td colSpan={11} className="py-12 text-center text-slate-400 italic">
                                 Belum ada laporan metrik iklan riil yang diinputkan staff. Silakan klik tombol "Input & Atur KPI" untuk memasukkan data harian.
                               </td>
                             </tr>
