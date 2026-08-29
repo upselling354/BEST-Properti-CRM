@@ -247,12 +247,18 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   });
 
   // Lead Quality (Cold, Warm, Hot) Analysis States
-  const [lqPeriodType, setLqPeriodType] = useState<"weekly" | "monthly" | "all">("all");
+  const [lqPeriodType, setLqPeriodType] = useState<"weekly" | "monthly" | "custom" | "all">("all");
   const [lqSelectedMonth, setLqSelectedMonth] = useState<string>(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   });
   const [lqSelectedWeek, setLqSelectedWeek] = useState<string>("this-week");
+  const [lqStartDate, setLqStartDate] = useState<string>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 14);
+    return d.toISOString().split("T")[0];
+  });
+  const [lqEndDate, setLqEndDate] = useState<string>(() => new Date().toISOString().split("T")[0]);
   const [lqSelectedProject, setLqSelectedProject] = useState<string>("All");
   const [lqSelectedSales, setLqSelectedSales] = useState<string>("All");
 
@@ -432,6 +438,21 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         return leadDate >= weekStart && leadDate <= weekEnd;
       }
 
+      if (lqPeriodType === "custom") {
+        if (lqStartDate && lqEndDate) {
+          const start = new Date(`${lqStartDate}T00:00:00`);
+          const end = new Date(`${lqEndDate}T23:59:59.999`);
+          return leadDate >= start && leadDate <= end;
+        } else if (lqStartDate) {
+          const start = new Date(`${lqStartDate}T00:00:00`);
+          return leadDate >= start;
+        } else if (lqEndDate) {
+          const end = new Date(`${lqEndDate}T23:59:59.999`);
+          return leadDate <= end;
+        }
+        return true;
+      }
+
       return true; // "all"
     });
 
@@ -544,7 +565,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       monthlyTrends,
       weeklyTrends
     };
-  }, [leads, currentFilterProject, lqPeriodType, lqSelectedMonth, lqSelectedWeek, lqSelectedProject, lqSelectedSales, teamMembers]);
+  }, [leads, currentFilterProject, lqPeriodType, lqSelectedMonth, lqSelectedWeek, lqStartDate, lqEndDate, lqSelectedProject, lqSelectedSales, teamMembers]);
 
   // ==========================================
   // REWARD SYSTEM STATES & MEMO CALCULATIONS
@@ -3863,7 +3884,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setLqPeriodType("weekly")}
-                      className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
                         lqPeriodType === "weekly"
                           ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs"
                           : "text-slate-500 dark:text-slate-400 hover:text-slate-800"
@@ -3874,7 +3895,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setLqPeriodType("monthly")}
-                      className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
                         lqPeriodType === "monthly"
                           ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs"
                           : "text-slate-500 dark:text-slate-400 hover:text-slate-800"
@@ -3884,8 +3905,19 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => setLqPeriodType("custom")}
+                      className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                        lqPeriodType === "custom"
+                          ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs"
+                          : "text-slate-500 dark:text-slate-400 hover:text-slate-800"
+                      }`}
+                    >
+                      Range Tanggal
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setLqPeriodType("all")}
-                      className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
                         lqPeriodType === "all"
                           ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs"
                           : "text-slate-500 dark:text-slate-400 hover:text-slate-800"
@@ -3917,6 +3949,31 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       <option value="2-weeks-ago" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">2 Minggu Lalu</option>
                       <option value="3-weeks-ago" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">3 Minggu Lalu</option>
                     </select>
+                  )}
+
+                  {/* Custom Date Range Picker */}
+                  {lqPeriodType === "custom" && (
+                    <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-xl shadow-2xs">
+                      <div className="flex items-center gap-1">
+                        <span className="text-[10px] text-slate-400 font-semibold">Dari:</span>
+                        <input
+                          type="date"
+                          value={lqStartDate}
+                          onChange={(e) => setLqStartDate(e.target.value)}
+                          className="text-xs font-bold text-slate-900 dark:text-slate-100 bg-transparent focus:outline-none cursor-pointer"
+                        />
+                      </div>
+                      <span className="text-slate-400 text-xs font-bold">-</span>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[10px] text-slate-400 font-semibold">S/D:</span>
+                        <input
+                          type="date"
+                          value={lqEndDate}
+                          onChange={(e) => setLqEndDate(e.target.value)}
+                          className="text-xs font-bold text-slate-900 dark:text-slate-100 bg-transparent focus:outline-none cursor-pointer"
+                        />
+                      </div>
+                    </div>
                   )}
 
                   {/* Project Selector */}
@@ -3966,7 +4023,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         "Status Leads": b.label,
                         "Jumlah Prospek": b.count,
                         "Persentase (%)": `${b.percentage}%`,
-                        "Keterangan Filter": lqPeriodType === "monthly" ? `Bulan ${lqSelectedMonth}` : lqPeriodType === "weekly" ? lqSelectedWeek : "Semua"
+                        "Keterangan Filter": lqPeriodType === "monthly" 
+                          ? `Bulan ${lqSelectedMonth}` 
+                          : lqPeriodType === "weekly" 
+                          ? lqSelectedWeek 
+                          : lqPeriodType === "custom" 
+                          ? `Kustom ${lqStartDate} s/d ${lqEndDate}` 
+                          : "Semua"
                       }));
                       handleExportToCSV(exportData, `analisis-kualitas-leads-${lqPeriodType}`);
                     }}
@@ -3986,8 +4049,14 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   <div className="text-2xl font-black text-slate-900 dark:text-white mt-1 font-mono">
                     {leadQualityAnalysis.totalCount} <span className="text-xs font-normal text-slate-400">prospek</span>
                   </div>
-                  <div className="text-[9.5px] text-slate-400 mt-1">
-                    {lqPeriodType === "monthly" ? `Periode ${lqSelectedMonth}` : lqPeriodType === "weekly" ? `Periode ${lqSelectedWeek}` : "Keseluruhan Data"}
+                  <div className="text-[9.5px] text-slate-400 mt-1 truncate">
+                    {lqPeriodType === "monthly" 
+                      ? `Periode ${lqSelectedMonth}` 
+                      : lqPeriodType === "weekly" 
+                      ? `Periode ${lqSelectedWeek}` 
+                      : lqPeriodType === "custom" 
+                      ? `${lqStartDate} s/d ${lqEndDate}` 
+                      : "Keseluruhan Data"}
                   </div>
                 </div>
 
