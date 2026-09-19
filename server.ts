@@ -27,11 +27,25 @@ const app = express();
 
 // Middleware to normalize URL if rewritten by Vercel Serverless Functions
 app.use((req, res, next) => {
-  const originalPath = (req.headers["x-matched-path"] || req.headers["x-invoke-path"] || req.headers["x-original-url"]) as string;
-  if (originalPath && originalPath.startsWith("/api") && (!req.url || req.url === "/" || req.url === "/api")) {
-    req.url = originalPath;
+  if (req.query && req.query.__path) {
+    const subpath = Array.isArray(req.query.__path) ? req.query.__path.join("/") : req.query.__path;
+    req.url = `/api/${subpath}`;
+  } else {
+    const originalPath = (req.headers["x-matched-path"] || req.headers["x-invoke-path"] || req.headers["x-original-url"]) as string;
+    if (originalPath && originalPath.startsWith("/api") && (!req.url || req.url === "/" || req.url === "/api" || req.url.startsWith("/api?"))) {
+      req.url = originalPath.split("?")[0];
+    }
   }
   next();
+});
+
+// Root API Health & Diagnostic endpoint
+app.all(["/api", "/api/", "/api/health"], (req, res) => {
+  res.json({
+    status: "ok",
+    message: "BEST Properti CRM API Gateway Online",
+    time: new Date().toISOString()
+  });
 });
 
 // Helper to parse multipart/form-data body string into plain key-value pairs
@@ -196,11 +210,35 @@ app.get("/api/health", (req, res) => {
 
 // ======================== CHAT CRM & WHATSAPP WEBHOOK ENDPOINTS ========================
 
+// In-memory set of recent message IDs to prevent duplicates even if Firestore quota is exceeded
+const processedMessageIds = new Set<string>();
+export const recentWhatsAppMessages: Array<{
+  id: string;
+  phone: string;
+  customerName: string;
+  text: string;
+  timestamp: string;
+  leadId: string;
+  leadAction: string;
+  assignedSalesName: string;
+}> = [];
+
 // Endpoint to check latest webhook debug info
 app.get("/api/chat/debug-webhook", (req, res) => {
   res.json({
     webhookReceived: lastWebhookDebugLog ? "YES" : "NO",
-    lastWebhookLog: lastWebhookDebugLog || "Belum ada webhook yang masuk"
+    lastWebhookLog: lastWebhookDebugLog || "Belum ada webhook yang masuk",
+    recentMessagesCount: recentWhatsAppMessages.length,
+    recentMessages: recentWhatsAppMessages.slice(0, 10)
+  });
+});
+
+// Endpoint to get recent messages (useful if Firestore quota is exceeded)
+app.get("/api/chat/recent-messages", (req, res) => {
+  res.json({
+    success: true,
+    count: recentWhatsAppMessages.length,
+    messages: recentWhatsAppMessages
   });
 });
 
@@ -300,16 +338,34 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       lastWebhookDebugLog.messageId = providerMessageId;
     }
 
-    // 1. Check duplicate message via providerMessageId
-    const msgRef = collection(db, "chat_messages");
-    const existingMsgQuery = query(msgRef, where("providerMessageId", "==", providerMessageId));
-    const existingMsgDocs = await getDocs(existingMsgQuery);
-
-    if (!existingMsgDocs.empty) {
+    // 1. Check duplicate message via in-memory set and providerMessageId
+    if (providerMessageId && processedMessageIds.has(providerMessageId)) {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "ignored_duplicate";
       }
-      return res.status(200).json({ success: true, duplicate: true, reason: "Duplicate message ignored" });
+      return res.status(200).json({ success: true, duplicate: true, reason: "Duplicate message ignored (in-memory)" });
+    }
+    if (providerMessageId) {
+      processedMessageIds.add(providerMessageId);
+      if (processedMessageIds.size > 2000) {
+        const first = processedMessageIds.values().next().value;
+        if (first) processedMessageIds.delete(first);
+      }
+    }
+
+    try {
+      const msgRef = collection(db, "chat_messages");
+      const existingMsgQuery = query(msgRef, where("providerMessageId", "==", providerMessageId));
+      const existingMsgDocs = await getDocs(existingMsgQuery);
+
+      if (!existingMsgDocs.empty) {
+        if (lastWebhookDebugLog) {
+          lastWebhookDebugLog.status = "ignored_duplicate";
+        }
+        return res.status(200).json({ success: true, duplicate: true, reason: "Duplicate message ignored (firestore)" });
+      }
+    } catch (msgCheckErr: any) {
+      console.warn("[Webhook Duplicate Check] Firestore unavailable or quota reached:", msgCheckErr?.message || msgCheckErr);
     }
 
     // 2. Cross-check or create Lead in BEST CRM (Automatic Fonnte -> CRM Leads Integration)
@@ -509,62 +565,79 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       finalCustomerName = customerName || phone;
     }
 
-    // 3. Find or create conversation in chat_conversations by phone
-    const convsRef = collection(db, "chat_conversations");
-    const convQuery = query(convsRef, where("phone", "==", phone));
-    const convDocs = await getDocs(convQuery);
-
-    let conversationId: string;
+    let conversationId: string = `conv-${phone}`;
     let currentUnreadCount = 0;
+    const newMsgId = `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
-    if (!convDocs.empty) {
-      const existingConvDoc = convDocs.docs[0];
-      conversationId = existingConvDoc.id;
-      const existingConvData = existingConvDoc.data();
-      currentUnreadCount = existingConvData.unreadCount || 0;
-      if (existingConvData.customerName && existingConvData.customerName !== phone && !customerName) {
-        finalCustomerName = existingConvData.customerName;
+    try {
+      // 3. Find or create conversation in chat_conversations by phone
+      const convsRef = collection(db, "chat_conversations");
+      const convQuery = query(convsRef, where("phone", "==", phone));
+      const convDocs = await getDocs(convQuery);
+
+      if (!convDocs.empty) {
+        const existingConvDoc = convDocs.docs[0];
+        conversationId = existingConvDoc.id;
+        const existingConvData = existingConvDoc.data();
+        currentUnreadCount = existingConvData.unreadCount || 0;
+        if (existingConvData.customerName && existingConvData.customerName !== phone && !customerName) {
+          finalCustomerName = existingConvData.customerName;
+        }
+      } else {
+        const newConv = {
+          id: conversationId,
+          customerName: finalCustomerName,
+          phone: phone,
+          deviceId: deviceId || "device-1",
+          lastMessage: text,
+          lastMessageAt: timestamp,
+          unreadCount: 1,
+          createdAt: timestamp,
+          updatedAt: timestamp
+        };
+        await setDoc(doc(db, "chat_conversations", conversationId), newConv);
       }
-    } else {
-      conversationId = `conv-${phone}`;
-      const newConv = {
-        id: conversationId,
-        customerName: finalCustomerName,
-        phone: phone,
-        deviceId: deviceId || "device-1",
-        lastMessage: text,
-        lastMessageAt: timestamp,
-        unreadCount: 1,
-        createdAt: timestamp,
-        updatedAt: timestamp
+
+      // 4. Save new chat message in chat_messages
+      const newMessage = {
+        id: newMsgId,
+        conversationId,
+        providerMessageId,
+        direction: "inbound",
+        text,
+        status: "received",
+        createdAt: timestamp
       };
-      await setDoc(doc(db, "chat_conversations", conversationId), newConv);
+      await setDoc(doc(db, "chat_messages", newMsgId), newMessage);
+
+      // 5. Update conversation lastMessage, lastMessageAt, unreadCount
+      if (!convDocs.empty) {
+        await setDoc(doc(db, "chat_conversations", conversationId), {
+          customerName: finalCustomerName,
+          phone,
+          deviceId: deviceId || "device-1",
+          lastMessage: text,
+          lastMessageAt: timestamp,
+          unreadCount: currentUnreadCount + 1,
+          updatedAt: timestamp
+        }, { merge: true });
+      }
+    } catch (chatStorageErr: any) {
+      console.warn("[Webhook] Chat persistence to Firestore error (e.g. quota limit):", chatStorageErr?.message || chatStorageErr);
     }
 
-    // 4. Save new chat message in chat_messages
-    const newMsgId = `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const newMessage = {
+    recentWhatsAppMessages.unshift({
       id: newMsgId,
-      conversationId,
-      providerMessageId,
-      direction: "inbound",
+      phone,
+      customerName: finalCustomerName,
       text,
-      status: "received",
-      createdAt: timestamp
-    };
-    await setDoc(doc(db, "chat_messages", newMsgId), newMessage);
-
-    // 5. Update conversation lastMessage, lastMessageAt, unreadCount
-    if (!convDocs.empty) {
-      await setDoc(doc(db, "chat_conversations", conversationId), {
-        customerName: finalCustomerName,
-        phone,
-        deviceId: deviceId || "device-1",
-        lastMessage: text,
-        lastMessageAt: timestamp,
-        unreadCount: currentUnreadCount + 1,
-        updatedAt: timestamp
-      }, { merge: true });
+      timestamp,
+      leadId: activeLeadId,
+      leadAction,
+      assignedSalesName: "Adit Nugroho"
+    });
+    if (recentWhatsAppMessages.length > 50) {
+      recentWhatsAppMessages.pop();
     }
 
     if (lastWebhookDebugLog) {
