@@ -19,7 +19,12 @@ import {
   Wifi,
   WifiOff,
   Eye,
-  EyeOff
+  EyeOff,
+  BookOpen,
+  ExternalLink,
+  MapPin,
+  Briefcase,
+  UserCheck
 } from "lucide-react";
 import { collection, onSnapshot, query, orderBy, doc, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
@@ -27,7 +32,7 @@ import { useCRM } from "../context/CRMContext";
 import { ChatConversation, ChatMessage } from "../types";
 
 export const ChatCrmView: React.FC = () => {
-  const { currentUser, leads } = useCRM();
+  const { currentUser, leads, addLead, projects, teamMembers } = useCRM();
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<ChatConversation | null>(null);
@@ -36,6 +41,9 @@ export const ChatCrmView: React.FC = () => {
   const [isSending, setIsSending] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [showSimulateModal, setShowSimulateModal] = useState(false);
+  const [showFonnteGuideModal, setShowFonnteGuideModal] = useState(false);
+  const [selectedLeadDetail, setSelectedLeadDetail] = useState<any | null>(null);
+  const [simResult, setSimResult] = useState<{ success: boolean; message: string; leadAction?: string; leadId?: string } | null>(null);
   const [showDevTools, setShowDevTools] = useState(true);
 
   const [deviceStatus, setDeviceStatus] = useState<"CONNECTED" | "DISCONNECTED" | "ERROR" | "NOT_CONFIGURED">("NOT_CONFIGURED");
@@ -351,6 +359,7 @@ export const ChatCrmView: React.FC = () => {
   const handleSimulateInbound = async () => {
     if (!simPhone.trim() || !simMessage.trim() || simulating) return;
     setSimulating(true);
+    setSimResult(null);
 
     try {
       const data = await safeFetchJson("/api/webhooks/whatsapp", {
@@ -367,13 +376,69 @@ export const ChatCrmView: React.FC = () => {
       });
 
       if (data.success) {
-        setShowSimulateModal(false);
-        setSimMessage("");
+        setSimResult({
+          success: true,
+          message: data.leadAction === "created_new" 
+            ? `Lead Baru otomatis tersimpan di database BEST CRM (${data.customerName || simName}) dan siap di-follow up!`
+            : `Pesan WhatsApp berhasil dicatat ke riwayat interaksi Lead yang sudah terdaftar.`,
+          leadAction: data.leadAction,
+          leadId: data.leadId
+        });
+        setTimeout(() => {
+          setSimMessage("");
+        }, 3000);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Simulate inbound error:", err);
+      setSimResult({
+        success: false,
+        message: "Gagal memproses webhook: " + (err.message || "Error")
+      });
     } finally {
       setSimulating(false);
+    }
+  };
+
+  // Helper to directly register conversation as a Lead in BEST CRM
+  const handleCreateLeadFromChat = async (conv: ChatConversation) => {
+    try {
+      const defaultProj = projects[0]?.name || "Arcadia Townhouse";
+      const defaultUnit = (projects[0]?.typeUnits && projects[0].typeUnits[0]) || "Tipe 45 (Amaris)";
+      const activeSales = teamMembers.filter(m => (m.role === "Sales" || m.role === "CS") && m.status !== "inactive");
+      const chosenSales = activeSales.length > 0 ? activeSales[0] : null;
+
+      await addLead({
+        nama: conv.customerName && conv.customerName !== conv.phone ? conv.customerName : `Prospek WA (${conv.phone.slice(-4)})`,
+        nomorWa: conv.phone,
+        pekerjaan: "Wiraswasta / Karyawan",
+        domisili: "Online (WhatsApp)",
+        namaProyek: defaultProj,
+        typeMinat: defaultUnit,
+        sumberLeads: "WhatsApp / Fonnte",
+        pembayaran: "KPR",
+        status: "Cold Leads",
+        kategoriLeads: "Database Baru",
+        followUpStage: 1,
+        catatan: `[Didaftarkan dari Chat WA CRM]: "${conv.lastMessage || 'Inisiasi kontak WhatsApp'}"`,
+        assignedSalesId: chosenSales?.id || "user-2",
+        assignedSalesName: chosenSales?.name || "Adit Nugroho",
+        inputtedBySalesId: currentUser?.id || "system",
+        inputtedBySalesName: currentUser?.name || "Customer Service",
+        lastFollowUpDate: new Date().toISOString(),
+        followUpHistory: [
+          {
+            id: `hist-manual-${Date.now()}`,
+            date: new Date().toISOString(),
+            stage: 1,
+            note: `Lead didaftarkan secara manual dari jendela Chat WhatsApp CRM.`,
+            status: "Cold Leads",
+            type: "whatsapp",
+            performedBy: currentUser?.name || "Customer Service"
+          }
+        ]
+      });
+    } catch (e) {
+      console.error("Gagal membuat lead dari chat:", e);
     }
   };
 
@@ -500,6 +565,17 @@ export const ChatCrmView: React.FC = () => {
           >
             {copiedWebhook ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-slate-400" />}
             <span>{copiedWebhook ? "Webhook Disalin!" : "Salin Webhook URL"}</span>
+          </button>
+
+          {/* Fonnte Integration Guide Button */}
+          <button
+            type="button"
+            onClick={() => setShowFonnteGuideModal(true)}
+            className="flex-1 md:flex-none flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/90 hover:bg-blue-600 text-xs font-semibold text-white border border-blue-500 transition cursor-pointer shadow-xs"
+            title="Panduan Lengkap Integrasi Fonnte WhatsApp -> Leads BEST CRM"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Panduan Fonnte</span>
           </button>
 
           {/* Development tool toggle button */}
@@ -632,6 +708,8 @@ export const ChatCrmView: React.FC = () => {
             ) : (
               filteredConversations.map((conv) => {
                 const isSelected = selectedConversation?.id === conv.id;
+                const itemLead = leads.find((l) => l.nomorWa.replace(/\D/g, "") === conv.phone.replace(/\D/g, ""));
+
                 return (
                   <button
                     key={conv.id}
@@ -651,9 +729,11 @@ export const ChatCrmView: React.FC = () => {
                     {/* Meta info */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-1">
-                        <h3 className={`text-xs font-semibold truncate ${isSelected ? "text-emerald-700 dark:text-emerald-400" : "text-slate-900 dark:text-slate-100"}`}>
-                          {conv.customerName || conv.phone}
-                        </h3>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <h3 className={`text-xs font-semibold truncate ${isSelected ? "text-emerald-700 dark:text-emerald-400" : "text-slate-900 dark:text-slate-100"}`}>
+                            {conv.customerName || conv.phone}
+                          </h3>
+                        </div>
                         <span className="text-[10px] text-slate-400 shrink-0">
                           {formatTime(conv.lastMessageAt)}
                         </span>
@@ -664,10 +744,17 @@ export const ChatCrmView: React.FC = () => {
                       </p>
 
                       <div className="flex items-center justify-between mt-1.5">
-                        <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
-                          <Phone className="w-2.5 h-2.5 text-emerald-500" />
-                          {conv.phone}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] font-mono text-slate-400 flex items-center gap-1">
+                            <Phone className="w-2.5 h-2.5 text-emerald-500" />
+                            {conv.phone}
+                          </span>
+                          {itemLead && (
+                            <span className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-[9px] font-semibold px-1.5 py-0.2 rounded">
+                              {itemLead.status}
+                            </span>
+                          )}
+                        </div>
 
                         {conv.unreadCount > 0 && (
                           <span className="bg-orange-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full min-w-[18px] text-center shadow-xs">
@@ -705,14 +792,38 @@ export const ChatCrmView: React.FC = () => {
                   </div>
 
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                         {selectedConversation.customerName || selectedConversation.phone}
                       </h2>
-                      {matchedLead && (
-                        <span className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 text-[10px] font-semibold px-2 py-0.5 rounded">
-                          {matchedLead.status}
-                        </span>
+                      {matchedLead ? (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-[10px] font-semibold px-2 py-0.5 rounded">
+                            {matchedLead.status}
+                          </span>
+                          <span className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 text-[10px] font-medium px-2 py-0.5 rounded">
+                            {matchedLead.namaProyek}
+                          </span>
+                          <span className="bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 text-[10px] font-medium px-2 py-0.5 rounded">
+                            Sales: {matchedLead.assignedSalesName || "Adit Nugroho"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLeadDetail(matchedLead)}
+                            className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline font-semibold cursor-pointer ml-1"
+                          >
+                            Detail Lead →
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleCreateLeadFromChat(selectedConversation)}
+                          className="bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer transition shadow-xs"
+                        >
+                          <Plus className="w-3 h-3" />
+                          Simpan ke Leads CRM
+                        </button>
                       )}
                     </div>
 
@@ -724,7 +835,7 @@ export const ChatCrmView: React.FC = () => {
                       <span>•</span>
                       <span className="flex items-center gap-1 text-slate-400">
                         <Smartphone className="w-3 h-3 text-slate-400" />
-                        CS ARCADIA
+                        Gateway: Fonnte WhatsApp
                       </span>
                     </div>
                   </div>
@@ -876,16 +987,45 @@ export const ChatCrmView: React.FC = () => {
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-emerald-500" />
-                [DEV TEST] Simulasi Webhook Pesan Masuk
+                Simulasi Webhook Pesan Masuk (Fonnte → CRM Leads)
               </h3>
               <button
                 type="button"
-                onClick={() => setShowSimulateModal(false)}
+                onClick={() => {
+                  setShowSimulateModal(false);
+                  setSimResult(null);
+                }}
                 className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold cursor-pointer"
               >
                 ✕
               </button>
             </div>
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              Kirim simulasi payload webhook Fonnte. Sistem akan memproses chat, memeriksa apakah nomor WA sudah ada di database, lalu <strong>otomatis membuat Lead Baru</strong> jika nomor belum terdaftar.
+            </p>
+
+            {simResult && (
+              <div className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                simResult.success 
+                  ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-500/30 text-emerald-800 dark:text-emerald-200" 
+                  : "bg-rose-50 dark:bg-rose-950/40 border-rose-500/30 text-rose-800 dark:text-rose-200"
+              }`}>
+                {simResult.success ? (
+                  <Check className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                )}
+                <div>
+                  <p className="font-semibold">{simResult.message}</p>
+                  {simResult.leadId && (
+                    <p className="text-[10px] font-mono mt-1 opacity-85">
+                      Lead ID: {simResult.leadId} ({simResult.leadAction === "created_new" ? "Lead Baru Dibuat" : "Lead Lama Diupdate"})
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-3 text-xs">
               <div>
@@ -920,6 +1060,7 @@ export const ChatCrmView: React.FC = () => {
                   rows={3}
                   value={simMessage}
                   onChange={(e) => setSimMessage(e.target.value)}
+                  placeholder="Contoh: Halo, saya tertarik dengan unit Arcadia Townhouse tipe 45..."
                   className="w-full px-3 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 outline-none focus:border-emerald-500 resize-none"
                 />
               </div>
@@ -928,18 +1069,250 @@ export const ChatCrmView: React.FC = () => {
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
-                onClick={() => setShowSimulateModal(false)}
+                onClick={() => {
+                  setShowSimulateModal(false);
+                  setSimResult(null);
+                }}
                 className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
-                Batal
+                Tutup
               </button>
               <button
                 type="button"
                 onClick={handleSimulateInbound}
                 disabled={simulating}
-                className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer shadow-xs"
+                className="px-4 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer shadow-xs flex items-center gap-1.5"
               >
-                {simulating ? "Mengirim..." : "Kirim Simulasi Webhook"}
+                <Send className="w-3 h-3" />
+                <span>{simulating ? "Mengirim Webhook..." : "Kirim Webhook Uji"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fonnte Integration Guide Modal */}
+      {showFonnteGuideModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-xl w-full p-6 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-600 dark:text-blue-400 font-bold">
+                  <BookOpen className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                    Panduan Integrasi Fonnte WhatsApp Gateway ke BEST CRM
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Setiap pesan WhatsApp masuk otomatis tercatat sebagai Lead baru di sistem CRM.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFonnteGuideModal(false)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Webhook Endpoint Box */}
+            <div className="p-3.5 bg-slate-50 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                Target Webhook URL BEST CRM:
+              </span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={webhookUrl}
+                  className="flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-mono px-3 py-2 rounded-lg text-slate-800 dark:text-slate-200 select-all outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleCopyWebhook}
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                >
+                  {copiedWebhook ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedWebhook ? "Tersalin!" : "Salin URL"}</span>
+                </button>
+              </div>
+              <p className="text-[10px] text-slate-400">
+                Gunakan URL ini di pengaturan Webhook perangkat WhatsApp Anda di dashboard Fonnte.
+              </p>
+            </div>
+
+            {/* Step by Step Instructions */}
+            <div className="space-y-3 text-xs">
+              <h4 className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <span className="w-5 h-5 rounded-full bg-blue-500 text-white text-[10px] flex items-center justify-center font-bold">1</span>
+                Langkah Setting di Dashboard Fonnte:
+              </h4>
+              <div className="pl-6 space-y-2 text-slate-600 dark:text-slate-400 leading-relaxed">
+                <p>1. Buka dashboard Fonnte di <a href="https://md.fonnte.com" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline font-semibold inline-flex items-center gap-0.5">md.fonnte.com <ExternalLink className="w-2.5 h-2.5" /></a> dan login ke akun Anda.</p>
+                <p>2. Masuk ke menu <strong>Device</strong>, lalu pilih perangkat WhatsApp Anda yang aktif.</p>
+                <p>3. Klik tombol <strong>Edit</strong> atau tab <strong>Webhook</strong>.</p>
+                <p>4. Tempel (Paste) URL Webhook di atas ke kolom <strong>Webhook URL</strong>.</p>
+                <p>5. Centang opsi event <strong>Incoming Message</strong> (Pesan Masuk).</p>
+                <p>6. Klik <strong>Simpan / Save</strong>.</p>
+              </div>
+
+              <h4 className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 pt-2">
+                <span className="w-5 h-5 rounded-full bg-emerald-500 text-white text-[10px] flex items-center justify-center font-bold">2</span>
+                Cara Kerja Otomatisasi Lead di BEST CRM:
+              </h4>
+              <div className="pl-6 space-y-2 text-slate-600 dark:text-slate-400 leading-relaxed">
+                <div className="p-2.5 rounded-lg bg-emerald-500/5 border border-emerald-500/20 text-[11px] space-y-1.5">
+                  <p className="font-semibold text-emerald-700 dark:text-emerald-300">
+                    ✓ Otomatis Menjadi Lead Baru:
+                  </p>
+                  <p>
+                    Setiap nomor baru yang mengirim pesan ke WhatsApp otomatis didaftarkan sebagai <strong>Lead Baru</strong> di status <strong>Cold Leads</strong> dengan sumber <strong>WhatsApp / Fonnte</strong> dan tahap Follow Up 1.
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-blue-500/5 border border-blue-500/20 text-[11px] space-y-1.5">
+                  <p className="font-semibold text-blue-700 dark:text-blue-300">
+                    ✓ Pembagian Tim Sales Otomatis:
+                  </p>
+                  <p>
+                    Lead yang masuk otomatis dialokasikan ke anggota Sales aktif secara adil bergilir (Round-Robin).
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-purple-500/5 border border-purple-500/20 text-[11px] space-y-1.5">
+                  <p className="font-semibold text-purple-700 dark:text-purple-300">
+                    ✓ Pencatatan Riwayat Percakapan:
+                  </p>
+                  <p>
+                    Isi pesan konsumen otomatis dicatat di catatan riwayat follow-up lead dan log aktivitas sistem.
+                  </p>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-amber-500/5 border border-amber-500/20 text-[11px] space-y-1.5">
+                  <p className="font-semibold text-amber-700 dark:text-amber-300">
+                    ✓ Deteksi Lead Lama:
+                  </p>
+                  <p>
+                    Jika nomor WhatsApp sudah ada di database, sistem tidak menduplikasi data, melainkan langsung memperbarui riwayat follow up lead tersebut.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFonnteGuideModal(false);
+                  setShowSimulateModal(true);
+                }}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition cursor-pointer shadow-xs flex items-center gap-1.5"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Uji Simulasi Sekarang</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowFonnteGuideModal(false)}
+                className="px-4 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lead Detail Slide-over / Modal */}
+      {selectedLeadDetail && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-xl max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-600 dark:text-emerald-400 font-bold">
+                  <UserCheck className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                    {selectedLeadDetail.nama}
+                  </h3>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    {selectedLeadDetail.nomorWa}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedLeadDetail(null)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800">
+                <span className="text-[10px] text-slate-400 block font-semibold uppercase">Status Leads</span>
+                <span className="font-bold text-emerald-600 dark:text-emerald-400 text-sm mt-0.5 inline-block">
+                  {selectedLeadDetail.status}
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800">
+                <span className="text-[10px] text-slate-400 block font-semibold uppercase">Proyek Diminati</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-200 text-xs mt-0.5 inline-block">
+                  {selectedLeadDetail.namaProyek || "Semua Proyek"}
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800">
+                <span className="text-[10px] text-slate-400 block font-semibold uppercase">Sumber Leads</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-200 text-xs mt-0.5 inline-block">
+                  {selectedLeadDetail.sumberLeads}
+                </span>
+              </div>
+
+              <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800">
+                <span className="text-[10px] text-slate-400 block font-semibold uppercase">Sales PIC</span>
+                <span className="font-semibold text-purple-600 dark:text-purple-400 text-xs mt-0.5 inline-block">
+                  {selectedLeadDetail.assignedSalesName || "Adit Nugroho"}
+                </span>
+              </div>
+            </div>
+
+            {/* Riwayat Follow-Up */}
+            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                Riwayat Follow-Up ({selectedLeadDetail.followUpHistory?.length || 0})
+              </h4>
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {selectedLeadDetail.followUpHistory && selectedLeadDetail.followUpHistory.length > 0 ? (
+                  selectedLeadDetail.followUpHistory.slice().reverse().map((hist: any, idx: number) => (
+                    <div key={hist.id || idx} className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800 text-[11px] space-y-1">
+                      <div className="flex items-center justify-between text-slate-400 text-[10px]">
+                        <span>{formatTime(hist.date)}</span>
+                        <span className="font-semibold text-slate-600 dark:text-slate-300">{hist.performedBy || "Gateway"}</span>
+                      </div>
+                      <p className="text-slate-700 dark:text-slate-300">{hist.note}</p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-[11px] text-slate-400 italic">Belum ada catatan follow up.</p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setSelectedLeadDetail(null)}
+                className="px-4 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Tutup
               </button>
             </div>
           </div>

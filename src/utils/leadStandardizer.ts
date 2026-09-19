@@ -7,6 +7,21 @@ export const standardizeSumberLeads = (raw: string | undefined | null): string =
   const trimmed = raw.trim();
   const lower = trimmed.toLowerCase();
 
+  // 0. WhatsApp / Fonnte
+  if (
+    lower === "whatsapp / fonnte" ||
+    lower === "whatsapp" ||
+    lower === "fonnte" ||
+    lower === "wa" ||
+    lower === "chat wa" ||
+    lower === "wa fonnte" ||
+    lower === "fonnte wa" ||
+    lower.includes("fonnte") ||
+    lower.includes("whatsapp")
+  ) {
+    return "WhatsApp / Fonnte";
+  }
+
   // 1. Meta Ads Facebook
   if (
     lower === "meta ads facebook" ||

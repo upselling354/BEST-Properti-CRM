@@ -735,6 +735,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
             >
               <option value="All">Semua Sumber</option>
+              <option value="WhatsApp / Fonnte">WhatsApp / Fonnte</option>
               <option value="Meta Ads Facebook">Meta Ads FB</option>
               <option value="Hunter Instagram">Hunter IG</option>
               <option value="Hunter TikTok">Hunter TikTok</option>
@@ -1641,6 +1642,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         onChange={(e) => setNewLead(prev => ({ ...prev, sumberLeads: e.target.value }))}
                         className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
                       >
+                        <option value="WhatsApp / Fonnte">WhatsApp / Fonnte</option>
                         <option value="Meta Ads Facebook">Meta Ads Facebook</option>
                         <option value="Hunter Instagram">Hunter Instagram</option>
                         <option value="Hunter TikTok">Hunter TikTok</option>
@@ -1877,6 +1879,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, sumberLeads: e.target.value }) : null)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-100 font-medium focus:outline-none"
                   >
+                    <option value="WhatsApp / Fonnte">WhatsApp / Fonnte</option>
                     <option value="Meta Ads Facebook">Meta Ads Facebook</option>
                     <option value="Hunter Instagram">Hunter Instagram</option>
                     <option value="Hunter TikTok">Hunter TikTok</option>
