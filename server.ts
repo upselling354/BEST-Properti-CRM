@@ -1,19 +1,18 @@
 import express from "express";
 import path from "path";
 import querystring from "querystring";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 import fs from "fs";
 import { initializeApp } from "firebase/app";
 import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where } from "firebase/firestore";
-import { WhatsAppProvider } from "./src/lib/whatsappProvider.js";
+import { WhatsAppProvider } from "./src/lib/whatsappProvider";
 import {
   testGeminiConnection,
   executeGeminiRequest,
   isGeminiConfigured,
   DEFAULT_GEMINI_MODEL,
-} from "./src/server/geminiService.js";
+} from "./src/server/geminiService";
 import { aiRouter } from "./src/server/ai/aiRouter";
 import { geminiProvider } from "./src/server/ai/providers/geminiProvider";
 import { openAiProvider } from "./src/server/ai/providers/openAiProvider";
@@ -25,6 +24,15 @@ import { saveRoutingConfigToFirestore } from "./src/server/ai/routingPersistence
 dotenv.config();
 
 const app = express();
+
+// Middleware to normalize URL if rewritten by Vercel Serverless Functions
+app.use((req, res, next) => {
+  const originalPath = (req.headers["x-matched-path"] || req.headers["x-invoke-path"] || req.headers["x-original-url"]) as string;
+  if (originalPath && originalPath.startsWith("/api") && (!req.url || req.url === "/" || req.url === "/api")) {
+    req.url = originalPath;
+  }
+  next();
+});
 
 // Helper to parse multipart/form-data body string into plain key-value pairs
 function parseMultipartFormData(bodyString: string): Record<string, any> {
@@ -58,8 +66,17 @@ let lastWebhookDebugLog: {
   parsedPayload?: any;
 } | null = null;
 
-// Allow raw body buffer collection specifically for webhook path before json/urlencoded
-app.use("/api/webhooks/whatsapp", express.raw({ type: "*/*" }));
+// Allow raw body buffer collection specifically for all webhook URL path variations before json/urlencoded
+const WEBHOOK_PATHS = [
+  "/api/webhooks/whatsapp",
+  "/api/webhooks/whatsapp/",
+  "/api/webhooks",
+  "/api/webhooks/",
+  "/api/webhooks/fonnte",
+  "/api/webhooks/fonnte/"
+];
+
+app.use(WEBHOOK_PATHS, express.raw({ type: "*/*" }));
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -77,12 +94,29 @@ app.use((req, res, next) => {
 
 const PORT = 3000;
 
-// Initialize Firebase SDK on the server using local config
-const firebaseConfig = JSON.parse(
-  fs.readFileSync(path.join(process.cwd(), "firebase-applet-config.json"), "utf8")
-);
+// Initialize Firebase SDK on the server using local config with safe fallback for Vercel / serverless runtime
+let firebaseConfig: any = {
+  projectId: "citric-zepplin-8tj8l",
+  appId: "1:458777102166:web:ae3603b1bed98252fa38f7",
+  apiKey: "AIzaSyB6rDMHdsA3JDyEqGUkNaqE4usSDbUUVHM",
+  authDomain: "citric-zepplin-8tj8l.firebaseapp.com",
+  firestoreDatabaseId: "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647",
+  storageBucket: "citric-zepplin-8tj8l.firebasestorage.app",
+  messagingSenderId: "458777102166"
+};
+
+try {
+  const configPath = path.join(process.cwd(), "firebase-applet-config.json");
+  if (fs.existsSync(configPath)) {
+    const rawFile = fs.readFileSync(configPath, "utf8");
+    firebaseConfig = { ...firebaseConfig, ...JSON.parse(rawFile) };
+  }
+} catch (e: any) {
+  console.warn("[Server] Using default embedded Firebase configuration:", e?.message || e);
+}
+
 const appFirebase = initializeApp(firebaseConfig);
-const db = getFirestore(appFirebase, firebaseConfig.firestoreDatabaseId);
+const db = getFirestore(appFirebase, firebaseConfig.firestoreDatabaseId || "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647");
 
 // Lazy initialization of Gemini API Client to prevent crash if key is missing on startup
 let aiClient: GoogleGenAI | null = null;
@@ -170,16 +204,16 @@ app.get("/api/chat/debug-webhook", (req, res) => {
   });
 });
 
-// Handle OPTIONS preflight & CORS headers for webhook endpoint
-app.options("/api/webhooks/whatsapp", (req, res) => {
+// Handle OPTIONS preflight & CORS headers for webhook endpoints
+app.options(WEBHOOK_PATHS, (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
   return res.sendStatus(200);
 });
 
-// GET Webhook verification endpoint for Meta / Cloud API
-app.get("/api/webhooks/whatsapp", (req, res) => {
+// GET Webhook verification endpoint for Meta / Cloud API and health checks
+app.get(WEBHOOK_PATHS, (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   const mode = req.query["hub.mode"];
   const token = req.query["hub.verify_token"];
@@ -189,11 +223,11 @@ app.get("/api/webhooks/whatsapp", (req, res) => {
   if (mode === "subscribe" && token === verifyToken) {
     return res.status(200).send(challenge);
   }
-  return res.status(200).json({ status: "ok", message: "WhatsApp Webhook endpoint active" });
+  return res.status(200).json({ status: "ok", message: "WhatsApp Webhook endpoint active (Fonnte & Meta supported)" });
 });
 
 // POST Webhook endpoint for inbound WhatsApp messages
-app.post("/api/webhooks/whatsapp", async (req, res) => {
+app.post(WEBHOOK_PATHS, async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
@@ -1816,7 +1850,8 @@ async function startServer() {
     console.warn("[Server] Initializing AI routing from persistence failed, using env defaults:", initErr?.message || initErr);
   }
 
-  if (process.env.NODE_ENV !== "production") {
+  if (process.env.NODE_ENV !== "production" && process.env.VERCEL !== "1") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",

@@ -102,7 +102,7 @@ export class FonnteWhatsAppProvider {
    * Checks Fonnte Device Info & Status via official Fonnte API
    */
   static async getDeviceInfo(): Promise<DeviceInfoResult> {
-    const fonnteToken = process.env.FONNTE_TOKEN;
+    const fonnteToken = process.env.FONNTE_TOKEN || "P4sDeNZt6qDmrRhYL25v";
     if (!fonnteToken) {
       return {
         status: "NOT_CONFIGURED",
@@ -172,7 +172,7 @@ export class FonnteWhatsAppProvider {
    * Sends Outbound message via Fonnte API
    */
   static async sendMessage(options: WhatsAppSendMessageOptions): Promise<{ success: boolean; providerMessageId: string; error?: string }> {
-    const fonnteToken = process.env.FONNTE_TOKEN;
+    const fonnteToken = process.env.FONNTE_TOKEN || "P4sDeNZt6qDmrRhYL25v";
 
     let cleanPhone = options.phone.replace(/\D/g, "");
     if (cleanPhone.startsWith("0")) {
