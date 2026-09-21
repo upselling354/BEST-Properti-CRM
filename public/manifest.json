@@ -1,0 +1,9 @@
+{
+  "name": "BEST CRM | Property Management System",
+  "short_name": "BEST CRM",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0f172a",
+  "description": "Sistem CRM Property dan Sales Activity Monitoring Terintegrasi untuk mengelola leads, harian sales, dan meningkatkan konversi penjualan."
+}
