@@ -1,22 +1,40 @@
-import React, { useState } from "react";
+import React, { useState, Suspense, lazy } from "react";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import { DashboardView } from "./DashboardView";
-import { LeadsManagementView } from "./LeadsManagementView";
-import { KanbanPipelineView } from "./KanbanPipelineView";
-import { ActivityMonitoringView } from "./ActivityMonitoringView";
-import { ProjectManagementView } from "./ProjectManagementView";
-import { ReportingView } from "./ReportingView";
-import { AiAssistantView } from "./AiAssistantView";
-import { SettingsView } from "./SettingsView";
-import { UserManagementView } from "./UserManagementView";
-import { AttendanceView } from "./AttendanceView";
-import { ContentProductionView } from "./ContentProductionView";
-import { KPRMonitoringView } from "./KPRMonitoringView";
-import { DocumentAutomationView } from "./DocumentAutomation/DocumentAutomationView";
-import { ChatCrmView } from "./ChatCrmView";
 import { LoginPage } from "./LoginPage";
 import { useCRM } from "../context/CRMContext";
+
+// Code-split heavy views to ensure initial application load is ultra-fast & lightweight
+const LeadsManagementView = lazy(() => import("./LeadsManagementView").then(m => ({ default: m.LeadsManagementView })));
+const KanbanPipelineView = lazy(() => import("./KanbanPipelineView").then(m => ({ default: m.KanbanPipelineView })));
+const ActivityMonitoringView = lazy(() => import("./ActivityMonitoringView").then(m => ({ default: m.ActivityMonitoringView })));
+const ProjectManagementView = lazy(() => import("./ProjectManagementView").then(m => ({ default: m.ProjectManagementView })));
+const ReportingView = lazy(() => import("./ReportingView").then(m => ({ default: m.ReportingView })));
+const AiAssistantView = lazy(() => import("./AiAssistantView").then(m => ({ default: m.AiAssistantView })));
+const SettingsView = lazy(() => import("./SettingsView").then(m => ({ default: m.SettingsView })));
+const UserManagementView = lazy(() => import("./UserManagementView").then(m => ({ default: m.UserManagementView })));
+const AttendanceView = lazy(() => import("./AttendanceView").then(m => ({ default: m.AttendanceView })));
+const ContentProductionView = lazy(() => import("./ContentProductionView").then(m => ({ default: m.ContentProductionView })));
+const KPRMonitoringView = lazy(() => import("./KPRMonitoringView").then(m => ({ default: m.KPRMonitoringView })));
+const DocumentAutomationView = lazy(() => import("./DocumentAutomation/DocumentAutomationView").then(m => ({ default: m.DocumentAutomationView })));
+const ChatCrmView = lazy(() => import("./ChatCrmView").then(m => ({ default: m.ChatCrmView })));
+
+const ViewLoadingSkeleton = () => (
+  <div className="space-y-6 animate-pulse p-2" id="view-loading-skeleton">
+    <div className="flex justify-between items-center">
+      <div className="h-8 bg-slate-200 dark:bg-slate-800 rounded-lg w-48" />
+      <div className="h-8 bg-slate-200 dark:bg-slate-800 rounded-lg w-28" />
+    </div>
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="h-24 bg-slate-200 dark:bg-slate-800 rounded-xl" />
+      <div className="h-24 bg-slate-200 dark:bg-slate-800 rounded-xl" />
+      <div className="h-24 bg-slate-200 dark:bg-slate-800 rounded-xl" />
+      <div className="h-24 bg-slate-200 dark:bg-slate-800 rounded-xl" />
+    </div>
+    <div className="h-80 bg-slate-200 dark:bg-slate-800 rounded-2xl" />
+  </div>
+);
 
 export const Layout: React.FC = () => {
   const { currentUser, isQuotaExceeded } = useCRM();
@@ -156,7 +174,9 @@ export const Layout: React.FC = () => {
 
         {/* Primary Page Canvas (Fluid containers preventing page stretching!) */}
         <main className="flex-1 p-4 sm:p-6 md:p-8 max-w-7xl w-full mx-auto space-y-6">
-          {renderViewContent()}
+          <Suspense fallback={<ViewLoadingSkeleton />}>
+            {renderViewContent()}
+          </Suspense>
         </main>
       </div>
 
