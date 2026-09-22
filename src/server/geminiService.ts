@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL } from "./ai/config";
 
 export { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL };
@@ -350,6 +350,10 @@ export async function testGeminiConnection(): Promise<GeminiStatusResponse> {
     const response = await ai.models.generateContent({
       model,
       contents: "OK",
+      config: {
+        maxOutputTokens: 10,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
     });
     return response.text;
   }, DEFAULT_GEMINI_MODEL);
@@ -376,6 +380,10 @@ export async function testGeminiConnection(): Promise<GeminiStatusResponse> {
     const response = await ai.models.generateContent({
       model,
       contents: "OK",
+      config: {
+        maxOutputTokens: 10,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
     });
     return response.text;
   }, FALLBACK_GEMINI_MODEL);

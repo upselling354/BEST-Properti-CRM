@@ -134,7 +134,7 @@ export const AiAssistantView: React.FC = () => {
       const data = await callGeminiApi("/api/gemini/general", {
         prompt: inputPrompt,
         crmContext: crmContextPayload
-      }, systemInstruction, "gemini-2.0-flash");
+      }, systemInstruction);
       
       let responseText = "";
       if (data.success === false) {

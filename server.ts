@@ -1,7 +1,7 @@
 import express from "express";
 import path from "path";
 import querystring from "querystring";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import dotenv from "dotenv";
 import fs from "fs";
 import { initializeApp } from "firebase/app";
@@ -1494,10 +1494,12 @@ Penting:
 - Balas HANYA dengan JSON valid, tanpa markdown backticks atau penjelasan tambahan.`;
 
         const response = await ai.models.generateContent({
-          model: "gemini-2.0-flash",
+          model: DEFAULT_GEMINI_MODEL,
           contents: extractionPrompt,
           config: {
             responseMimeType: "application/json",
+            maxOutputTokens: 200,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           }
         });
 

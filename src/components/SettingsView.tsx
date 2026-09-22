@@ -599,7 +599,7 @@ export const SettingsView: React.FC = () => {
                     <div className="grid grid-cols-2 gap-2 text-[11px]">
                       <div>
                         <span className="text-slate-400 text-[9.5px] uppercase font-semibold block">Model</span>
-                        <span className="font-mono font-bold text-purple-600 dark:text-purple-400">{geminiStatus?.model || "gemini-3.6-flash"}</span>
+                        <span className="font-mono font-bold text-purple-600 dark:text-purple-400">{geminiStatus?.model || "gemini-3.8-flash"}</span>
                       </div>
                       <div>
                         <span className="text-slate-400 text-[9.5px] uppercase font-semibold block">Source</span>
@@ -753,9 +753,9 @@ export const SettingsView: React.FC = () => {
                   <span>Petunjuk Konfigurasi Cloud Run Secret Manager / Environment:</span>
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[10.5px] font-mono pt-1">
-                  <div>• GEMINI_API_KEY (Wajib Primary)</div>
+                  <div>• GEMINI_API_KEY (Wajib Primary - Free Tier)</div>
                   <div>• HF_TOKEN (Opsional Fallback)</div>
-                  <div>• GEMINI_MODEL (Default: gemini-3.6-flash)</div>
+                  <div>• GEMINI_MODEL (Default: gemini-3.8-flash)</div>
                   <div>• HF_MODEL (Default: Qwen/Qwen2.5-Coder-32B)</div>
                 </div>
               </div>
