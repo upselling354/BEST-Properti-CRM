@@ -19,13 +19,32 @@ import {
   Sparkles,
   Building,
   CreditCard,
-  Tag
+  Tag,
+  Zap
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Lead, LeadStatus } from "../types";
 
 export const KanbanPipelineView: React.FC = () => {
   const { leads, updateLead, currentFilterProject, teamMembers, addFollowUp, currentUser } = useCRM();
+
+  // Quick 1-Tap Stepper (Naikkan Tahap FU 1-14 dalam 1 detik)
+  const handleQuickStepUp = (lead: Lead, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (lead.followUpStage >= 14) return;
+    const nextStage = lead.followUpStage + 1;
+    addFollowUp(
+      lead.id,
+      {
+        stage: nextStage,
+        note: `Follow up dinaikkan ke Tahap ${nextStage} via Quick-Step Kanban ⚡`,
+        status: lead.status,
+        type: "whatsapp",
+      },
+      lead.status,
+      nextStage
+    );
+  };
 
   // Columns specification with visual attributes
   const columns: { status: LeadStatus; label: string; bg: string; text: string; dot: string }[] = [
@@ -406,7 +425,20 @@ export const KanbanPipelineView: React.FC = () => {
                         {/* Top Line details (Project Name & followUp stage) */}
                         <div className="flex items-center justify-between gap-1.5 border-b border-slate-100 dark:border-slate-800/50 pb-1.5 text-[9.5px] text-slate-400">
                           <span className="truncate font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/60 px-1.5 py-0.5 rounded-lg max-w-[130px]">{lead.namaProyek}</span>
-                          <span className="shrink-0 font-extrabold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-1.5 py-0.5 rounded-lg font-mono">Stage t-{lead.followUpStage}</span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className="font-extrabold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-1.5 py-0.5 rounded-lg font-mono">Stage t-{lead.followUpStage}</span>
+                            {lead.followUpStage < 14 && (
+                              <button
+                                type="button"
+                                onClick={(e) => handleQuickStepUp(lead, e)}
+                                title={`Naikkan ke Tahap ${lead.followUpStage + 1} (Quick-Step)`}
+                                className="px-1.5 py-0.5 bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/40 dark:hover:bg-orange-900/60 text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-850 rounded text-[9.5px] font-extrabold flex items-center gap-0.5 transition active:scale-95 cursor-pointer shadow-2xs"
+                              >
+                                <Zap className="w-2.5 h-2.5 fill-orange-500" />
+                                <span>+1 FU</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         {/* Name, Job, Domisili */}

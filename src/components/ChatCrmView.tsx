@@ -24,7 +24,8 @@ import {
   ExternalLink,
   MapPin,
   Briefcase,
-  UserCheck
+  UserCheck,
+  Zap
 } from "lucide-react";
 import { collection, onSnapshot, query, orderBy, doc, setDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
@@ -32,8 +33,25 @@ import { useCRM } from "../context/CRMContext";
 import { ChatConversation, ChatMessage } from "../types";
 
 export const ChatCrmView: React.FC = () => {
-  const { currentUser, leads, addLead, projects, teamMembers } = useCRM();
+  const { currentUser, leads, addLead, projects, teamMembers, addFollowUp } = useCRM();
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
+
+  // Quick 1-Tap Stepper for Chat CRM
+  const handleQuickStepUp = (lead: any) => {
+    if ((lead.followUpStage || 1) >= 14) return;
+    const nextStage = (lead.followUpStage || 1) + 1;
+    addFollowUp(
+      lead.id,
+      {
+        stage: nextStage,
+        note: `Follow up dinaikkan ke Tahap ${nextStage} via Quick-Step dari Chat WhatsApp ⚡`,
+        status: lead.status,
+        type: "whatsapp",
+      },
+      lead.status,
+      nextStage
+    );
+  };
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<ChatConversation | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -804,6 +822,25 @@ export const ChatCrmView: React.FC = () => {
                           <span className="bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 text-[10px] font-medium px-2 py-0.5 rounded">
                             {matchedLead.namaProyek}
                           </span>
+
+                          {/* Quick 1-Tap Stepper Button */}
+                          <div className="flex items-center gap-1 bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-850 px-1.5 py-0.5 rounded-md">
+                            <span className="font-extrabold text-[10px] text-orange-600 dark:text-orange-400 font-mono">
+                              FU-{matchedLead.followUpStage || 1}/14
+                            </span>
+                            {(matchedLead.followUpStage || 1) < 14 && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickStepUp(matchedLead)}
+                                title={`Naikkan ke Tahap ${(matchedLead.followUpStage || 1) + 1} (Quick-Step)`}
+                                className="text-[9.5px] bg-orange-600 hover:bg-orange-700 text-white font-extrabold px-1.5 py-0.2 rounded flex items-center gap-0.5 cursor-pointer shadow-2xs active:scale-95 transition"
+                              >
+                                <Zap className="w-2.5 h-2.5 fill-white" />
+                                <span>+1 FU</span>
+                              </button>
+                            )}
+                          </div>
+
                           <span className="bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 text-[10px] font-medium px-2 py-0.5 rounded">
                             Sales: {matchedLead.assignedSalesName || "Adit Nugroho"}
                           </span>
@@ -1282,6 +1319,32 @@ export const ChatCrmView: React.FC = () => {
                   {selectedLeadDetail.assignedSalesName || "Adit Nugroho"}
                 </span>
               </div>
+            </div>
+
+            {/* Quick Stepper Bar in Modal */}
+            <div className="p-3 rounded-xl bg-gradient-to-r from-orange-500/10 via-amber-500/10 to-orange-500/10 border border-orange-200/60 dark:border-orange-900/40 flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] text-orange-600 dark:text-orange-400 block font-bold uppercase">Tangga Follow Up</span>
+                <span className="font-extrabold text-slate-800 dark:text-slate-100 text-xs">
+                  Tahap {selectedLeadDetail.followUpStage || 1} dari 14
+                </span>
+              </div>
+              {(selectedLeadDetail.followUpStage || 1) < 14 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleQuickStepUp(selectedLeadDetail);
+                    setSelectedLeadDetail({
+                      ...selectedLeadDetail,
+                      followUpStage: (selectedLeadDetail.followUpStage || 1) + 1
+                    });
+                  }}
+                  className="bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-[11px] py-1.5 px-3 rounded-lg flex items-center gap-1 shadow-sm active:scale-95 transition cursor-pointer"
+                >
+                  <Zap className="w-3.5 h-3.5 fill-white" />
+                  <span>⚡ Naik ke FU-{(selectedLeadDetail.followUpStage || 1) + 1}</span>
+                </button>
+              )}
             </div>
 
             {/* Riwayat Follow-Up */}

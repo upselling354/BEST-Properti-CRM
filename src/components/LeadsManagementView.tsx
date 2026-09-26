@@ -25,7 +25,11 @@ import {
   TrendingUp,
   Check,
   Edit2,
-  Save
+  Save,
+  Zap,
+  CheckCircle2,
+  Smartphone,
+  LayoutList
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { callGeminiApi, extractErrorMessage } from "../lib/geminiClient";
@@ -38,6 +42,17 @@ const getLocalDateString = () => {
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+};
+
+const statusColors: Record<LeadStatus, string> = {
+  "Cold Leads": "bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-400 border border-blue-200 dark:border-blue-900",
+  "Warm Leads": "bg-yellow-100 text-yellow-800 dark:bg-yellow-950/40 dark:text-yellow-400 border border-yellow-200 dark:border-yellow-900",
+  "Hot Leads": "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-400 border border-orange-200 dark:border-orange-900",
+  "Survey": "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-400 border border-purple-200 dark:border-purple-900",
+  "Negosiasi": "bg-pink-100 text-pink-800 dark:bg-pink-950/40 dark:text-pink-400 border border-pink-200 dark:border-pink-900",
+  "Booking": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900",
+  "Closing": "bg-green-100 text-green-800 dark:bg-green-950/40 dark:text-green-400 border border-green-200 dark:border-green-900",
+  "Not Qualified (NQ)": "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400 border border-red-300 dark:border-red-900 font-bold",
 };
 
 interface LeadsManagementViewProps {
@@ -116,6 +131,11 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   const [fuNote, setFuNote] = useState("");
   const [fuType, setFuType] = useState<'whatsapp' | 'call' | 'visit'>('whatsapp');
   const [nextStatus, setNextStatus] = useState<LeadStatus | "">("");
+
+  // View Mode: 'auto' (cards on mobile, table on desktop), 'table', or 'cards'
+  const [viewMode, setViewMode] = useState<"auto" | "table" | "cards">("auto");
+  // Quick Stepper toast feedback
+  const [quickToast, setQuickToast] = useState<{ message: string; type: "success" | "info" } | null>(null);
 
   // Create Form State
   const [newLead, setNewLead] = useState({
@@ -607,6 +627,31 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     }
   };
 
+  // Quick 1-Tap Stepper (Naikkan Tahap FU 1-14 dalam 1 detik)
+  const handleQuickStepUp = (lead: Lead, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (lead.followUpStage >= 14) return;
+    const nextStage = lead.followUpStage + 1;
+    addFollowUp(
+      lead.id,
+      {
+        stage: nextStage,
+        note: `Follow up dinaikkan ke Tahap ${nextStage} via Quick-Step ⚡`,
+        status: lead.status,
+        type: "whatsapp",
+      },
+      lead.status,
+      nextStage
+    );
+    setQuickToast({
+      message: `✓ Tahap follow-up "${lead.nama}" dinaikkan ke FU-${nextStage}! 🚀`,
+      type: "success"
+    });
+    setTimeout(() => {
+      setQuickToast(null);
+    }, 3000);
+  };
+
   return (
     <div className="space-y-6 relative">
       
@@ -678,13 +723,63 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               }));
               setShowAddModal(true);
             }}
-            className="bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs p-2 px-5 py-2.5 rounded-lg flex items-center gap-2 transition-transform hover:-translate-y-0.5 shadow-md shadow-blue-900/10"
+            className="bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs p-2 px-5 py-2.5 rounded-lg flex items-center gap-2 transition-transform hover:-translate-y-0.5 shadow-md shadow-blue-900/10 cursor-pointer"
           >
             <Plus className="w-4 h-4 shrink-0 text-orange-400" />
             <span>Tambah Lead Baru</span>
           </button>
+
+          {/* View Mode Switcher: Tabel vs Kartu */}
+          <div className="bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg flex items-center border border-slate-200 dark:border-slate-700 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              className={`p-1.5 px-2.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                viewMode === "table"
+                  ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs"
+                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+              }`}
+              title="Tampilan Tabel (Desktop)"
+            >
+              <LayoutList className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Tabel</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("cards")}
+              className={`p-1.5 px-2.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                viewMode === "cards"
+                  ? "bg-white dark:bg-slate-900 text-orange-600 dark:text-orange-400 shadow-xs"
+                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+              }`}
+              title="Tampilan Kartu Mobile (Ramah Handphone & Quick-Step)"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>Kartu HP</span>
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Floating Quick-Step Toast Notification */}
+      {quickToast && (
+        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 px-4 py-3 rounded-2xl shadow-2xl border-2 border-orange-500 flex items-center gap-3 animate-in fade-in slide-in-from-bottom-3 duration-200 max-w-md">
+          <div className="w-8 h-8 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0 shadow-sm shadow-orange-500/50">
+            <Zap className="w-4 h-4 fill-white" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h5 className="font-extrabold text-xs">Quick-Step Follow Up Berhasil!</h5>
+            <p className="text-[11px] text-slate-300 dark:text-slate-600 truncate">{quickToast.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQuickToast(null)}
+            className="p-1 hover:bg-slate-800 dark:hover:bg-slate-200 rounded text-slate-400 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Filter and Search Bar Card */}
       <div className="bg-white dark:bg-slate-900 p-4 rounded-xl shadow-sm border border-slate-200 dark:border-slate-800/80 flex flex-col md:flex-row gap-3.5 items-center justify-between">
@@ -836,8 +931,10 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         </div>
       </div>
 
-      {/* Main Table Card */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800/80 shadow-sm overflow-hidden">
+      {/* Main Table Card (Desktop) */}
+      <div className={`bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800/80 shadow-sm overflow-hidden ${
+        viewMode === "cards" ? "hidden" : viewMode === "table" ? "block" : "hidden md:block"
+      }`}>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse font-sans">
             <thead>
@@ -883,18 +980,6 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                   const assignedSalesDisplay = lead.assignedSalesName || sAgent?.name || (lead.assignedSalesId && lead.assignedSalesId !== "unassigned" ? lead.assignedSalesId : "Unassigned");
                   const inputSalesDisplay = lead.inputtedBySalesName || teamMembers.find(t => t.id === lead.inputtedBySalesId)?.name || "System";
                   const isChecked = selectedLeadIds.includes(lead.id);
-                  
-                  // Color codes for status badge
-                  const statusColors = {
-                    "Cold Leads": "bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-400 border border-blue-200 dark:border-blue-900",
-                    "Warm Leads": "bg-yellow-100 text-yellow-800 dark:bg-yellow-950/40 dark:text-yellow-400 border border-yellow-200 dark:border-yellow-900",
-                    "Hot Leads": "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-400 border border-orange-200 dark:border-orange-900",
-                    "Survey": "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-400 border border-purple-200 dark:border-purple-900",
-                    "Negosiasi": "bg-pink-100 text-pink-800 dark:bg-pink-950/40 dark:text-pink-400 border border-pink-200 dark:border-pink-900",
-                    "Booking": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900",
-                    "Closing": "bg-green-100 text-green-800 dark:bg-green-950/40 dark:text-green-400 border border-green-200 dark:border-green-900",
-                    "Not Qualified (NQ)": "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400 border border-red-300 dark:border-red-900 font-bold",
-                  };
 
                   return (
                     <tr 
@@ -943,11 +1028,24 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         </div>
                       </td>
                       <td className="py-3 px-4 text-center font-mono">
-                        <div className="flex items-center gap-1">
-                          <div className="w-12 bg-slate-100 dark:bg-slate-800 h-1 rounded-full overflow-hidden">
+                        <div className="flex items-center gap-1.5 justify-center">
+                          <div className="w-10 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
                             <div className="h-full bg-blue-600" style={{ width: `${(lead.followUpStage / 14) * 100}%` }} />
                           </div>
                           <span className="font-bold text-[10px] text-blue-600">t-{lead.followUpStage}</span>
+                          {lead.followUpStage < 14 ? (
+                            <button
+                              type="button"
+                              onClick={(e) => handleQuickStepUp(lead, e)}
+                              title={`Naikkan ke Tahap ${lead.followUpStage + 1} (Quick-Step)`}
+                              className="p-1 hover:bg-orange-100 dark:hover:bg-orange-950/50 text-orange-600 dark:text-orange-400 rounded transition-all active:scale-90 cursor-pointer font-bold text-[9px] flex items-center gap-0.5 border border-orange-200 dark:border-orange-850 shrink-0 ml-0.5"
+                            >
+                              <Zap className="w-2.5 h-2.5 fill-orange-500" />
+                              <span>+1</span>
+                            </button>
+                          ) : (
+                            <span className="text-[9px] font-bold text-emerald-600 ml-1">✓Max</span>
+                          )}
                         </div>
                       </td>
                       <td className="py-3 px-4">
@@ -999,6 +1097,214 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Mobile / Responsive Card View (Ramah Handphone & Quick-Step) */}
+      <div className={`space-y-3.5 ${
+        viewMode === "table" ? "hidden" : viewMode === "cards" ? "block" : "md:hidden"
+      }`}>
+        {filteredList.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-8 border border-slate-200 dark:border-slate-800 text-center text-slate-400">
+            Tidak menemukan prospek yang cocok dengan kueri filter pelacakan.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {filteredList.map((lead) => {
+              const sAgent = teamMembers.find(t => t.id === lead.assignedSalesId || t.name.toLowerCase() === (lead.assignedSalesId || "").toLowerCase());
+              const assignedSalesDisplay = lead.assignedSalesName || sAgent?.name || (lead.assignedSalesId && lead.assignedSalesId !== "unassigned" ? lead.assignedSalesId : "Unassigned");
+              const isChecked = selectedLeadIds.includes(lead.id);
+
+              return (
+                <div 
+                  key={`card-${lead.id}`}
+                  onClick={() => {
+                    setSelectedLeadId(lead.id);
+                    setDrawerTab('profile');
+                    setShowDetailDrawer(true);
+                  }}
+                  className={`bg-white dark:bg-slate-900 border rounded-2xl p-4 shadow-xs hover:shadow-md transition-all space-y-3 relative cursor-pointer group ${
+                    isChecked 
+                      ? "border-red-500 bg-red-50/20 dark:bg-red-950/15" 
+                      : "border-slate-200 dark:border-slate-800 hover:border-orange-300 dark:hover:border-slate-700"
+                  }`}
+                >
+                  {/* Card Top: Checkbox, Name, Category, Status */}
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => {
+                          setSelectedLeadIds(prev => 
+                            prev.includes(lead.id) ? prev.filter(id => id !== lead.id) : [...prev, lead.id]
+                          );
+                        }}
+                        className="rounded text-red-600 focus:ring-red-500 cursor-pointer w-4 h-4 mt-0.5 accent-red-600 shrink-0"
+                        title="Pilih Prospek"
+                      />
+                      <div className="min-w-0">
+                        <h4 className="font-extrabold text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-orange-500 transition-colors">
+                          {lead.nama}
+                        </h4>
+                        <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                          <span className="font-medium bg-slate-100 dark:bg-slate-800 px-1.5 py-0.2 rounded font-sans">
+                            {lead.kategoriLeads || "Database Baru"}
+                          </span>
+                          <span>•</span>
+                          <span className="truncate">{lead.sumberLeads}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Status badge */}
+                    <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full shrink-0 ${statusColors[lead.status] || "bg-slate-100"}`}>
+                      {lead.status}
+                    </span>
+                  </div>
+
+                  {/* Project and Unit Info */}
+                  <div className="bg-slate-50 dark:bg-slate-950/60 p-2.5 rounded-xl border border-slate-100 dark:border-slate-850 flex items-center justify-between gap-2 text-xs">
+                    <div className="truncate">
+                      <div className="flex items-center gap-1.5 text-slate-800 dark:text-slate-200 font-bold truncate">
+                        <Building className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                        <span className="truncate">{lead.namaProyek || "Semua Proyek"}</span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500 block truncate pl-5">
+                        {lead.typeMinat || "Tipe Standar"} • {lead.pembayaran}
+                      </span>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="text-[9px] text-slate-400 block uppercase font-bold">Assigned</span>
+                      <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-300 max-w-[100px] truncate block">
+                        {assignedSalesDisplay}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* WhatsApp Phone Info */}
+                  <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 pt-0.5">
+                    <div className="flex items-center gap-1.5 font-mono font-medium select-all">
+                      <Phone className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      <span>+{lead.nomorWa}</span>
+                    </div>
+                    <span className="text-[10px] text-slate-400">
+                      {lead.domisili ? `📍 ${lead.domisili}` : ""}
+                    </span>
+                  </div>
+
+                  {/* ⚡ STAR FEATURE: Follow Up Progress & 1-Tap Quick Stepper */}
+                  <div className="bg-gradient-to-br from-orange-50/70 via-amber-50/50 to-orange-50/70 dark:from-orange-950/20 dark:via-amber-950/15 dark:to-orange-950/20 p-3 rounded-xl border border-orange-200/70 dark:border-orange-900/40 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-extrabold text-[11px] text-orange-700 dark:text-orange-400 flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5" />
+                        Progress: Tahap {lead.followUpStage} dari 14
+                      </span>
+                      <span className="font-mono text-[10px] font-bold text-orange-600 dark:text-orange-400 bg-orange-100 dark:bg-orange-950/60 px-1.5 py-0.2 rounded-md">
+                        {((lead.followUpStage / 14) * 100).toFixed(0)}%
+                      </span>
+                    </div>
+
+                    {/* 14 segmented mini-bars */}
+                    <div className="flex gap-1 h-1.5 w-full">
+                      {Array.from({ length: 14 }).map((_, idx) => (
+                        <div
+                          key={idx}
+                          className={`flex-1 h-full rounded-full transition-all ${
+                            idx < lead.followUpStage
+                              ? "bg-orange-500 shadow-2xs"
+                              : "bg-slate-200 dark:bg-slate-800"
+                          }`}
+                          title={`Tahap ${idx + 1}`}
+                        />
+                      ))}
+                    </div>
+
+                    {/* Quick Action Stepper Button (Touch-Friendly, 1-Click) */}
+                    {lead.followUpStage < 14 ? (
+                      <button
+                        type="button"
+                        onClick={(e) => handleQuickStepUp(lead, e)}
+                        className="w-full py-2.5 px-3 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 active:scale-98 text-white font-extrabold text-xs rounded-xl shadow-md shadow-orange-500/20 flex items-center justify-center gap-2 transition-all cursor-pointer min-h-[42px]"
+                        title="Klik 1 kali untuk langsung menaikkan tahap follow up"
+                      >
+                        <Zap className="w-4 h-4 fill-white shrink-0" />
+                        <span>⚡ NAIK KE TAHAP FU-{lead.followUpStage + 1} (1-Ketukan)</span>
+                      </button>
+                    ) : (
+                      <div className="w-full py-2 px-3 bg-emerald-100 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800/80 rounded-xl text-center text-xs font-extrabold text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Tahap Maksimal Selesai (FU-14)</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card Bottom Quick Actions */}
+                  <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800/80" onClick={(e) => e.stopPropagation()}>
+                    <a
+                      href={`https://wa.me/${lead.nomorWa}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex-1 py-1.5 px-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold rounded-lg border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-center gap-1 transition-colors"
+                      title="Buka Chat WhatsApp"
+                    >
+                      <Phone className="w-3 h-3 text-emerald-600" />
+                      <span>Chat WA</span>
+                    </a>
+
+                    <a
+                      href={`tel:+${lead.nomorWa}`}
+                      className="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center gap-1 transition-colors"
+                      title="Telepon Kontak"
+                    >
+                      <Phone className="w-3 h-3 text-blue-500" />
+                      <span className="hidden xs:inline">Telepon</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedLeadId(lead.id);
+                        setDrawerTab('profile');
+                        setShowDetailDrawer(true);
+                      }}
+                      className="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                      title="Buka Detail Prospek"
+                    >
+                      <span>Detail</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => openEditModal(lead, e)}
+                      className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                      title="Edit Prospek"
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteConfirmation({
+                          isOpen: true,
+                          type: "single",
+                          targetId: lead.id,
+                          targetName: lead.nama
+                        });
+                      }}
+                      className="p-1.5 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg text-red-500 transition-colors cursor-pointer"
+                      title="Hapus Prospek"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* RIGHT SIDE DETAILS SLIDE-OVER DRAWER */}
@@ -1097,6 +1403,36 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 </div>
               );
             })()}
+
+            {/* Quick Stepper Bar (Tahap 1-14) in Drawer */}
+            <div className="bg-gradient-to-r from-orange-500/10 via-amber-500/10 to-orange-500/10 border-b border-orange-200/60 dark:border-orange-900/40 p-2.5 px-4 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="p-1 rounded-lg bg-orange-100 dark:bg-orange-950 text-orange-600 dark:text-orange-400">
+                  <Zap className="w-4 h-4 fill-orange-500 shrink-0" />
+                </div>
+                <div className="truncate">
+                  <span className="text-[9px] uppercase font-bold text-orange-600 dark:text-orange-400 block leading-none">Tangga Follow Up</span>
+                  <span className="font-extrabold text-slate-800 dark:text-slate-100 text-xs">
+                    Tahap {activeLead.followUpStage} / 14
+                  </span>
+                </div>
+              </div>
+              {activeLead.followUpStage < 14 ? (
+                <button
+                  type="button"
+                  onClick={() => handleQuickStepUp(activeLead)}
+                  className="bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-[11px] py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-all active:scale-95 shadow-sm shadow-orange-600/25 shrink-0 cursor-pointer"
+                >
+                  <Zap className="w-3.5 h-3.5 fill-white" />
+                  <span>⚡ Naik ke FU-{activeLead.followUpStage + 1}</span>
+                </button>
+              ) : (
+                <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2 py-1 rounded-lg flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>FU-14 Selesai</span>
+                </span>
+              )}
+            </div>
 
             {/* Drawer Tabs Selection */}
             <div className="flex border-b border-slate-200 dark:border-slate-800 text-xs shrink-0 font-medium">

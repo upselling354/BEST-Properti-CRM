@@ -7,6 +7,8 @@ import fs from "fs";
 import { initializeApp } from "firebase/app";
 import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where } from "firebase/firestore";
 import { WhatsAppProvider } from "./src/lib/whatsappProvider";
+import { LeadService } from "./src/server/leadService";
+import { normalizePhone } from "./src/server/phoneUtils";
 import {
   testGeminiConnection,
   executeGeminiRequest,
@@ -327,10 +329,10 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "ignored_invalid_payload";
       }
-      return res.status(200).json({ success: true, ignored: true, reason: "Payload does not contain valid message or phone" });
+      return res.status(200).json({ success: false, error: "Invalid webhook payload" });
     }
 
-    const { providerMessageId, phone, customerName, text, timestamp, deviceId } = normalized;
+    const { providerMessageId, phone, customerName, text, timestamp, deviceId, provider } = normalized;
 
     if (lastWebhookDebugLog) {
       lastWebhookDebugLog.sender = phone;
@@ -338,12 +340,12 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       lastWebhookDebugLog.messageId = providerMessageId;
     }
 
-    // 1. Check duplicate message via in-memory set and providerMessageId
+    // 1. Fast in-memory deduplication check
     if (providerMessageId && processedMessageIds.has(providerMessageId)) {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "ignored_duplicate";
       }
-      return res.status(200).json({ success: true, duplicate: true, reason: "Duplicate message ignored (in-memory)" });
+      return res.status(200).json({ success: true, duplicate: true });
     }
     if (providerMessageId) {
       processedMessageIds.add(providerMessageId);
@@ -353,288 +355,40 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       }
     }
 
-    try {
-      const msgRef = collection(db, "chat_messages");
-      const existingMsgQuery = query(msgRef, where("providerMessageId", "==", providerMessageId));
-      const existingMsgDocs = await getDocs(existingMsgQuery);
+    // 2. Delegate to centralized LeadService (atomic deduplication, lead matching, assignment, chat persistence)
+    const result = await LeadService.processInboundWhatsApp(db, {
+      phone,
+      customerName,
+      text,
+      providerMessageId,
+      timestamp,
+      deviceId,
+      provider: provider === "meta" ? "meta" : "fonnte"
+    });
 
-      if (!existingMsgDocs.empty) {
-        if (lastWebhookDebugLog) {
-          lastWebhookDebugLog.status = "ignored_duplicate";
-        }
-        return res.status(200).json({ success: true, duplicate: true, reason: "Duplicate message ignored (firestore)" });
+    if (result.duplicate) {
+      if (lastWebhookDebugLog) {
+        lastWebhookDebugLog.status = "ignored_duplicate";
       }
-    } catch (msgCheckErr: any) {
-      console.warn("[Webhook Duplicate Check] Firestore unavailable or quota reached:", msgCheckErr?.message || msgCheckErr);
+      return res.status(200).json({ success: true, duplicate: true });
     }
 
-    // 2. Cross-check or create Lead in BEST CRM (Automatic Fonnte -> CRM Leads Integration)
-    let leadAction: "created_new" | "updated_existing" | "none" = "none";
-    let activeLeadId = "";
-    let matchedLeadDoc: any = null;
-    let matchedLeadData: any = null;
-    let finalCustomerName = customerName && customerName !== phone ? customerName : "";
-
-    try {
-      const leadsRef = collection(db, "leads");
-
-      // A. Query 1: Normalized phone (e.g. 628...)
-      const q1 = query(leadsRef, where("nomorWa", "==", phone));
-      const res1 = await getDocs(q1);
-      if (!res1.empty) {
-        matchedLeadDoc = res1.docs[0];
-        matchedLeadData = matchedLeadDoc.data();
-      } else if (phone.startsWith("62")) {
-        // B. Query 2: Local phone format (08...)
-        const localPhone = "0" + phone.slice(2);
-        const q2 = query(leadsRef, where("nomorWa", "==", localPhone));
-        const res2 = await getDocs(q2);
-        if (!res2.empty) {
-          matchedLeadDoc = res2.docs[0];
-          matchedLeadData = matchedLeadDoc.data();
-        }
+    if (!result.success) {
+      if (lastWebhookDebugLog) {
+        lastWebhookDebugLog.status = "error";
       }
-
-      // C. Query 3: Digits scan fallback if still not matched directly
-      if (!matchedLeadDoc) {
-        const allLeadsSnapshot = await getDocs(leadsRef);
-        const cleanPhoneDigits = phone.replace(/\D/g, "");
-        for (const d of allLeadsSnapshot.docs) {
-          const lData = d.data();
-          const lDigits = String(lData.nomorWa || "").replace(/\D/g, "");
-          const lStandard = lDigits.startsWith("0") ? "62" + lDigits.slice(1) : (lDigits.startsWith("8") ? "62" + lDigits : lDigits);
-          if (lStandard === cleanPhoneDigits) {
-            matchedLeadDoc = d;
-            matchedLeadData = lData;
-            break;
-          }
-        }
-      }
-
-      if (matchedLeadDoc && matchedLeadData) {
-        // --- LEAD ALREADY EXISTS: Update last interaction and record follow-up history ---
-        activeLeadId = matchedLeadDoc.id;
-        leadAction = "updated_existing";
-
-        if (matchedLeadData.nama) {
-          finalCustomerName = matchedLeadData.nama;
-        } else if (!finalCustomerName) {
-          finalCustomerName = customerName || phone;
-        }
-
-        const existingHistory = Array.isArray(matchedLeadData.followUpHistory) ? [...matchedLeadData.followUpHistory] : [];
-        existingHistory.push({
-          id: `hist-wa-${Date.now()}`,
-          date: timestamp,
-          stage: matchedLeadData.followUpStage || 1,
-          note: `[Pesan WhatsApp Masuk via Fonnte]: "${text}"`,
-          status: matchedLeadData.status || "Cold Leads",
-          type: "whatsapp",
-          performedBy: matchedLeadData.nama || "Konsumen (WhatsApp)"
-        });
-
-        const updatePayload: any = {
-          lastFollowUpDate: timestamp,
-          updatedAt: timestamp,
-          followUpHistory: existingHistory
-        };
-
-        // If lead had placeholder name and customerName has real name, update it
-        if (customerName && customerName !== phone && (!matchedLeadData.nama || matchedLeadData.nama === phone || matchedLeadData.nama.startsWith("Prospek WA"))) {
-          updatePayload.nama = customerName;
-          finalCustomerName = customerName;
-        }
-
-        await setDoc(doc(db, "leads", matchedLeadDoc.id), updatePayload, { merge: true });
-        console.log(`[FONNTE INTEGRATION] Updated existing lead ${matchedLeadDoc.id} (${finalCustomerName}) with inbound message.`);
-      } else {
-        // --- LEAD DOES NOT EXIST: AUTOMATICALLY CREATE NEW LEAD IN BEST CRM! ---
-        leadAction = "created_new";
-        activeLeadId = `lead-fonnte-${Date.now()}`;
-
-        // 1. Detect interested project from text
-        let detectedProject = "Arcadia Townhouse";
-        let detectedUnit = "Tipe 45 (Amaris)";
-        try {
-          const projDocs = await getDocs(collection(db, "projects"));
-          if (!projDocs.empty) {
-            const allProjects = projDocs.docs.map(p => p.data());
-            const lowerText = text.toLowerCase();
-            const matchedProj = allProjects.find(p => p.name && lowerText.includes(p.name.toLowerCase()));
-            if (matchedProj) {
-              detectedProject = matchedProj.name;
-              if (Array.isArray(matchedProj.typeUnits) && matchedProj.typeUnits.length > 0) {
-                detectedUnit = matchedProj.typeUnits[0];
-              }
-            } else if (allProjects[0]?.name) {
-              detectedProject = allProjects[0].name;
-              if (Array.isArray(allProjects[0].typeUnits) && allProjects[0].typeUnits.length > 0) {
-                detectedUnit = allProjects[0].typeUnits[0];
-              }
-            }
-          }
-        } catch (e) {
-          console.warn("Could not load projects for auto-lead creation:", e);
-        }
-
-        // 2. Detect name if customerName is empty or phone
-        let leadName = customerName;
-        if (!leadName || leadName === phone || leadName.trim() === "") {
-          const introMatch = text.match(/(?:nama saya|saya|nama ku|namaku|dengan)\s+([A-Za-z\s]{3,25})/i);
-          if (introMatch && introMatch[1]) {
-            leadName = introMatch[1].trim().split(" ").slice(0, 3).join(" ");
-          } else {
-            leadName = `Prospek WA (${phone.slice(-4)})`;
-          }
-        }
-        finalCustomerName = leadName;
-
-        // 3. Sales assignment: Find active Sales/CS team members for round-robin allocation
-        let assignedSalesId = "user-2"; // Default fallback: Adit Nugroho
-        let assignedSalesName = "Adit Nugroho";
-        try {
-          const teamDocs = await getDocs(collection(db, "team_members"));
-          if (!teamDocs.empty) {
-            const salesMembers = teamDocs.docs
-              .map(d => ({ id: d.id, ...d.data() } as any))
-              .filter(m => (m.role === "Sales" || m.role === "CS") && m.status !== "inactive" && !m.isDeleted);
-            
-            if (salesMembers.length > 0) {
-              const chosen = salesMembers[Math.floor(Date.now() / 1000) % salesMembers.length];
-              assignedSalesId = chosen.id;
-              assignedSalesName = chosen.name;
-            }
-          }
-        } catch (e) {
-          console.warn("Could not select sales member:", e);
-        }
-
-        const newLeadDoc = {
-          id: activeLeadId,
-          nama: leadName,
-          nomorWa: phone,
-          pekerjaan: "Wiraswasta / Karyawan",
-          domisili: "Online (WhatsApp)",
-          namaProyek: detectedProject,
-          typeMinat: detectedUnit,
-          sumberLeads: "WhatsApp / Fonnte",
-          pembayaran: "KPR" as const,
-          status: "Cold Leads" as const,
-          kategoriLeads: "Database Baru" as const,
-          followUpStage: 1,
-          catatan: `[Lead Otomatis Masuk via Fonnte WA]: "${text}"`,
-          assignedSalesId,
-          assignedSalesName,
-          inputtedBySalesId: "system-fonnte",
-          inputtedBySalesName: "Fonnte WhatsApp Gateway",
-          createdAt: timestamp,
-          updatedAt: timestamp,
-          lastFollowUpDate: timestamp,
-          followUpHistory: [
-            {
-              id: `hist-wa-${Date.now()}`,
-              date: timestamp,
-              stage: 1,
-              note: `[Lead Baru Masuk via WhatsApp Fonnte]: "${text}". Otomatis didaftarkan ke status 'Cold Leads' dan dialokasikan ke Sales ${assignedSalesName}.`,
-              status: "Cold Leads",
-              type: "whatsapp",
-              performedBy: "Fonnte WhatsApp Gateway"
-            }
-          ]
-        };
-
-        await setDoc(doc(db, "leads", activeLeadId), newLeadDoc);
-        console.log(`[FONNTE INTEGRATION] Created new lead ${activeLeadId} ('${leadName}') in BEST CRM!`);
-
-        // 4. Log system activity
-        const logId = `log-wa-${Date.now()}`;
-        await setDoc(doc(db, "user_activity_logs", logId), {
-          id: logId,
-          userId: "system-fonnte",
-          userName: "Fonnte WhatsApp Gateway",
-          action: "LEAD_MASUK_FONNTE",
-          timestamp,
-          details: `Lead baru '${leadName}' (${phone}) otomatis masuk dari WhatsApp Fonnte untuk proyek '${detectedProject}' dan dialokasikan ke ${assignedSalesName}.`
-        }).catch(() => {});
-      }
-    } catch (leadSyncErr) {
-      console.error("[FONNTE INTEGRATION] Error saving/updating lead for WhatsApp message:", leadSyncErr);
-    }
-
-    if (!finalCustomerName) {
-      finalCustomerName = customerName || phone;
-    }
-
-    let conversationId: string = `conv-${phone}`;
-    let currentUnreadCount = 0;
-    const newMsgId = `msg-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-
-    try {
-      // 3. Find or create conversation in chat_conversations by phone
-      const convsRef = collection(db, "chat_conversations");
-      const convQuery = query(convsRef, where("phone", "==", phone));
-      const convDocs = await getDocs(convQuery);
-
-      if (!convDocs.empty) {
-        const existingConvDoc = convDocs.docs[0];
-        conversationId = existingConvDoc.id;
-        const existingConvData = existingConvDoc.data();
-        currentUnreadCount = existingConvData.unreadCount || 0;
-        if (existingConvData.customerName && existingConvData.customerName !== phone && !customerName) {
-          finalCustomerName = existingConvData.customerName;
-        }
-      } else {
-        const newConv = {
-          id: conversationId,
-          customerName: finalCustomerName,
-          phone: phone,
-          deviceId: deviceId || "device-1",
-          lastMessage: text,
-          lastMessageAt: timestamp,
-          unreadCount: 1,
-          createdAt: timestamp,
-          updatedAt: timestamp
-        };
-        await setDoc(doc(db, "chat_conversations", conversationId), newConv);
-      }
-
-      // 4. Save new chat message in chat_messages
-      const newMessage = {
-        id: newMsgId,
-        conversationId,
-        providerMessageId,
-        direction: "inbound",
-        text,
-        status: "received",
-        createdAt: timestamp
-      };
-      await setDoc(doc(db, "chat_messages", newMsgId), newMessage);
-
-      // 5. Update conversation lastMessage, lastMessageAt, unreadCount
-      if (!convDocs.empty) {
-        await setDoc(doc(db, "chat_conversations", conversationId), {
-          customerName: finalCustomerName,
-          phone,
-          deviceId: deviceId || "device-1",
-          lastMessage: text,
-          lastMessageAt: timestamp,
-          unreadCount: currentUnreadCount + 1,
-          updatedAt: timestamp
-        }, { merge: true });
-      }
-    } catch (chatStorageErr: any) {
-      console.warn("[Webhook] Chat persistence to Firestore error (e.g. quota limit):", chatStorageErr?.message || chatStorageErr);
+      return res.status(200).json({ success: false, error: result.error || "Invalid webhook payload" });
     }
 
     recentWhatsAppMessages.unshift({
-      id: newMsgId,
-      phone,
-      customerName: finalCustomerName,
+      id: result.messageId,
+      phone: result.phone,
+      customerName: result.leadName,
       text,
-      timestamp,
-      leadId: activeLeadId,
-      leadAction,
-      assignedSalesName: "Adit Nugroho"
+      timestamp: timestamp || new Date().toISOString(),
+      leadId: result.leadId,
+      leadAction: result.leadAction,
+      assignedSalesName: result.assignedSalesName
     });
     if (recentWhatsAppMessages.length > 50) {
       recentWhatsAppMessages.pop();
@@ -644,13 +398,14 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       lastWebhookDebugLog.status = "processed_success";
     }
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
-      conversationId,
-      messageId: newMsgId,
-      leadAction,
-      leadId: activeLeadId,
-      customerName: finalCustomerName
+      leadAction: result.leadAction,
+      leadId: result.leadId,
+      conversationId: result.conversationId,
+      messageId: result.messageId,
+      customerName: result.leadName,
+      phone: result.phone
     });
   } catch (err: any) {
     console.error("Error handling WhatsApp webhook:", err);
@@ -658,7 +413,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       lastWebhookDebugLog.status = "error";
       lastWebhookDebugLog.error = err.message;
     }
-    res.status(500).json({ error: "Failed to process webhook", details: err.message });
+    res.status(200).json({ success: false, error: "Gagal memproses webhook" });
   }
 });
 
@@ -1527,15 +1282,8 @@ Penting:
       finalNama = "Prospek Baru (Ping CRM)";
     }
     
-    // Normalize phone number (e.g. 0812... -> 62812...)
-    if (finalNomorWa) {
-      finalNomorWa = finalNomorWa.replace(/\D/g, "");
-      if (finalNomorWa.startsWith("0")) {
-        finalNomorWa = "62" + finalNomorWa.slice(1);
-      }
-    } else {
-      finalNomorWa = "6281234567890"; // Dummy/default valid format if not provided
-    }
+    // Normalize phone number to canonical format (628xxxxxxxxxx)
+    finalNomorWa = normalizePhone(finalNomorWa) || "6281234567890";
 
     // Default project selection if not matched
     if (!finalNamaProyek || finalNamaProyek.trim() === "") {
@@ -1721,14 +1469,7 @@ app.post("/api/webhooks/berdu", async (req, res) => {
     if (!name || name.trim() === "") {
       name = "Prospek Baru (Berdu LP)";
     }
-    if (phone) {
-      phone = phone.toString().replace(/\D/g, "");
-      if (phone.startsWith("0")) {
-        phone = "62" + phone.slice(1);
-      }
-    } else {
-      phone = "6281234567890";
-    }
+    phone = normalizePhone(phone) || "6281234567890";
 
     // Fallback nama proyek jika kosong
     if (!projectName || projectName.trim() === "") {

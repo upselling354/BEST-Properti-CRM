@@ -1,3 +1,5 @@
+import { normalizePhone } from "../server/phoneUtils";
+
 export interface WhatsAppSendMessageOptions {
   phone: string;
   text: string;
@@ -49,14 +51,8 @@ export class FonnteWhatsAppProvider {
     if (typeof rawPhone === "number") rawPhone = String(rawPhone);
     rawPhone = String(rawPhone || "").trim();
 
-    // Clean phone number to digits only
-    let phone = rawPhone.replace(/\D/g, "");
-    if (phone.startsWith("0")) {
-      phone = "62" + phone.slice(1);
-    } else if (phone.startsWith("8")) {
-      phone = "62" + phone;
-    }
-
+    // Clean phone number using canonical Indonesian normalizer (628...)
+    const phone = normalizePhone(rawPhone);
     if (!phone) return null;
 
     const customerName = payload.name || payload.pushname || payload.customerName || payload.nama || payload.senderName || phone;
@@ -102,8 +98,8 @@ export class FonnteWhatsAppProvider {
    * Checks Fonnte Device Info & Status via official Fonnte API
    */
   static async getDeviceInfo(): Promise<DeviceInfoResult> {
-    const fonnteToken = process.env.FONNTE_TOKEN || "P4sDeNZt6qDmrRhYL25v";
-    if (!fonnteToken) {
+    const fonnteToken = process.env.FONNTE_TOKEN;
+    if (!fonnteToken || fonnteToken.trim() === "") {
       return {
         status: "NOT_CONFIGURED",
         phone: "Belum Dikonfigurasi",
@@ -172,14 +168,8 @@ export class FonnteWhatsAppProvider {
    * Sends Outbound message via Fonnte API
    */
   static async sendMessage(options: WhatsAppSendMessageOptions): Promise<{ success: boolean; providerMessageId: string; error?: string }> {
-    const fonnteToken = process.env.FONNTE_TOKEN || "P4sDeNZt6qDmrRhYL25v";
-
-    let cleanPhone = options.phone.replace(/\D/g, "");
-    if (cleanPhone.startsWith("0")) {
-      cleanPhone = "62" + cleanPhone.slice(1);
-    } else if (cleanPhone.startsWith("8")) {
-      cleanPhone = "62" + cleanPhone;
-    }
+    const fonnteToken = process.env.FONNTE_TOKEN;
+    const cleanPhone = normalizePhone(options.phone);
 
     if (process.env.WHATSAPP_FORCE_DISCONNECT === "true") {
       return {
@@ -189,7 +179,7 @@ export class FonnteWhatsAppProvider {
       };
     }
 
-    if (!fonnteToken) {
+    if (!fonnteToken || fonnteToken.trim() === "") {
       return {
         success: false,
         providerMessageId: `fail-${Date.now()}`,
