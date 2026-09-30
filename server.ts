@@ -86,13 +86,29 @@ let lastWebhookDebugLog: {
 const WEBHOOK_PATHS = [
   "/api/webhooks/whatsapp",
   "/api/webhooks/whatsapp/",
+  "/api/webhooks/fonnte",
+  "/api/webhooks/fonnte/",
   "/api/webhooks",
   "/api/webhooks/",
-  "/api/webhooks/fonnte",
-  "/api/webhooks/fonnte/"
+  "/api/webhook/whatsapp",
+  "/api/webhook/whatsapp/",
+  "/api/webhook/fonnte",
+  "/api/webhook/fonnte/",
+  "/api/webhook",
+  "/api/webhook/",
+  "/api/fonnte/webhook",
+  "/api/fonnte/webhook/",
+  "/api/whatsapp/webhook",
+  "/api/whatsapp/webhook/"
 ];
 
-app.use(WEBHOOK_PATHS, express.raw({ type: "*/*" }));
+// In serverless / Vercel runtime, preserve pre-parsed req.body if available; otherwise collect raw stream
+app.use(WEBHOOK_PATHS, (req, res, next) => {
+  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body) && Object.keys(req.body).length > 0) {
+    return next();
+  }
+  return express.raw({ type: "*/*" })(req, res, next);
+});
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -329,10 +345,10 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "ignored_invalid_payload";
       }
-      return res.status(200).json({ success: false, error: "Invalid webhook payload" });
+      return res.status(400).json({ success: false, error: "Invalid webhook payload. Parameter 'sender' atau nomor telepon WhatsApp diperlukan." });
     }
 
-    const { providerMessageId, phone, customerName, text, timestamp, deviceId, provider } = normalized;
+    const { providerMessageId, phone, customerName, text, timestamp, deviceId, provider, source, campaign, adset, ad } = normalized;
 
     if (lastWebhookDebugLog) {
       lastWebhookDebugLog.sender = phone;
@@ -345,7 +361,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "ignored_duplicate";
       }
-      return res.status(200).json({ success: true, duplicate: true });
+      return res.status(200).json({ success: true, duplicate: true, message: "Pesan duplikat telah diproses sebelumnya." });
     }
     if (providerMessageId) {
       processedMessageIds.add(providerMessageId);
@@ -363,21 +379,25 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       providerMessageId,
       timestamp,
       deviceId,
-      provider: provider === "meta" ? "meta" : "fonnte"
+      provider: provider === "meta" ? "meta" : "fonnte",
+      source,
+      campaign,
+      adset,
+      ad
     });
 
     if (result.duplicate) {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "ignored_duplicate";
       }
-      return res.status(200).json({ success: true, duplicate: true });
+      return res.status(200).json({ success: true, duplicate: true, message: "Pesan duplikat telah dicatat di database." });
     }
 
     if (!result.success) {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "error";
       }
-      return res.status(200).json({ success: false, error: result.error || "Invalid webhook payload" });
+      return res.status(422).json({ success: false, error: result.error || "Gagal memproses data lead prospek" });
     }
 
     recentWhatsAppMessages.unshift({
@@ -413,7 +433,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       lastWebhookDebugLog.status = "error";
       lastWebhookDebugLog.error = err.message;
     }
-    res.status(200).json({ success: false, error: "Gagal memproses webhook" });
+    res.status(500).json({ success: false, error: "Gagal memproses webhook (Internal Server Error)", details: err?.message || String(err) });
   }
 });
 

@@ -1,5 +1,13 @@
 import app from "../server";
 
+// Disable Vercel serverless default bodyParser so Express can parse incoming streams (JSON, raw, urlencoded, multipart) safely
+export const config = {
+  api: {
+    bodyParser: false,
+    externalResolver: true,
+  },
+};
+
 export default function handler(req: any, res: any) {
   try {
     // Reconstruct rewritten URL subpath from Vercel query parameter or headers

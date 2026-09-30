@@ -19,6 +19,10 @@ export interface ProcessInboundLeadOptions {
   timestamp?: string;
   deviceId?: string;
   provider?: "fonnte" | "meta";
+  source?: string;
+  campaign?: string;
+  adset?: string;
+  ad?: string;
 }
 
 export interface ProcessInboundLeadResult {
@@ -199,6 +203,38 @@ export class LeadService {
         finalCustomerName = currentName || rawProvidedName || `WhatsApp ${canonicalPhone}`;
       }
 
+      // Determine Lead Source & Meta Ads Attribution
+      let detectedSource = "WhatsApp / Fonnte";
+      const explicitSource = (options.source || "").toLowerCase();
+      const explicitCampaign = options.campaign || "";
+      const lowerText = text.toLowerCase();
+
+      // Check if source was explicitly provided or text contains Meta Ads / Facebook / Instagram markers
+      const isMetaAd = 
+        explicitSource.includes("meta") ||
+        explicitSource.includes("facebook") ||
+        explicitSource.includes("instagram") ||
+        lowerText.includes("iklan") ||
+        lowerText.includes("facebook") ||
+        lowerText.includes("fb ads") ||
+        lowerText.includes("fb ad") ||
+        lowerText.includes("instagram") ||
+        lowerText.includes("ig ads") ||
+        lowerText.includes("meta ads") ||
+        lowerText.includes("fb.me") ||
+        lowerText.includes("fbclid") ||
+        lowerText.includes("sponsor");
+
+      if (isMetaAd) {
+        if (explicitSource.includes("instagram") || lowerText.includes("instagram") || lowerText.includes("ig ads") || lowerText.includes("ig promo")) {
+          detectedSource = "Meta Ads Instagram";
+        } else {
+          detectedSource = "Meta Ads Facebook";
+        }
+      } else if (options.source && options.source.trim()) {
+        detectedSource = options.source.trim();
+      }
+
       // Append followUpHistory
       const existingHistory: FollowUpHistory[] = Array.isArray(matchedLeadData.followUpHistory) 
         ? [...matchedLeadData.followUpHistory] 
@@ -208,7 +244,7 @@ export class LeadService {
         id: `hist-wa-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         date: nowIso,
         stage: matchedLeadData.followUpStage || 1,
-        note: `[Pesan WhatsApp Masuk via Fonnte]: "${text}"`,
+        note: `[Pesan WhatsApp Masuk via ${detectedSource}]: "${text}"${explicitCampaign ? ` (Campaign: ${explicitCampaign})` : ""}`,
         status: matchedLeadData.status || "Cold Leads",
         type: "whatsapp",
         performedBy: "Konsumen (WhatsApp)"
@@ -221,12 +257,17 @@ export class LeadService {
         followUpHistory: existingHistory
       };
 
+      // If existing lead had generic/fallback source and new message came from Meta Ads, upgrade source
+      if (isMetaAd && (!matchedLeadData.sumberLeads || matchedLeadData.sumberLeads === "WhatsApp / Fonnte" || matchedLeadData.sumberLeads === "Canvasing")) {
+        updatePayload.sumberLeads = detectedSource;
+      }
+
       if (finalCustomerName && finalCustomerName !== currentName) {
         updatePayload.nama = finalCustomerName;
       }
 
       await setDoc(doc(db, "leads", activeLeadId), updatePayload, { merge: true });
-      console.log(`[LeadService] Successfully updated existing lead ${activeLeadId} (${finalCustomerName})`);
+      console.log(`[LeadService] Successfully updated existing lead ${activeLeadId} (${finalCustomerName}) [Source: ${updatePayload.sumberLeads || matchedLeadData.sumberLeads}]`);
     } else {
       // --- NEW LEAD CREATION ---
       leadAction = "created";
@@ -244,7 +285,50 @@ export class LeadService {
         }
       }
 
-      // Detect project from incoming text (NO guessing, only clear match)
+      // Determine Lead Source & Meta Ads Attribution for New Lead
+      let detectedSource = "WhatsApp / Fonnte";
+      const explicitSource = (options.source || "").toLowerCase();
+      const explicitCampaign = options.campaign || "";
+      const lowerText = text.toLowerCase();
+
+      const isMetaAd = 
+        explicitSource.includes("meta") ||
+        explicitSource.includes("facebook") ||
+        explicitSource.includes("instagram") ||
+        lowerText.includes("iklan") ||
+        lowerText.includes("facebook") ||
+        lowerText.includes("fb ads") ||
+        lowerText.includes("fb ad") ||
+        lowerText.includes("instagram") ||
+        lowerText.includes("ig ads") ||
+        lowerText.includes("meta ads") ||
+        lowerText.includes("fb.me") ||
+        lowerText.includes("fbclid") ||
+        lowerText.includes("sponsor");
+
+      if (isMetaAd) {
+        if (explicitSource.includes("instagram") || lowerText.includes("instagram") || lowerText.includes("ig ads") || lowerText.includes("ig promo")) {
+          detectedSource = "Meta Ads Instagram";
+        } else {
+          detectedSource = "Meta Ads Facebook";
+        }
+      } else if (options.source && options.source.trim()) {
+        detectedSource = options.source.trim();
+      }
+
+      // Build descriptive notes with campaign details if present
+      let leadNotes = `[Lead Otomatis Masuk via ${detectedSource}]: "${text}"`;
+      if (explicitCampaign) {
+        leadNotes += ` | Campaign: ${explicitCampaign}`;
+      }
+      if (options.adset) {
+        leadNotes += ` | AdSet: ${options.adset}`;
+      }
+      if (options.ad) {
+        leadNotes += ` | Ad: ${options.ad}`;
+      }
+
+      // Detect project from incoming text (Match full name or distinctive keywords >= 4 chars)
       let detectedProject = "";
       let detectedUnit = "";
       try {
@@ -253,7 +337,11 @@ export class LeadService {
           const lowerText = text.toLowerCase();
           for (const pDoc of projDocs.docs) {
             const pData = pDoc.data();
-            if (pData.name && lowerText.includes(pData.name.toLowerCase())) {
+            const projNameLower = (pData.name || "").toLowerCase();
+            const projWords = projNameLower.split(/[\s,.-]+/).filter((w: string) => w.length >= 4 && !["townhouse", "residence", "cluster", "perumahan"].includes(w));
+            
+            const isMatch = projNameLower && (lowerText.includes(projNameLower) || projWords.some((w: string) => lowerText.includes(w)));
+            if (isMatch) {
               detectedProject = pData.name;
               if (Array.isArray(pData.typeUnits) && pData.typeUnits.length > 0) {
                 // Check if specific unit is mentioned
@@ -268,6 +356,14 @@ export class LeadService {
                 }
               }
               break;
+            }
+          }
+          // If still not detected and there is only 1 primary project in CRM, set to that primary project
+          if (!detectedProject && projDocs.size === 1) {
+            const onlyProj = projDocs.docs[0].data();
+            detectedProject = onlyProj.name || "";
+            if (Array.isArray(onlyProj.typeUnits) && onlyProj.typeUnits.length > 0) {
+              detectedUnit = onlyProj.typeUnits[0];
             }
           }
         }
@@ -289,16 +385,16 @@ export class LeadService {
         email: "",
         namaProyek: detectedProject,
         typeMinat: detectedUnit,
-        sumberLeads: "WhatsApp / Fonnte",
+        sumberLeads: detectedSource,
         pembayaran: "KPR",
         status: "Cold Leads",
         kategoriLeads: "Database Baru",
         followUpStage: 1,
-        catatan: `[Lead Otomatis Masuk via Fonnte WA]: "${text}"`,
+        catatan: leadNotes,
         assignedSalesId,
         assignedSalesName,
         inputtedBySalesId: "",
-        inputtedBySalesName: "Fonnte",
+        inputtedBySalesName: detectedSource.includes("Meta") ? "Meta Ads (Fonnte)" : "Fonnte",
         createdAt: nowIso,
         updatedAt: nowIso,
         lastFollowUpDate: nowIso,
@@ -307,7 +403,7 @@ export class LeadService {
             id: `hist-wa-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
             date: nowIso,
             stage: 1,
-            note: `[Pesan WhatsApp Masuk via Fonnte]: "${text}"`,
+            note: `[Pesan WhatsApp Masuk via ${detectedSource}]: "${text}"`,
             status: "Cold Leads",
             type: "whatsapp",
             performedBy: "Konsumen (WhatsApp)"
@@ -316,7 +412,7 @@ export class LeadService {
       };
 
       await setDoc(doc(db, "leads", activeLeadId), newLead);
-      console.log(`[LeadService] Successfully created new lead ${activeLeadId} ('${finalCustomerName}') assigned to ${assignedSalesName}`);
+      console.log(`[LeadService] Successfully created new lead ${activeLeadId} ('${finalCustomerName}') [Source: ${detectedSource}] assigned to ${assignedSalesName}`);
     }
 
     // 4. Update or create Chat Conversation (chat_conversations)

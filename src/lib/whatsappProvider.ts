@@ -14,6 +14,10 @@ export interface NormalizedWebhookMessage {
   timestamp: string;
   deviceId: string;
   provider: "fonnte" | "meta" | "simulation";
+  source?: string;
+  campaign?: string;
+  adset?: string;
+  ad?: string;
 }
 
 export interface DeviceInfoResult {
@@ -83,6 +87,11 @@ export class FonnteWhatsAppProvider {
 
     const timestamp = payload.timestamp || payload.date || payload.time || new Date().toISOString();
 
+    const source = payload.source || payload.sumber || payload.sumberLeads || payload.utm_source;
+    const campaign = payload.campaign || payload.utm_campaign || payload.campaign_name;
+    const adset = payload.adset || payload.ad_set || payload.utm_medium || payload.adset_name;
+    const ad = payload.ad || payload.ad_name || payload.utm_content;
+
     return {
       providerMessageId,
       phone,
@@ -90,7 +99,11 @@ export class FonnteWhatsAppProvider {
       text,
       timestamp,
       deviceId,
-      provider: "fonnte"
+      provider: "fonnte",
+      source,
+      campaign,
+      adset,
+      ad
     };
   }
 
