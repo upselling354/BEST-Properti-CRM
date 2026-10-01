@@ -19,8 +19,14 @@ import {
   ArrowLeft,
   User,
   Phone,
-  UserPlus
+  UserPlus,
+  KeyRound,
+  Search,
+  ChevronRight,
+  ShieldCheck,
+  Smartphone
 } from "lucide-react";
+import { TeamMember } from "../types";
 import { motion, AnimatePresence } from "motion/react";
 
 export const LoginPage: React.FC = () => {
@@ -60,6 +66,94 @@ export const LoginPage: React.FC = () => {
     return () => clearInterval(timer);
   }, [forgotSuccess, countdown]);
   
+  // Login method: "pin" (Model 2 Opsi 1) or "email"
+  const [loginMethod, setLoginMethod] = useState<"pin" | "email">("pin");
+  const [selectedMember, setSelectedMember] = useState<TeamMember | null>(null);
+  const [pinInput, setPinInput] = useState("");
+  const [pinSearch, setPinSearch] = useState("");
+  const [pinShake, setPinShake] = useState(false);
+
+  // Helper to resolve 4-digit PIN (Model 2 Opsi 1: 4 digit terakhir nomor WhatsApp sales, atau custom pin)
+  const getMemberPin = (member: TeamMember): string => {
+    if (member.pin && member.pin.trim()) {
+      return member.pin.trim();
+    }
+    const cleanDigits = (member.phone || "").replace(/\D/g, "");
+    return cleanDigits.length >= 4 ? cleanDigits.slice(-4) : "1234";
+  };
+
+  const verifyAndLogin = async (member: TeamMember, pinToVerify: string) => {
+    const expectedPin = getMemberPin(member);
+    if (pinToVerify !== expectedPin) {
+      setPinShake(true);
+      setError("PIN salah! Silakan periksa kembali atau hubungi Administrator jika belum memiliki PIN.");
+      setTimeout(() => {
+        setPinShake(false);
+        setPinInput("");
+      }, 700);
+      return;
+    }
+
+    setIsLoading(true);
+    setError(null);
+    setSuccessMessage(`PIN cocok! Membuka sesi kerja ${member.name}...`);
+
+    const pass = member.password || `${member.name.split(" ")[0].toLowerCase()}123`;
+    try {
+      const result = await login(member.email, pass);
+      setIsLoading(false);
+      if (!result.success) {
+        setError(result.error || "Gagal masuk. Silakan coba kembali.");
+        setSuccessMessage(null);
+      }
+    } catch (err: any) {
+      setIsLoading(false);
+      setError(err instanceof Error ? err.message : "Terjadi kesalahan tidak terduga.");
+      setSuccessMessage(null);
+    }
+  };
+
+  const handleKeypadPress = (val: string) => {
+    if (isLoading) return;
+    setError(null);
+    if (val === "BACKSPACE") {
+      setPinInput((prev) => prev.slice(0, -1));
+    } else if (val === "CLEAR") {
+      setPinInput("");
+    } else {
+      if (pinInput.length < 4) {
+        const nextPin = pinInput + val;
+        setPinInput(nextPin);
+        if (nextPin.length === 4 && selectedMember) {
+          verifyAndLogin(selectedMember, nextPin);
+        }
+      }
+    }
+  };
+
+  // Keyboard shortcut listener for numeric PIN typing
+  useEffect(() => {
+    if (!selectedMember || isLoading) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key >= "0" && e.key <= "9") {
+        e.preventDefault();
+        handleKeypadPress(e.key);
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        handleKeypadPress("BACKSPACE");
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        setSelectedMember(null);
+        setPinInput("");
+        setError(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedMember, pinInput, isLoading]);
+
   // Quick autofill option for testing roles
   const handleAutofill = (memberEmail: string, memberPass: string) => {
     setEmail(memberEmail);
@@ -275,9 +369,59 @@ export const LoginPage: React.FC = () => {
           >
             {mode === "login" ? (
               <>
-                <div>
-                  <h2 className="text-xl font-bold text-slate-900 dark:text-slate-50 font-sans tracking-tight">Selamat Datang Kembali</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Silakan masukkan email akun dan kata sandi Anda.</p>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-xl font-bold text-slate-900 dark:text-slate-50 font-sans tracking-tight">
+                      Akses BEST CRM
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Pilih metode masuk untuk mengakses workspace Anda.
+                    </p>
+                  </div>
+                  <div className="p-2 bg-orange-50 dark:bg-orange-950/30 text-orange-600 dark:text-orange-400 rounded-xl border border-orange-200/50 dark:border-orange-900/30 shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                </div>
+
+                {/* Tab Switcher: PIN Cepat vs Email & Sandi */}
+                <div className="flex p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginMethod("pin");
+                      setError(null);
+                      setSuccessMessage(null);
+                    }}
+                    className={`flex-1 py-2 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      loginMethod === "pin"
+                        ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-sm"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
+                    }`}
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-orange-500" />
+                    <span>Masuk PIN Cepat</span>
+                    <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-orange-100 dark:bg-orange-950/50 text-orange-600 font-extrabold uppercase">
+                      Mudah
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginMethod("email");
+                      setError(null);
+                      setSuccessMessage(null);
+                      setSelectedMember(null);
+                      setPinInput("");
+                    }}
+                    className={`flex-1 py-2 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      loginMethod === "email"
+                        ? "bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-sm"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-300"
+                    }`}
+                  >
+                    <Mail className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Email & Sandi</span>
+                  </button>
                 </div>
 
                 {/* Error & Success notifications container with clean design */}
@@ -291,7 +435,7 @@ export const LoginPage: React.FC = () => {
                     >
                       <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
                       <div className="space-y-0.5">
-                        <p className="font-bold">Gagal Validasi</p>
+                        <p className="font-bold">Periksa Kembali</p>
                         <p className="font-medium opacity-90">{error}</p>
                       </div>
                     </motion.div>
@@ -312,140 +456,353 @@ export const LoginPage: React.FC = () => {
                   )}
                 </AnimatePresence>
 
-                <form onSubmit={handleSubmit} className="space-y-4">
-                  {/* Email Control */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-500 dark:text-slate-400 block h-4">Email Organisasi</label>
-                    <div className="relative">
-                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">
-                        <Mail className="w-4 h-4" />
-                      </span>
-                      <input
-                        type="email"
-                        required
-                        placeholder="user@bestproperty.com"
-                        value={email}
-                        onChange={(e) => {
-                          setEmail(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
-                      />
-                    </div>
-                  </div>
+                {/* METODE 1: PIN CEPAT (Model 2 Opsi 1) */}
+                {loginMethod === "pin" && (
+                  <div className="space-y-4">
+                    {!selectedMember ? (
+                      /* Step 1: Pilih Profil Sales/User */
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                            <Users className="w-3.5 h-3.5 text-blue-600" />
+                            Pilih Profil Anda:
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {teamMembers.filter(m => !m.isDeleted && m.status !== "inactive").length} personil terdaftar
+                          </span>
+                        </div>
 
-                  {/* Password Control */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-slate-500 dark:text-slate-400 block">Kata Sandi</label>
-                      <button 
-                        type="button" 
-                        onClick={() => {
-                          setIsForgotOpen(true);
-                          setForgotEmail(email); // Autofill with current input text if present
-                        }} 
-                        className="text-[10px] font-bold text-blue-600 dark:text-blue-450 hover:underline cursor-pointer"
-                      >
-                        Lupa Sandi?
-                      </button>
-                    </div>
-                    <div className="relative">
-                      <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">
-                        <Lock className="w-4 h-4" />
-                      </span>
-                      <input
-                        type={showPassword ? "text" : "password"}
-                        required
-                        placeholder="Masukkan kata sandi Anda"
-                        value={password}
-                        onChange={(e) => {
-                          setPassword(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        className="w-full pl-10 pr-10 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-                      >
-                        {showPassword ? <EyeOff className="w-4.5 h-4.5" /> : <Eye className="w-4.5 h-4.5" />}
-                      </button>
-                    </div>
-                  </div>
+                        {/* Search Input for Quick Finding */}
+                        {teamMembers.length > 2 && (
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              value={pinSearch}
+                              onChange={(e) => setPinSearch(e.target.value)}
+                              placeholder="Cari nama sales..."
+                              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                            {pinSearch && (
+                              <button
+                                type="button"
+                                onClick={() => setPinSearch("")}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        )}
 
-                  {/* Submit CTA */}
-                  <button
-                    type="submit"
-                    disabled={isLoading}
-                    className="w-full py-3 bg-slate-900 dark:bg-blue-700 hover:bg-slate-950 dark:hover:bg-blue-800 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 mt-2 cursor-pointer animate-none"
-                  >
-                    {isLoading ? (
-                      <div className="flex items-center gap-1.5">
-                        <div className="w-3.5 h-3.5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
-                        <span>Memverifikasi Kredensial...</span>
+                        {/* Members Grid */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[290px] overflow-y-auto pr-1">
+                          {teamMembers
+                            .filter(
+                              (m) =>
+                                !m.isDeleted &&
+                                m.status !== "inactive" &&
+                                (m.name.toLowerCase().includes(pinSearch.toLowerCase()) ||
+                                  m.role.toLowerCase().includes(pinSearch.toLowerCase()))
+                            )
+                            .map((m) => (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedMember(m);
+                                    setPinInput("");
+                                    setError(null);
+                                    setSuccessMessage(null);
+                                  }}
+                                  className="p-2.5 text-left bg-slate-50 dark:bg-slate-950 hover:bg-blue-50/60 dark:hover:bg-blue-950/30 border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-600 rounded-2xl transition-all flex items-center gap-2.5 group cursor-pointer"
+                                >
+                                  <img
+                                    src={m.avatar}
+                                    alt={m.name}
+                                    referrerPolicy="no-referrer"
+                                    className="w-9 h-9 rounded-full object-cover border border-white dark:border-slate-900 shadow-sm shrink-0"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <strong className="text-xs font-bold text-slate-800 dark:text-slate-200 block truncate group-hover:text-blue-600 transition-colors">
+                                      {m.name}
+                                    </strong>
+                                    <div className="flex items-center gap-1.5 mt-0.5">
+                                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                        {m.role}
+                                      </span>
+                                      <span className="text-[9px] text-slate-400 font-medium flex items-center gap-0.5">
+                                        <Lock className="w-2.5 h-2.5 text-slate-400" />
+                                        PIN Privat
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all shrink-0" />
+                                </button>
+                            ))}
+                        </div>
+
+                        {/* Note for Security & Privacy */}
+                        <div className="p-2.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 rounded-xl flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="flex items-center gap-1.5">
+                            <Lock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            <span>PIN bersifat privat & diberikan oleh Administrator.</span>
+                          </span>
+                        </div>
                       </div>
                     ) : (
-                      <>
-                        <span>Masuk ke Dashboard</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </button>
+                      /* Step 2: Masukkan 4 Digit PIN */
+                      <motion.div
+                        initial={{ opacity: 0, x: 20 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        className="space-y-4"
+                      >
+                        {/* Header: Back & Selected Member info */}
+                        <div className="flex items-center justify-between pb-3 border-b border-slate-150 dark:border-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedMember(null);
+                              setPinInput("");
+                              setError(null);
+                            }}
+                            className="text-xs font-bold text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 flex items-center gap-1 cursor-pointer transition-colors"
+                          >
+                            <ArrowLeft className="w-3.5 h-3.5" />
+                            <span>Ganti Profil</span>
+                          </button>
+                          <span className="text-[10px] text-slate-400 font-medium">Model 2: PIN 4 Digit</span>
+                        </div>
 
-                  {/* Toggle view - Registrasi User Baru */}
-                  <div className="text-center pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMode("register");
-                        setError(null);
-                        setSuccessMessage(null);
-                      }}
-                      className="text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-blue-600 transition-colors cursor-pointer"
-                      id="btn-switch-to-register"
-                    >
-                      Belum punya akun? <span className="text-blue-600 dark:text-blue-400 underline">Daftar Sekarang</span>
-                    </button>
-                  </div>
-                </form>
-
-                {/* Quick access simulated team credentials help cards */}
-                <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 space-y-2.5">
-                  <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase tracking-wider">
-                    <Users className="w-3.5 h-3.5" />
-                    <span>Daftar Akun Terdaftar (Klik untuk Masuk Sesuai Role)</span>
-                  </div>
-                  
-                  <div className="grid grid-cols-2 gap-2">
-                    {teamMembers.map((m) => {
-                      const pass = m.password || `${m.name.split(" ")[0].toLowerCase()}123`;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => handleAutofill(m.email, pass)}
-                          className="p-2 text-left bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800/50 border border-slate-150 dark:border-slate-800 rounded-xl transition-all flex items-center gap-2 group cursor-pointer"
-                        >
-                          <img 
-                            src={m.avatar} 
-                            alt={m.name} 
+                        {/* Selected User Badge */}
+                        <div className="p-3 bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-900/30 rounded-2xl flex items-center gap-3">
+                          <img
+                            src={selectedMember.avatar}
+                            alt={selectedMember.name}
                             referrerPolicy="no-referrer"
-                            className="w-6 h-6 rounded-full object-cover border border-white dark:border-slate-900 shadow-sm shrink-0" 
+                            className="w-11 h-11 rounded-full object-cover border-2 border-white dark:border-slate-800 shadow-sm shrink-0"
                           />
                           <div className="min-w-0 flex-1">
-                            <strong className="text-[10px] font-bold text-slate-800 dark:text-slate-200 block truncate group-hover:text-blue-600 transition-colors">
-                              {m.name}
-                            </strong>
-                            <span className="text-[9px] text-slate-400 block font-semibold">
-                              {m.role} ({pass})
-                            </span>
+                            <h4 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                              {selectedMember.name}
+                            </h4>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-2 mt-0.5">
+                              <span className="font-semibold text-blue-600 dark:text-blue-400">{selectedMember.role}</span>
+                              <span>&bull;</span>
+                              <span className="font-mono text-[10px]">{selectedMember.email}</span>
+                            </p>
                           </div>
+                        </div>
+
+                        {/* Instruction for PIN entry */}
+                        <div className="text-center space-y-1">
+                          <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                            Ketik 4 Digit PIN Anda
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            Masukkan 4 digit PIN privat akun Anda
+                          </p>
+                        </div>
+
+                        {/* 4-Box PIN Display with Shake animation on Error */}
+                        <motion.div
+                          animate={pinShake ? { x: [-10, 10, -8, 8, -4, 4, 0] } : {}}
+                          transition={{ duration: 0.5 }}
+                          className="flex justify-center items-center gap-3 py-1"
+                        >
+                          {[0, 1, 2, 3].map((idx) => {
+                            const isFilled = pinInput.length > idx;
+                            const isCurrent = pinInput.length === idx;
+                            return (
+                              <div
+                                key={idx}
+                                className={`w-12 h-14 rounded-2xl flex items-center justify-center text-2xl font-bold font-mono transition-all border-2 ${
+                                  isFilled
+                                    ? "border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 shadow-sm shadow-blue-500/10 scale-105"
+                                    : isCurrent
+                                    ? "border-orange-500 bg-white dark:bg-slate-900 text-slate-400 ring-2 ring-orange-500/20"
+                                    : "border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-300"
+                                }`}
+                              >
+                                {isFilled ? "•" : ""}
+                              </div>
+                            );
+                          })}
+                        </motion.div>
+
+                        {/* On-Screen Keypad for Mobile and Touch Devices */}
+                        <div className="grid grid-cols-3 gap-2 max-w-[280px] mx-auto pt-1">
+                          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => (
+                            <button
+                              key={num}
+                              type="button"
+                              onClick={() => handleKeypadPress(num.toString())}
+                              disabled={isLoading}
+                              className="h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-900/40 active:bg-blue-100 text-slate-800 dark:text-slate-100 font-extrabold text-base active:scale-95 transition-all flex items-center justify-center border border-slate-200/60 dark:border-slate-700/60 shadow-sm cursor-pointer"
+                            >
+                              {num}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => handleKeypadPress("CLEAR")}
+                            disabled={isLoading}
+                            className="h-11 rounded-2xl bg-slate-100/60 dark:bg-slate-800/60 hover:bg-slate-200 text-slate-500 font-bold text-[11px] active:scale-95 transition-all flex items-center justify-center cursor-pointer uppercase"
+                          >
+                            Hapus
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleKeypadPress("0")}
+                            disabled={isLoading}
+                            className="h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-900/40 active:bg-blue-100 text-slate-800 dark:text-slate-100 font-extrabold text-base active:scale-95 transition-all flex items-center justify-center border border-slate-200/60 dark:border-slate-700/60 shadow-sm cursor-pointer"
+                          >
+                            0
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleKeypadPress("BACKSPACE")}
+                            disabled={isLoading}
+                            className="h-11 rounded-2xl bg-slate-100/60 dark:bg-slate-800/60 hover:bg-slate-200 text-slate-600 dark:text-slate-300 font-bold text-sm active:scale-95 transition-all flex items-center justify-center cursor-pointer"
+                            title="Hapus satu angka"
+                          >
+                            ⌫
+                          </button>
+                        </div>
+
+                        {/* Submit CTA */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (pinInput.length === 4 && selectedMember) {
+                              verifyAndLogin(selectedMember, pinInput);
+                            }
+                          }}
+                          disabled={isLoading || pinInput.length < 4}
+                          className="w-full py-3 bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-40 cursor-pointer"
+                        >
+                          {isLoading ? (
+                            <div className="flex items-center gap-1.5">
+                              <div className="w-3.5 h-3.5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+                              <span>Memverifikasi PIN...</span>
+                            </div>
+                          ) : (
+                            <>
+                              <span>Masuk ke Akun {selectedMember.name.split(" ")[0]}</span>
+                              <ArrowRight className="w-4 h-4" />
+                            </>
+                          )}
                         </button>
-                      );
-                    })}
+                      </motion.div>
+                    )}
                   </div>
-                </div>
+                )}
+
+                {/* METODE 2: EMAIL & SANDI (Standard) */}
+                {loginMethod === "email" && (
+                  <form onSubmit={handleSubmit} className="space-y-4">
+                    {/* Email Control */}
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-bold text-slate-500 dark:text-slate-400 block h-4">
+                        Email Organisasi
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">
+                          <Mail className="w-4 h-4" />
+                        </span>
+                        <input
+                          type="email"
+                          required
+                          placeholder="user@bestproperty.com"
+                          value={email}
+                          onChange={(e) => {
+                            setEmail(e.target.value);
+                            if (error) setError(null);
+                          }}
+                          className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Password Control */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-bold text-slate-500 dark:text-slate-400 block">
+                          Kata Sandi
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsForgotOpen(true);
+                            setForgotEmail(email);
+                          }}
+                          className="text-[10px] font-bold text-blue-600 dark:text-blue-450 hover:underline cursor-pointer"
+                        >
+                          Lupa Sandi?
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">
+                          <Lock className="w-4 h-4" />
+                        </span>
+                        <input
+                          type={showPassword ? "text" : "password"}
+                          required
+                          placeholder="Masukkan kata sandi Anda"
+                          value={password}
+                          onChange={(e) => {
+                            setPassword(e.target.value);
+                            if (error) setError(null);
+                          }}
+                          className="w-full pl-10 pr-10 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="w-4.5 h-4.5" /> : <Eye className="w-4.5 h-4.5" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Submit CTA */}
+                    <button
+                      type="submit"
+                      disabled={isLoading}
+                      className="w-full py-3 bg-slate-900 dark:bg-blue-700 hover:bg-slate-950 dark:hover:bg-blue-800 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 mt-2 cursor-pointer animate-none"
+                    >
+                      {isLoading ? (
+                        <div className="flex items-center gap-1.5">
+                          <div className="w-3.5 h-3.5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
+                          <span>Memverifikasi Kredensial...</span>
+                        </div>
+                      ) : (
+                        <>
+                          <span>Masuk ke Dashboard</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      )}
+                    </button>
+
+                    {/* Toggle view - Registrasi User Baru */}
+                    <div className="text-center pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode("register");
+                          setError(null);
+                          setSuccessMessage(null);
+                        }}
+                        className="text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-blue-600 transition-colors cursor-pointer"
+                        id="btn-switch-to-register"
+                      >
+                        Belum punya akun?{" "}
+                        <span className="text-blue-600 dark:text-blue-400 underline">Daftar Sekarang</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
               </>
             ) : (
               <>

@@ -738,6 +738,10 @@ export const UserManagementView: React.FC = () => {
                               <Smartphone className="w-3.5 h-3.5 text-slate-400" />
                               <span>{user.phone || "-"}</span>
                             </div>
+                            <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-mono text-[10px] font-semibold">
+                              <Key className="w-3 h-3 text-amber-500 shrink-0" />
+                              <span>PIN Cepat: {user.pin || (user.phone ? user.phone.replace(/\D/g, "").slice(-4) || "1234" : "1234")}</span>
+                            </div>
                           </td>
 
                           {/* Role */}

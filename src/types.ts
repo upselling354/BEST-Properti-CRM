@@ -5,6 +5,7 @@ export interface TeamMember {
   name: string;
   email: string;
   password?: string;
+  pin?: string;
   role: UserRole;
   phone: string;
   avatar: string;
