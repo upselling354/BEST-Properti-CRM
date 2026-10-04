@@ -4,7 +4,7 @@ import querystring from "querystring";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import dotenv from "dotenv";
 import fs from "fs";
-import { initializeApp } from "firebase/app";
+import { initializeApp, getApps, getApp } from "firebase/app";
 import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where } from "firebase/firestore";
 import { WhatsAppProvider } from "./src/lib/whatsappProvider";
 import { LeadService } from "./src/server/leadService";
@@ -147,7 +147,7 @@ try {
   console.warn("[Server] Using default embedded Firebase configuration:", e?.message || e);
 }
 
-const appFirebase = initializeApp(firebaseConfig);
+const appFirebase = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const db = getFirestore(appFirebase, firebaseConfig.firestoreDatabaseId || "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647");
 
 // Lazy initialization of Gemini API Client to prevent crash if key is missing on startup

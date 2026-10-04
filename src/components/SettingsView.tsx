@@ -49,6 +49,8 @@ import { UserRole } from "../types";
 import { motion, AnimatePresence } from "motion/react";
 import { ShieldCheck, Zap } from "lucide-react";
 import { AiProviderSettings } from "./Settings/AiProviderSettings";
+import { db } from "../firebase";
+import { doc, getDoc, setDoc } from "firebase/firestore";
 
 export const SettingsView: React.FC = () => {
   const { 
@@ -171,39 +173,135 @@ export const SettingsView: React.FC = () => {
 
   const fetchFonnteConfig = async () => {
     try {
-      const res = await fetch("/api/chat/fonnte-config");
-      const data = await res.json();
-      if (data && data.configured) {
-        setFonnteToken(data.maskedToken || "");
-        setFonnteStatus("CONNECTED");
-      } else {
-        setFonnteStatus("NOT_CONFIGURED");
+      // 1. Try reading directly from Firestore
+      const snap = await getDoc(doc(db, "settings", "fonnte_config"));
+      if (snap.exists()) {
+        const data = snap.data();
+        if (data?.token && typeof data.token === "string" && data.token.trim() !== "") {
+          const tok = data.token.trim();
+          const masked = tok.length > 8 ? `${tok.slice(0, 4)}••••••••${tok.slice(-4)}` : tok;
+          setFonnteToken(masked);
+          setFonnteStatus("CONNECTED");
+          return;
+        }
       }
-    } catch (e) {
-      console.warn("Error fetching fonnte config:", e);
+    } catch (dbErr) {
+      console.warn("Could not read fonnte_config from Firestore directly:", dbErr);
     }
+
+    // 2. Check localStorage fallback
+    const savedLocal = localStorage.getItem("best_crm_fonnte_token");
+    if (savedLocal && savedLocal.trim() !== "") {
+      const tok = savedLocal.trim();
+      const masked = tok.length > 8 ? `${tok.slice(0, 4)}••••••••${tok.slice(-4)}` : tok;
+      setFonnteToken(masked);
+      setFonnteStatus("CONNECTED");
+      return;
+    }
+
+    // 3. Fallback: try backend API safely
+    try {
+      const res = await fetch("/api/chat/fonnte-config");
+      if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
+        const data = await res.json();
+        if (data && data.configured) {
+          setFonnteToken(data.maskedToken || "");
+          setFonnteStatus("CONNECTED");
+          return;
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    setFonnteStatus("NOT_CONFIGURED");
   };
 
   const handleTestFonnteConnection = async (tokenOverride?: string) => {
     setFonnteTesting(true);
     setFonnteTestMessage(null);
+    let resolvedToken = (tokenOverride !== undefined ? tokenOverride : fonnteToken).trim();
+
+    // If token is masked (contains bullet dots), retrieve real token from localStorage or Firestore
+    if (resolvedToken.includes("••")) {
+      const local = localStorage.getItem("best_crm_fonnte_token");
+      if (local && !local.includes("••")) {
+        resolvedToken = local;
+      } else {
+        try {
+          const snap = await getDoc(doc(db, "settings", "fonnte_config"));
+          if (snap.exists() && snap.data()?.token) {
+            resolvedToken = snap.data()?.token;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (!resolvedToken || resolvedToken.includes("••")) {
+      setFonnteStatus("NOT_CONFIGURED");
+      setFonnteTestMessage("Masukkan Token API Fonnte Anda terlebih dahulu.");
+      setFonnteTesting(false);
+      return;
+    }
+
+    // 1. Try server backend first
     try {
-      const tokenToUse = tokenOverride !== undefined ? tokenOverride : fonnteToken;
       const res = await fetch("/api/chat/test-connection", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: tokenToUse })
+        body: JSON.stringify({ token: resolvedToken })
       });
-      const data = await res.json();
-      setFonnteStatus(data.status);
-      setFonnteDeviceInfo({
-        phone: data.phone,
-        deviceName: data.deviceName
+      if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
+        const data = await res.json();
+        setFonnteStatus(data.status);
+        setFonnteDeviceInfo({
+          phone: data.phone,
+          deviceName: data.deviceName
+        });
+        setFonnteTestMessage(data.message || (data.success ? "Berhasil terhubung ke Fonnte!" : "Gagal terhubung"));
+        setFonnteTesting(false);
+        return;
+      }
+    } catch (serverErr) {
+      console.warn("Backend test connection failed, falling back to direct Fonnte API check:", serverErr);
+    }
+
+    // 2. Direct fallback to Fonnte official API (works universally in all browser environments)
+    try {
+      const res = await fetch("https://api.fonnte.com/device", {
+        method: "POST",
+        headers: {
+          "Authorization": resolvedToken
+        }
       });
-      setFonnteTestMessage(data.message || (data.success ? "Berhasil terhubung ke Fonnte!" : "Gagal terhubung"));
-    } catch (err: any) {
+      if (res.ok) {
+        const data = await res.json();
+        const statusStr = (data.device_status || data.status || "").toString().toUpperCase();
+        const isConnect = statusStr === "CONNECT" || statusStr === "CONNECTED" || data.status === true;
+        const phone = data.device || data.phone || data.number || "";
+        const name = data.name || "Perangkat Fonnte";
+
+        if (isConnect) {
+          setFonnteStatus("CONNECTED");
+          setFonnteDeviceInfo({ phone, deviceName: name });
+          setFonnteTestMessage(`Berhasil terhubung ke Fonnte! Perangkat: ${name} (${phone})`);
+        } else if (data.reason === "token invalid" || data.status === false) {
+          setFonnteStatus("ERROR");
+          setFonnteTestMessage("Token API Fonnte tidak valid. Silakan periksa kembali token dari md.fonnte.com.");
+        } else {
+          setFonnteStatus("DISCONNECTED");
+          setFonnteDeviceInfo({ phone, deviceName: name });
+          setFonnteTestMessage(`Perangkat WhatsApp Fonnte (${phone}) dalam status DISCONNECTED. Silakan hubungkan WhatsApp via scan QR di md.fonnte.com.`);
+        }
+      } else {
+        setFonnteStatus("ERROR");
+        setFonnteTestMessage("Gagal memverifikasi ke Fonnte API (HTTP " + res.status + ")");
+      }
+    } catch (directErr: any) {
       setFonnteStatus("ERROR");
-      setFonnteTestMessage(err.message || "Gagal menghubungi server");
+      setFonnteTestMessage("Koneksi gagal: " + (directErr?.message || "Tidak dapat menghubungi server Fonnte"));
     } finally {
       setFonnteTesting(false);
     }
@@ -211,32 +309,74 @@ export const SettingsView: React.FC = () => {
 
   const handleSaveFonnteToken = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    let cleanToken = fonnteToken.trim();
+
+    // If token is masked, retrieve real token from localStorage or Firestore
+    if (cleanToken.includes("••")) {
+      const local = localStorage.getItem("best_crm_fonnte_token");
+      if (local && !local.includes("••")) {
+        cleanToken = local;
+      } else {
+        try {
+          const snap = await getDoc(doc(db, "settings", "fonnte_config"));
+          if (snap.exists() && snap.data()?.token) {
+            cleanToken = snap.data()?.token;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (!cleanToken || cleanToken.includes("••")) {
+      alert("Mohon masukkan Token API Fonnte Anda!");
+      return;
+    }
+
     setFonnteSaving(true);
     setFonnteTestMessage(null);
+
     try {
-      const res = await fetch("/api/chat/fonnte-config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: fonnteToken })
-      });
-      const data = await res.json();
-      if (data.success) {
-        if (data.deviceInfo) {
-          setFonnteStatus(data.deviceInfo.status);
-          setFonnteDeviceInfo({
-            phone: data.deviceInfo.phone,
-            deviceName: data.deviceInfo.deviceName
-          });
-          setFonnteTestMessage(data.message || "Token Fonnte berhasil disimpan!");
-        } else {
-          setFonnteTestMessage("Token Fonnte berhasil diperbarui.");
+      // 1. Direct authoritative save to Firebase Firestore database (works on all domains, including Vercel!)
+      await setDoc(doc(db, "settings", "fonnte_config"), {
+        token: cleanToken,
+        configured: true,
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+
+      // 2. Save locally for instant persistence in current browser
+      localStorage.setItem("best_crm_fonnte_token", cleanToken);
+
+      // 3. Inform server backend safely if available
+      try {
+        const res = await fetch("/api/chat/fonnte-config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: cleanToken })
+        });
+        if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
+          const data = await res.json();
+          if (data?.deviceInfo) {
+            setFonnteStatus(data.deviceInfo.status);
+            setFonnteDeviceInfo({
+              phone: data.deviceInfo.phone,
+              deviceName: data.deviceInfo.deviceName
+            });
+            setFonnteTestMessage(data.message || "Token Fonnte berhasil disimpan!");
+          }
         }
-        alert("Konfigurasi Token API Fonnte berhasil disimpan!");
-      } else {
-        alert(data.error || "Gagal menyimpan token Fonnte.");
+      } catch (backendErr) {
+        console.warn("[Fonnte] Serverless sync skipped:", backendErr);
       }
+
+      // 4. Test token with Fonnte directly to update status indicator
+      await handleTestFonnteConnection(cleanToken);
+
+      alert("✓ Konfigurasi Token API Fonnte berhasil disimpan ke database!");
     } catch (err: any) {
-      alert("Gagal menyimpan token: " + err.message);
+      console.error("Gagal menyimpan token ke Firestore:", err);
+      localStorage.setItem("best_crm_fonnte_token", cleanToken);
+      alert("Token disimpan secara lokal di browser Anda!");
     } finally {
       setFonnteSaving(false);
     }
