@@ -107,11 +107,21 @@ export class FonnteWhatsAppProvider {
     };
   }
 
+  private static customToken: string | null = null;
+
+  static setCustomToken(token: string | null) {
+    this.customToken = token ? token.trim() : null;
+  }
+
+  static getCustomToken(): string | null {
+    return this.customToken || (typeof process !== "undefined" && process.env?.FONNTE_TOKEN) || null;
+  }
+
   /**
    * Checks Fonnte Device Info & Status via official Fonnte API
    */
-  static async getDeviceInfo(): Promise<DeviceInfoResult> {
-    const fonnteToken = process.env.FONNTE_TOKEN;
+  static async getDeviceInfo(customToken?: string): Promise<DeviceInfoResult> {
+    const fonnteToken = (customToken && customToken.trim()) || this.getCustomToken();
     if (!fonnteToken || fonnteToken.trim() === "") {
       return {
         status: "NOT_CONFIGURED",
@@ -180,8 +190,8 @@ export class FonnteWhatsAppProvider {
   /**
    * Sends Outbound message via Fonnte API
    */
-  static async sendMessage(options: WhatsAppSendMessageOptions): Promise<{ success: boolean; providerMessageId: string; error?: string }> {
-    const fonnteToken = process.env.FONNTE_TOKEN;
+  static async sendMessage(options: WhatsAppSendMessageOptions & { token?: string }): Promise<{ success: boolean; providerMessageId: string; error?: string }> {
+    const fonnteToken = (options.token && options.token.trim()) || this.getCustomToken();
     const cleanPhone = normalizePhone(options.phone);
 
     if (process.env.WHATSAPP_FORCE_DISCONNECT === "true") {
@@ -196,7 +206,7 @@ export class FonnteWhatsAppProvider {
       return {
         success: false,
         providerMessageId: `fail-${Date.now()}`,
-        error: "FONNTE_TOKEN belum dikonfigurasi di Environment Variable.",
+        error: "Token API Fonnte belum dikonfigurasi. Masukkan Token API Fonnte di menu Pengaturan > Integrasi WhatsApp.",
       };
     }
 
@@ -403,20 +413,28 @@ export class WhatsAppProvider {
     return null;
   }
 
-  static async getDeviceInfo(deviceId: string = "device-1"): Promise<DeviceInfoResult> {
+  static setFonnteToken(token: string | null) {
+    FonnteWhatsAppProvider.setCustomToken(token);
+  }
+
+  static getFonnteToken(): string | null {
+    return FonnteWhatsAppProvider.getCustomToken();
+  }
+
+  static async getDeviceInfo(deviceId: string = "device-1", customToken?: string): Promise<DeviceInfoResult> {
     const providerName = this.getActiveProviderName();
     if (providerName === "meta") {
       return await MetaWhatsAppProvider.getDeviceInfo();
     }
-    return await FonnteWhatsAppProvider.getDeviceInfo();
+    return await FonnteWhatsAppProvider.getDeviceInfo(customToken);
   }
 
-  static async getDeviceStatus(deviceId: string = "device-1"): Promise<"CONNECTED" | "DISCONNECTED" | "ERROR" | "NOT_CONFIGURED"> {
-    const info = await this.getDeviceInfo(deviceId);
+  static async getDeviceStatus(deviceId: string = "device-1", customToken?: string): Promise<"CONNECTED" | "DISCONNECTED" | "ERROR" | "NOT_CONFIGURED"> {
+    const info = await this.getDeviceInfo(deviceId, customToken);
     return info.status;
   }
 
-  static async sendMessage(options: WhatsAppSendMessageOptions): Promise<{ success: boolean; providerMessageId: string; error?: string }> {
+  static async sendMessage(options: WhatsAppSendMessageOptions & { token?: string }): Promise<{ success: boolean; providerMessageId: string; error?: string }> {
     const providerName = this.getActiveProviderName();
     if (providerName === "meta") {
       return await MetaWhatsAppProvider.sendMessage(options);

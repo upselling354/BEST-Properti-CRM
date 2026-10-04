@@ -230,6 +230,23 @@ app.get("/api/health", (req, res) => {
 
 // In-memory set of recent message IDs to prevent duplicates even if Firestore quota is exceeded
 const processedMessageIds = new Set<string>();
+
+// Auto-load Fonnte token from Firestore on boot
+(async function initFonnteConfig() {
+  try {
+    const fonnteDoc = await getDoc(doc(db, "settings", "fonnte_config"));
+    if (fonnteDoc.exists()) {
+      const data = fonnteDoc.data();
+      if (data?.token && typeof data.token === "string" && data.token.trim() !== "") {
+        WhatsAppProvider.setFonnteToken(data.token.trim());
+        console.log("[FONNTE] Loaded saved Fonnte API Token from Firestore.");
+      }
+    }
+  } catch (e: any) {
+    console.warn("[FONNTE] Initial load fonnte_config notice:", e?.message || e);
+  }
+})();
+
 export const recentWhatsAppMessages: Array<{
   id: string;
   phone: string;
@@ -501,6 +518,61 @@ app.all("/api/chat/device-status", async (req, res) => {
   }
 });
 
+// GET endpoint to get Fonnte configuration status
+app.get("/api/chat/fonnte-config", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const token = WhatsAppProvider.getFonnteToken() || "";
+    const isConfigured = !!token && token.trim() !== "";
+    const masked = isConfigured ? (token.length > 8 ? `${token.slice(0, 4)}••••••••${token.slice(-4)}` : "••••••••") : "";
+    res.json({
+      configured: isConfigured,
+      maskedToken: masked,
+      hasToken: isConfigured
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST endpoint to update Fonnte API Token
+app.post("/api/chat/fonnte-config", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const { token } = req.body || {};
+    const cleanToken = (token || "").trim();
+
+    if (!cleanToken) {
+      WhatsAppProvider.setFonnteToken(null);
+      await setDoc(doc(db, "settings", "fonnte_config"), {
+        token: "",
+        configured: false,
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+      return res.json({ success: true, message: "Token Fonnte berhasil dihapus.", configured: false });
+    }
+
+    WhatsAppProvider.setFonnteToken(cleanToken);
+    await setDoc(doc(db, "settings", "fonnte_config"), {
+      token: cleanToken,
+      configured: true,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+
+    // Test token with Fonnte API immediately
+    const testInfo = await WhatsAppProvider.getDeviceInfo("device-1", cleanToken);
+
+    res.json({
+      success: true,
+      message: "Token API Fonnte berhasil disimpan!",
+      configured: true,
+      deviceInfo: testInfo
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // GET/POST endpoint to test connection with live WhatsApp Provider (Fonnte/Meta)
 app.all("/api/chat/test-connection", async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -512,17 +584,18 @@ app.all("/api/chat/test-connection", async (req, res) => {
   }
 
   try {
-    const info = await WhatsAppProvider.getDeviceInfo("device-1");
+    const customToken = (req.body?.token || req.query?.token) as string | undefined;
+    const info = await WhatsAppProvider.getDeviceInfo("device-1", customToken);
 
     let message = "";
     if (info.status === "CONNECTED") {
-      message = `Berhasil terhubung ke provider ${info.provider.toUpperCase()} Real! Nomor WhatsApp: ${info.phone}`;
+      message = `Berhasil terhubung ke Fonnte Real! Perangkat: ${info.deviceName || "CS"} (${info.phone})`;
     } else if (info.status === "NOT_CONFIGURED") {
-      message = `Belum Dikonfigurasi: ${info.provider.toUpperCase()}_TOKEN belum diisi di Secrets / Environment Variables.`;
+      message = `Token API Fonnte belum diisi. Masukkan token Anda di kolom input di bawah.`;
     } else if (info.status === "DISCONNECTED") {
-      message = `Perangkat WhatsApp (${info.provider.toUpperCase()}) dalam kondisi DISCONNECTED. Silakan hubungkan via QR di Fonnte.`;
+      message = `Perangkat WhatsApp Fonnte (${info.phone}) dalam kondisi DISCONNECTED. Silakan hubungkan WhatsApp via QR di md.fonnte.com.`;
     } else {
-      message = `Gagal terhubung ke provider ${info.provider.toUpperCase()}. Status: ${info.status}. Periksa koneksi API.`;
+      message = `Gagal terhubung ke Fonnte. Status: ${info.status}. Pastikan Token API sudah benar.`;
     }
 
     res.json({
@@ -530,6 +603,7 @@ app.all("/api/chat/test-connection", async (req, res) => {
       provider: info.provider,
       status: info.status,
       phone: info.phone,
+      deviceName: info.deviceName,
       lastChecked: new Date().toISOString(),
       message
     });

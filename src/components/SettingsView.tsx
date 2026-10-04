@@ -31,7 +31,10 @@ import {
   Eye,
   EyeOff,
   ExternalLink,
-  Cpu
+  Cpu,
+  Copy,
+  AlertTriangle,
+  MessageSquare
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { 
@@ -152,7 +155,98 @@ export const SettingsView: React.FC = () => {
 
   useEffect(() => {
     fetchAllAiStatus();
+    fetchFonnteConfig();
   }, []);
+
+  // Fonnte WhatsApp Gateway Integration State
+  const [fonnteToken, setFonnteToken] = useState("");
+  const [showFonnteToken, setShowFonnteToken] = useState(false);
+  const [fonnteStatus, setFonnteStatus] = useState<"CONNECTED" | "DISCONNECTED" | "NOT_CONFIGURED" | "ERROR" | null>(null);
+  const [fonnteDeviceInfo, setFonnteDeviceInfo] = useState<{ phone?: string; deviceName?: string } | null>(null);
+  const [fonnteTestMessage, setFonnteTestMessage] = useState<string | null>(null);
+  const [fonnteTesting, setFonnteTesting] = useState(false);
+  const [fonnteSaving, setFonnteSaving] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const dynamicWebhookUrl = typeof window !== "undefined" ? `${window.location.origin}/api/webhooks/whatsapp` : "https://.../api/webhooks/whatsapp";
+
+  const fetchFonnteConfig = async () => {
+    try {
+      const res = await fetch("/api/chat/fonnte-config");
+      const data = await res.json();
+      if (data && data.configured) {
+        setFonnteToken(data.maskedToken || "");
+        setFonnteStatus("CONNECTED");
+      } else {
+        setFonnteStatus("NOT_CONFIGURED");
+      }
+    } catch (e) {
+      console.warn("Error fetching fonnte config:", e);
+    }
+  };
+
+  const handleTestFonnteConnection = async (tokenOverride?: string) => {
+    setFonnteTesting(true);
+    setFonnteTestMessage(null);
+    try {
+      const tokenToUse = tokenOverride !== undefined ? tokenOverride : fonnteToken;
+      const res = await fetch("/api/chat/test-connection", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: tokenToUse })
+      });
+      const data = await res.json();
+      setFonnteStatus(data.status);
+      setFonnteDeviceInfo({
+        phone: data.phone,
+        deviceName: data.deviceName
+      });
+      setFonnteTestMessage(data.message || (data.success ? "Berhasil terhubung ke Fonnte!" : "Gagal terhubung"));
+    } catch (err: any) {
+      setFonnteStatus("ERROR");
+      setFonnteTestMessage(err.message || "Gagal menghubungi server");
+    } finally {
+      setFonnteTesting(false);
+    }
+  };
+
+  const handleSaveFonnteToken = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setFonnteSaving(true);
+    setFonnteTestMessage(null);
+    try {
+      const res = await fetch("/api/chat/fonnte-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: fonnteToken })
+      });
+      const data = await res.json();
+      if (data.success) {
+        if (data.deviceInfo) {
+          setFonnteStatus(data.deviceInfo.status);
+          setFonnteDeviceInfo({
+            phone: data.deviceInfo.phone,
+            deviceName: data.deviceInfo.deviceName
+          });
+          setFonnteTestMessage(data.message || "Token Fonnte berhasil disimpan!");
+        } else {
+          setFonnteTestMessage("Token Fonnte berhasil diperbarui.");
+        }
+        alert("Konfigurasi Token API Fonnte berhasil disimpan!");
+      } else {
+        alert(data.error || "Gagal menyimpan token Fonnte.");
+      }
+    } catch (err: any) {
+      alert("Gagal menyimpan token: " + err.message);
+    } finally {
+      setFonnteSaving(false);
+    }
+  };
+
+  const handleCopyWebhookUrl = () => {
+    navigator.clipboard.writeText(dynamicWebhookUrl);
+    setCopiedWebhook(true);
+    setTimeout(() => setCopiedWebhook(false), 2500);
+  };
 
   // Webhook Simulator state
   const [waWebhookUrl, setWaWebhookUrl] = useState("https://api.bestpropertycrm.com/v1/webhook/whatsapp");
@@ -806,68 +900,216 @@ export const SettingsView: React.FC = () => {
               </div>
             </div>
 
-            {/* Card 1: Webhook WhatsApp & Auto Rotation */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
-              <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
-                <Globe className="w-4.5 h-4.5 text-blue-600" />
-                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Sumber Data & Webhook WhatsApp</h3>
+            {/* Card 1: Webhook WhatsApp & Auto Rotation (Fonnte Integration) */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 flex items-center justify-center text-emerald-600">
+                    <MessageSquare className="w-4.5 h-4.5 text-emerald-600 dark:text-emerald-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
+                      Integrasi WhatsApp Gateway & Webhook (Fonnte)
+                    </h3>
+                    <p className="text-[10px] text-slate-400">Sinkronisasi pesan masuk otomatis menjadi Lead dan balas chat real-time</p>
+                  </div>
+                </div>
+
+                {/* Connection Status Badge */}
+                <div className="flex items-center gap-2">
+                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                    fonnteStatus === "CONNECTED"
+                      ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                      : fonnteStatus === "DISCONNECTED"
+                      ? "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800"
+                      : fonnteStatus === "ERROR"
+                      ? "bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800"
+                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700"
+                  }`}>
+                    <span className={`w-2 h-2 rounded-full ${
+                      fonnteStatus === "CONNECTED" ? "bg-emerald-500 animate-pulse" :
+                      fonnteStatus === "DISCONNECTED" ? "bg-amber-500" :
+                      fonnteStatus === "ERROR" ? "bg-red-500" : "bg-slate-400"
+                    }`} />
+                    <span>
+                      {fonnteStatus === "CONNECTED" ? "Terhubung & Aktif" :
+                       fonnteStatus === "DISCONNECTED" ? "Device Terputus (Scan QR)" :
+                       fonnteStatus === "ERROR" ? "Koneksi Bermasalah" : "Belum Dikonfigurasi"}
+                    </span>
+                  </span>
+                </div>
               </div>
 
-              <form onSubmit={handleSaveSimulatedSettings} className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                  <div>
-                    <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">WhatsApp Gateway Callback Token Verification</label>
-                    <input
-                      type="password"
-                      value="******************************"
-                      disabled
-                      className="w-full px-3 py-2 rounded-lg border border-slate-250 dark:border-slate-800 bg-slate-100/60 dark:bg-slate-950/60 font-mono text-slate-400 cursor-not-allowed"
-                    />
-                  </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Hubungkan nomor WhatsApp resmi CS/Sales melalui layanan <strong>Fonnte</strong> (md.fonnte.com). Setiap calon pembeli yang mengirim pesan chat ke WhatsApp otomatis didaftarkan sebagai <strong>Lead Prospek Baru</strong> di status Cold Leads, dialokasikan ke sales bergilir (Round-Robin), dan riwayat percakapannya tercatat di Inbox Chat CRM.
+              </p>
 
-                  <div className="sm:col-span-2">
-                    <label className="text-[10px] font-bold uppercase text-slate-400 block mb-1">WhatsApp Webhook Target URL</label>
-                    <input
-                      type="text"
-                      required
-                      value={waWebhookUrl}
-                      onChange={(e) => setWaWebhookUrl(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 font-mono text-slate-800 dark:text-slate-100 focus:outline-none"
-                    />
-                    <span className="text-[9.5px] text-slate-400 mt-1 block">Semua rekam aktivitas follow up (tahapan 1-14) akan diteruskan ke webhook HTTP POST di atas jika dikonfigurasi.</span>
-                  </div>
-                </div>
-
-                <div className="p-3.5 bg-blue-50/50 dark:bg-blue-950/15 border border-blue-100 dark:border-blue-900 rounded-xl text-xs space-y-1">
-                  <div className="flex items-center gap-1.5 font-bold text-blue-700 dark:text-blue-400 leading-none">
-                    <FileCheck2 className="w-4 h-4 text-orange-500" />
-                    <span>Auto-Rotation Sales Leads (Round Robin)</span>
-                  </div>
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Ketika prospek baru masuk melalui Meta Ads, sistem secara otomatis akan membagikan tugas tindak lanjut kepada tim sales secara merata.
-                  </p>
-                  <div className="pt-2 flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      id="auto-rot"
-                      checked={autoRotateSales}
-                      onChange={(e) => setAutoRotateSales(e.target.checked)}
-                      className="rounded text-blue-600 focus:ring-0 cursor-pointer"
-                    />
-                    <label htmlFor="auto-rot" className="font-semibold text-slate-700 dark:text-slate-350 cursor-pointer text-[10px]">Aktifkan Pembagian Round Robin Adil</label>
-                  </div>
-                </div>
-
-                <div className="border-t border-slate-100 dark:border-slate-800 pt-3 flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingSettings}
-                    className="px-5 py-2.5 bg-blue-800 hover:bg-blue-900 text-white font-bold text-xs rounded-xl transition-all shadow-md shadow-blue-900/10 cursor-pointer"
+              {/* SECTION A: Input Manual Token API Fonnte */}
+              <div className="p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 rounded-xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Key className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span>1. Token API Fonnte (Input Manual)</span>
+                  </label>
+                  <a
+                    href="https://md.fonnte.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1 font-semibold"
                   >
-                    {savingSettings ? "Menyimpan..." : "Simpan Konfigurasi Webhook"}
+                    Buka Dashboard Fonnte <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      type={showFonnteToken ? "text" : "password"}
+                      value={fonnteToken}
+                      onChange={(e) => setFonnteToken(e.target.value)}
+                      placeholder="Masukkan Token API Fonnte dari md.fonnte.com..."
+                      className="w-full pl-3 pr-10 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 font-mono text-slate-800 dark:text-slate-100 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowFonnteToken(!showFonnteToken)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer p-1"
+                      title={showFonnteToken ? "Sembunyikan" : "Tampilkan"}
+                    >
+                      {showFonnteToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSaveFonnteToken()}
+                      disabled={fonnteSaving || !fonnteToken.trim()}
+                      className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold rounded-lg text-xs transition-colors flex items-center gap-1.5 cursor-pointer shadow-sm"
+                    >
+                      {fonnteSaving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      <span>{fonnteSaving ? "Menyimpan..." : "Simpan Token"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleTestFonnteConnection()}
+                      disabled={fonnteTesting}
+                      className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-lg text-xs transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-sm"
+                    >
+                      {fonnteTesting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
+                      <span>{fonnteTesting ? "Menguji..." : "Uji Koneksi"}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <p className="text-[10px] text-slate-400 leading-relaxed">
+                  Token ini digunakan oleh sistem BEST CRM untuk mengirim pesan WhatsApp balasan dan memverifikasi koneksi perangkat.
+                </p>
+
+                {/* Device Info & Diagnostic message if available */}
+                {fonnteTestMessage && (
+                  <div className={`p-3 rounded-lg border text-xs flex items-start gap-2.5 ${
+                    fonnteStatus === "CONNECTED"
+                      ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200"
+                      : "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-200"
+                  }`}>
+                    {fonnteStatus === "CONNECTED" ? (
+                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    )}
+                    <div className="flex-1 space-y-0.5">
+                      <p className="font-semibold">{fonnteTestMessage}</p>
+                      {fonnteDeviceInfo?.phone && (
+                        <p className="text-[11px] opacity-90 font-mono">
+                          Nomor WA: +{fonnteDeviceInfo.phone} {fonnteDeviceInfo.deviceName ? `(${fonnteDeviceInfo.deviceName})` : ""}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* SECTION B: Webhook URL untuk di-Copas ke Fonnte */}
+              <div className="p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 rounded-xl space-y-3">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>2. Target Webhook URL BEST CRM (Salin & Tempel ke Fonnte)</span>
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={dynamicWebhookUrl}
+                    className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 font-mono text-emerald-600 dark:text-emerald-400 text-xs select-all outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyWebhookUrl}
+                    className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer shadow-sm"
+                  >
+                    {copiedWebhook ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedWebhook ? "Tersalin!" : "Salin URL"}</span>
                   </button>
                 </div>
-              </form>
+
+                <p className="text-[10px] text-slate-400">
+                  Tempelkan (Paste) URL Webhook di atas ke menu <strong>Device &gt; Webhook URL</strong> pada dashboard Fonnte Anda.
+                </p>
+              </div>
+
+              {/* SECTION C: Panduan Langkah Demi Langkah */}
+              <div className="p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/60 space-y-2.5 text-xs">
+                <h4 className="font-bold text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
+                  <Info className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <span>Panduan Praktis Menghubungkan Fonnte ke BEST CRM:</span>
+                </h4>
+                <ol className="list-decimal pl-5 space-y-1.5 text-slate-700 dark:text-slate-300 text-[11px] leading-relaxed">
+                  <li>
+                    Buka <a href="https://md.fonnte.com" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 font-semibold underline inline-flex items-center gap-0.5">md.fonnte.com <ExternalLink className="w-2.5 h-2.5" /></a> dan masuk ke akun Anda.
+                  </li>
+                  <li>
+                    Salin <strong>Token API</strong> perangkat Anda, tempelkan ke kolom <strong>Token API Fonnte</strong> di atas, lalu klik <strong>Simpan Token</strong>.
+                  </li>
+                  <li>
+                    Klik tombol <strong>Salin URL</strong> pada kolom <strong>Target Webhook URL</strong> di atas.
+                  </li>
+                  <li>
+                    Di dashboard Fonnte, masuk menu <strong>Device</strong> &gt; klik <strong>Edit</strong> pada perangkat WhatsApp Anda.
+                  </li>
+                  <li>
+                    Tempelkan (Paste) URL ke kolom <strong>Webhook URL</strong>, lalu centang event <strong>Incoming Message (Pesan Masuk)</strong>.
+                  </li>
+                  <li>
+                    Klik <strong>Simpan / Save</strong> di Fonnte. Kini setiap pesan WhatsApp dari konsumen otomatis masuk dan menjadi Lead di BEST CRM!
+                  </li>
+                </ol>
+              </div>
+
+              {/* SECTION D: Auto Rotation Setting */}
+              <div className="p-3.5 bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-slate-800 rounded-xl text-xs space-y-2">
+                <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
+                  <FileCheck2 className="w-4 h-4 text-orange-500" />
+                  <span>Auto-Rotation Sales Leads (Round Robin)</span>
+                </div>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Ketika pesan WhatsApp baru masuk dari prospek baru, sistem secara otomatis akan membagikan tugas follow-up kepada tim sales aktif secara merata.
+                </p>
+                <div className="pt-1 flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="auto-rot-fonnte"
+                    checked={autoRotateSales}
+                    onChange={(e) => setAutoRotateSales(e.target.checked)}
+                    className="rounded text-blue-600 focus:ring-0 cursor-pointer"
+                  />
+                  <label htmlFor="auto-rot-fonnte" className="font-semibold text-slate-700 dark:text-slate-300 cursor-pointer text-[11px]">
+                    Aktifkan Pembagian Bergilir Adil (Round Robin) ke Tim Sales
+                  </label>
+                </div>
+              </div>
             </div>
 
             {/* Card 2: Meta Ads Conversion API (CAPI) Integration */}
