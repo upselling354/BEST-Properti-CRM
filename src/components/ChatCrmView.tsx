@@ -1406,9 +1406,9 @@ export const ChatCrmView: React.FC = () => {
               <div className="pl-6 space-y-2 text-slate-600 dark:text-slate-400 leading-relaxed">
                 <p>1. Buka dashboard Fonnte di <a href="https://md.fonnte.com" target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline font-semibold inline-flex items-center gap-0.5">md.fonnte.com <ExternalLink className="w-2.5 h-2.5" /></a> dan login ke akun Anda.</p>
                 <p>2. Masuk ke menu <strong>Device</strong>, lalu pilih perangkat WhatsApp Anda yang aktif.</p>
-                <p>3. Klik tombol <strong>Edit</strong> atau tab <strong>Webhook</strong>.</p>
+                <p>3. Klik tombol <strong>Edit</strong> pada baris device WhatsApp Anda.</p>
                 <p>4. Tempel (Paste) URL Webhook di atas ke kolom <strong>Webhook URL</strong>.</p>
-                <p>5. Centang opsi event <strong>Incoming Message</strong> (Pesan Masuk).</p>
+                <p>5. <strong>Penting:</strong> Pastikan opsi <strong>Auto Read</strong> disetel ke <strong>"On"</strong> (aktif). Di Fonnte <em>tidak ada centang "Incoming Message"</em> karena Fonnte otomatis mem-forward semua pesan masuk ke Webhook.</p>
                 <p>6. Klik <strong>Simpan / Save</strong>.</p>
               </div>
 

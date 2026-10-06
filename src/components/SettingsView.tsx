@@ -1217,13 +1217,16 @@ export const SettingsView: React.FC = () => {
                     Klik tombol <strong>Salin URL</strong> pada kolom <strong>Target Webhook URL</strong> di atas.
                   </li>
                   <li>
-                    Di dashboard Fonnte, masuk menu <strong>Device</strong> &gt; klik <strong>Edit</strong> pada perangkat WhatsApp Anda.
+                    Di dashboard Fonnte, masuk menu <strong>Device</strong> &gt; klik <strong>Edit</strong> (icon pensil) pada perangkat WhatsApp Anda.
                   </li>
                   <li>
-                    Tempelkan (Paste) URL ke kolom <strong>Webhook URL</strong>, lalu centang event <strong>Incoming Message (Pesan Masuk)</strong>.
+                    Tempelkan (Paste) URL ke kolom <strong>Webhook URL</strong>.
                   </li>
                   <li>
-                    Klik <strong>Simpan / Save</strong> di Fonnte. Kini setiap pesan WhatsApp dari konsumen otomatis masuk dan menjadi Lead di BEST CRM!
+                    <strong className="text-emerald-600 dark:text-emerald-400">Penting:</strong> Pastikan opsi <strong>Auto Read</strong> disetel ke <strong>"On"</strong> (aktif). Di Fonnte <em>tidak ada centang "Incoming Message"</em> karena Fonnte secara default otomatis meneruskan semua pesan masuk ke Webhook URL tersebut!
+                  </li>
+                  <li>
+                    Klik <strong>Simpan / Save</strong> di Fonnte. Selesai! Kini setiap chat masuk langsung otomatis terkirim ke BEST CRM.
                   </li>
                 </ol>
               </div>
