@@ -27,7 +27,7 @@ import {
   UserCheck,
   Zap
 } from "lucide-react";
-import { collection, onSnapshot, query, orderBy, doc, setDoc, where } from "firebase/firestore";
+import { collection, onSnapshot, query, orderBy, doc, setDoc, getDoc, where } from "firebase/firestore";
 import { db } from "../firebase";
 import { useCRM } from "../context/CRMContext";
 import { ChatConversation, ChatMessage } from "../types";
@@ -96,8 +96,23 @@ export const ChatCrmView: React.FC = () => {
     return await response.json();
   };
 
+  const getSavedFonnteToken = async (): Promise<string | null> => {
+    const local = localStorage.getItem("best_crm_fonnte_token");
+    if (local && !local.includes("••")) return local;
+    try {
+      const snap = await getDoc(doc(db, "settings", "fonnte_config"));
+      if (snap.exists() && snap.data()?.token) {
+        return snap.data().token;
+      }
+    } catch (e) {
+      console.warn("Could not read fonnte_config:", e);
+    }
+    return null;
+  };
+
   const handleTestConnection = async () => {
     setTestingConn(true);
+    // 1. Try server endpoint first
     try {
       const data = await safeFetchJson("/api/chat/test-connection", { method: "POST" });
       setConnTestResult(data);
@@ -110,14 +125,71 @@ export const ChatCrmView: React.FC = () => {
       if (data.provider) {
         setActiveProvider(data.provider);
       }
+      setTestingConn(false);
+      return;
     } catch (err: any) {
+      console.warn("Backend test connection failed, trying direct Fonnte check:", err);
+    }
+
+    // 2. Direct fallback to Fonnte API
+    try {
+      const token = await getSavedFonnteToken();
+      if (!token) {
+        setConnTestResult({
+          success: false,
+          provider: "fonnte",
+          status: "NOT_CONFIGURED",
+          phone: "Belum Dikonfigurasi",
+          lastChecked: new Date().toISOString(),
+          message: "Token API Fonnte belum dikonfigurasi. Masukkan Token di menu Pengaturan > Integrasi & Webhook."
+        });
+        setDeviceStatus("NOT_CONFIGURED");
+        setTestingConn(false);
+        return;
+      }
+
+      const res = await fetch("https://api.fonnte.com/device", {
+        method: "POST",
+        headers: { "Authorization": token }
+      });
+      const data = await res.json();
+      if (res.ok && data) {
+        const isConnect = data.device_status === "connect" || data.status === true;
+        const phone = data.device || data.phone || data.number || "085199313354";
+        const name = data.name || "Perangkat Fonnte";
+        const status = isConnect ? "CONNECTED" : (data.reason === "token invalid" ? "ERROR" : "DISCONNECTED");
+
+        setDeviceStatus(status as any);
+        setDevicePhone(phone);
+        setDeviceName(name);
+        setConnTestResult({
+          success: isConnect,
+          provider: "fonnte",
+          status: status as any,
+          phone,
+          lastChecked: new Date().toISOString(),
+          message: isConnect 
+            ? `Berhasil terhubung ke Fonnte Real! Perangkat: ${name} (${phone})`
+            : (data.reason === "token invalid" ? "Token Fonnte Tidak Valid" : "Perangkat WhatsApp Disconnected (Perlu scan QR)")
+        });
+      } else {
+        setConnTestResult({
+          success: false,
+          provider: "fonnte",
+          status: "ERROR",
+          phone: devicePhone,
+          lastChecked: new Date().toISOString(),
+          message: "Token Fonnte tidak valid atau server Fonnte tidak merespon."
+        });
+      }
+    } catch (directErr: any) {
       setConnTestResult({
         success: false,
-        provider: activeProvider,
+        provider: "fonnte",
         status: "ERROR",
         phone: devicePhone,
         lastChecked: new Date().toISOString(),
-        message: "Gagal terhubung ke backend: " + err.message
+        message: "Gagal memeriksa koneksi Fonnte: " + (directErr?.message || "Koneksi terputus")
       });
     } finally {
       setTestingConn(false);
@@ -327,6 +399,9 @@ export const ChatCrmView: React.FC = () => {
     setInputText("");
     setIsSending(true);
 
+    let sentSuccessfully = false;
+
+    // 1. Try server endpoint first
     try {
       const resData = await safeFetchJson("/api/chat/send", {
         method: "POST",
@@ -340,14 +415,65 @@ export const ChatCrmView: React.FC = () => {
         }),
       });
 
-      if (!resData.success) {
-        console.error("Failed to send message:", resData);
+      if (resData.success) {
+        sentSuccessfully = true;
       }
     } catch (err) {
-      console.error("Error sending message:", err);
-    } finally {
-      setIsSending(false);
+      console.warn("Backend send message endpoint failed, trying direct Fonnte dispatch:", err);
     }
+
+    // 2. Direct fallback via Fonnte API + Firestore if server was unavailable
+    if (!sentSuccessfully) {
+      try {
+        const token = await getSavedFonnteToken();
+        const nowIso = new Date().toISOString();
+        const newMsgId = `msg-out-${Date.now()}`;
+        const cleanPhone = selectedConversation.phone.replace(/\D/g, "");
+
+        let isDispatched = false;
+        if (token) {
+          try {
+            const fonnteRes = await fetch("https://api.fonnte.com/send", {
+              method: "POST",
+              headers: {
+                "Authorization": token,
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({
+                target: cleanPhone,
+                message: textToSend
+              })
+            });
+            const fonnteData = await fonnteRes.json().catch(() => ({}));
+            isDispatched = fonnteRes.ok && (fonnteData.status === true || fonnteData.status === "true");
+          } catch (fErr) {
+            console.warn("Direct Fonnte send error:", fErr);
+          }
+        }
+
+        // Persist message directly into Firestore
+        await setDoc(doc(db, "chat_messages", newMsgId), {
+          id: newMsgId,
+          conversationId: selectedConversation.id,
+          direction: "outbound",
+          text: textToSend,
+          status: isDispatched ? "sent" : "pending",
+          createdAt: nowIso,
+          senderName: currentUser?.name || "CS"
+        });
+
+        await setDoc(doc(db, "chat_conversations", selectedConversation.id), {
+          lastMessage: textToSend,
+          lastMessageAt: nowIso,
+          updatedAt: nowIso
+        }, { merge: true });
+
+      } catch (clientErr) {
+        console.error("Direct save message error:", clientErr);
+      }
+    }
+
+    setIsSending(false);
   };
 
   // Handle Retry sending a failed message
@@ -379,6 +505,7 @@ export const ChatCrmView: React.FC = () => {
     setSimulating(true);
     setSimResult(null);
 
+    // 1. Try server webhook endpoint first
     try {
       const data = await safeFetchJson("/api/webhooks/whatsapp", {
         method: "POST",
@@ -396,7 +523,7 @@ export const ChatCrmView: React.FC = () => {
       if (data.success) {
         setSimResult({
           success: true,
-          message: data.leadAction === "created_new" 
+          message: data.leadAction === "created_new" || data.leadAction === "created"
             ? `Lead Baru otomatis tersimpan di database BEST CRM (${data.customerName || simName}) dan siap di-follow up!`
             : `Pesan WhatsApp berhasil dicatat ke riwayat interaksi Lead yang sudah terdaftar.`,
           leadAction: data.leadAction,
@@ -405,12 +532,101 @@ export const ChatCrmView: React.FC = () => {
         setTimeout(() => {
           setSimMessage("");
         }, 3000);
+        setSimulating(false);
+        return;
       }
-    } catch (err: any) {
-      console.error("Simulate inbound error:", err);
+    } catch (serverErr) {
+      console.warn("Backend webhook call failed, running direct simulation to Firestore:", serverErr);
+    }
+
+    // 2. Direct client-side simulation to Firestore (100% resilient on Vercel / any hosting)
+    try {
+      const cleanPhone = simPhone.replace(/\D/g, "");
+      const existingLead = leads.find(l => l.nomorWa.replace(/\D/g, "") === cleanPhone);
+      let targetLeadId = existingLead?.id;
+      let leadAction: "created_new" | "updated_existing" = "updated_existing";
+
+      if (!existingLead) {
+        leadAction = "created_new";
+        targetLeadId = `lead-${Date.now()}`;
+        const defaultProj = projects[0]?.name || "Arcadia Townhouse";
+        const defaultUnit = (projects[0]?.typeUnits && projects[0].typeUnits[0]) || "Tipe 45 (Amaris)";
+        const activeSales = teamMembers.filter(m => (m.role === "Sales" || m.role === "CS") && (m as any).status !== "inactive");
+        const chosenSales = activeSales.length > 0 ? activeSales[Math.floor(Math.random() * activeSales.length)] : null;
+
+        await addLead({
+          nama: simName.trim() || `Prospek WA (${cleanPhone.slice(-4)})`,
+          nomorWa: cleanPhone,
+          pekerjaan: "Wiraswasta / Karyawan",
+          domisili: "Online (WhatsApp)",
+          namaProyek: defaultProj,
+          typeMinat: defaultUnit,
+          sumberLeads: "WhatsApp / Fonnte",
+          pembayaran: "KPR",
+          status: "Cold Leads",
+          kategoriLeads: "Database Baru",
+          followUpStage: 1,
+          catatan: `[Inbound WhatsApp Fonnte]: "${simMessage}"`,
+          assignedSalesId: chosenSales?.id,
+          assignedSalesName: chosenSales?.name
+        });
+      } else {
+        // Update existing lead follow up note
+        addFollowUp(
+          existingLead.id,
+          {
+            stage: existingLead.followUpStage || 1,
+            note: `[Inbound WA Fonnte Baru]: "${simMessage}"`,
+            status: existingLead.status,
+            type: "whatsapp"
+          },
+          existingLead.status,
+          existingLead.followUpStage || 1
+        );
+      }
+
+      // Record chat conversation and message into Firestore
+      const convId = `conv-${cleanPhone}`;
+      const msgId = `msg-in-${Date.now()}`;
+      const nowIso = new Date().toISOString();
+
+      await setDoc(doc(db, "chat_conversations", convId), {
+        id: convId,
+        customerName: simName.trim(),
+        phone: cleanPhone,
+        deviceId: "device-1",
+        lastMessage: simMessage,
+        lastMessageAt: nowIso,
+        unreadCount: 1,
+        updatedAt: nowIso
+      }, { merge: true });
+
+      await setDoc(doc(db, "chat_messages", msgId), {
+        id: msgId,
+        conversationId: convId,
+        direction: "inbound",
+        text: simMessage,
+        status: "delivered",
+        createdAt: nowIso,
+        senderName: simName.trim()
+      });
+
+      setSimResult({
+        success: true,
+        message: leadAction === "created_new"
+          ? `Lead Baru otomatis tersimpan di database BEST CRM (${simName}) dan siap di-follow up!`
+          : `Pesan WhatsApp berhasil dicatat ke riwayat interaksi Lead yang sudah terdaftar.`,
+        leadAction,
+        leadId: targetLeadId
+      });
+      setTimeout(() => {
+        setSimMessage("");
+      }, 3000);
+    } catch (fallbackErr: any) {
+      console.error("Direct simulation fallback error:", fallbackErr);
       setSimResult({
         success: false,
-        message: "Gagal memproses webhook: " + (err.message || "Error")
+        message: "Gagal memproses simulasi: " + fallbackErr.message
       });
     } finally {
       setSimulating(false);

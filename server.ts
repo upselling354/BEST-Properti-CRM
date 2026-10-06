@@ -1760,14 +1760,21 @@ async function startServer() {
     console.warn("[Server] Initializing AI routing from persistence failed, using env defaults:", initErr?.message || initErr);
   }
 
-  if (process.env.NODE_ENV !== "production" && process.env.VERCEL !== "1") {
-    const { createServer: createViteServer } = await import("vite");
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
-  } else {
+  const isVercel = !!(process.env.VERCEL || process.env.NOW_REGION || process.env.VERCEL_ENV);
+
+  if (process.env.NODE_ENV !== "production" && !isVercel) {
+    try {
+      const viteModule = "vite";
+      const { createServer: createViteServer } = await import(/* @vite-ignore */ viteModule);
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: "spa",
+      });
+      app.use(vite.middlewares);
+    } catch (viteErr: any) {
+      console.warn("[Server] Vite middleware initialization notice:", viteErr?.message || viteErr);
+    }
+  } else if (!isVercel) {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath, {
       maxAge: "7d",
@@ -1786,14 +1793,15 @@ async function startServer() {
     });
   }
 
-  if (process.env.VERCEL !== "1") {
+  if (!isVercel) {
     app.listen(PORT, "0.0.0.0", () => {
       console.log(`Server running on http://localhost:${PORT}`);
     });
   }
 }
 
-if (process.env.VERCEL !== "1") {
+const isVercelServerless = !!(process.env.VERCEL || process.env.NOW_REGION || process.env.VERCEL_ENV);
+if (!isVercelServerless) {
   startServer();
 }
 
