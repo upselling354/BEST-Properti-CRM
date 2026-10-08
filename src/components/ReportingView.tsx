@@ -221,7 +221,10 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [showCostConfig, setShowCostConfig] = useState<boolean>(false);
 
   // New states for real ad metrics tracking & KPI management
-  const [adSubTab, setAdSubTab] = useState<"crm-auto" | "riil-ads" | "input-form" | "roi-calculator">("riil-ads");
+  const [adSubTab, setAdSubTab] = useState<"rekonsiliasi" | "crm-auto" | "riil-ads" | "input-form" | "roi-calculator">("rekonsiliasi");
+  const [reconcilePeriod, setReconcilePeriod] = useState<"daily" | "weekly" | "monthly">("daily");
+  const [reconcileOnlyMeta, setReconcileOnlyMeta] = useState<boolean>(true);
+  const [reconcileSearchDate, setReconcileSearchDate] = useState<string>("");
   
   // Interactive ROI & What-If Analyzer local states
   const [calcSpend, setCalcSpend] = useState<number>(15000000); // Rp 15,000,000 default spend
@@ -730,6 +733,154 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       ? leads
       : leads.filter(l => l.namaProyek === currentFilterProject);
   }, [currentFilterProject, leads]);
+
+  // Real-Time Daily/Weekly/Monthly Reconciliation between Advertising (Meta) and Sales (WA/CRM)
+  const reconciliationData = useMemo(() => {
+    const periodMap: Record<string, {
+      periodKey: string;
+      displayLabel: string;
+      metaSpend: number;
+      metaLeads: number;
+      metaClicks: number;
+      metaImpressions: number;
+      salesLeads: Lead[];
+    }> = {};
+
+    const formatPeriodKey = (dateStr: string) => {
+      if (!dateStr) return "Unknown";
+      if (reconcilePeriod === "monthly") {
+        return dateStr.slice(0, 7); // YYYY-MM
+      }
+      if (reconcilePeriod === "weekly") {
+        const d = new Date(dateStr);
+        if (isNaN(d.getTime())) return dateStr;
+        const day = d.getDay();
+        const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+        const monday = new Date(d.setDate(diff));
+        return monday.toISOString().split("T")[0];
+      }
+      return dateStr; // YYYY-MM-DD
+    };
+
+    const getDisplayLabel = (key: string) => {
+      if (!key || key === "Unknown") return "-";
+      if (reconcilePeriod === "monthly") {
+        const [y, m] = key.split("-");
+        const monthNames = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+        const mIdx = parseInt(m, 10) - 1;
+        return `${monthNames[mIdx] || m} ${y}`;
+      }
+      if (reconcilePeriod === "weekly") {
+        return `Minggu Mulai ${key}`;
+      }
+      return key;
+    };
+
+    // 1. Process adMetrics (inputted by Advertising)
+    (adMetrics || []).forEach(m => {
+      if (!m.date) return;
+      const key = formatPeriodKey(m.date);
+      if (!periodMap[key]) {
+        periodMap[key] = {
+          periodKey: key,
+          displayLabel: getDisplayLabel(key),
+          metaSpend: 0,
+          metaLeads: 0,
+          metaClicks: 0,
+          metaImpressions: 0,
+          salesLeads: []
+        };
+      }
+      periodMap[key].metaSpend += (m.spend || 0);
+      periodMap[key].metaLeads += (m.leads || 0);
+      periodMap[key].metaClicks += (m.clicks || 0);
+      periodMap[key].metaImpressions += (m.impressions || 0);
+    });
+
+    // 2. Process CRM leads (inputted / received by sales)
+    (filteredLeads || []).forEach(l => {
+      const leadDate = l.createdAt ? l.createdAt.split("T")[0] : "";
+      if (!leadDate) return;
+      if (reconcileOnlyMeta && !isMetaAdsSource(l.sumberLeads)) {
+        return;
+      }
+      const key = formatPeriodKey(leadDate);
+      if (!periodMap[key]) {
+        periodMap[key] = {
+          periodKey: key,
+          displayLabel: getDisplayLabel(key),
+          metaSpend: 0,
+          metaLeads: 0,
+          metaClicks: 0,
+          metaImpressions: 0,
+          salesLeads: []
+        };
+      }
+      periodMap[key].salesLeads.push(l);
+    });
+
+    // 3. Transform to rows and calculate metrics
+    const rows = Object.values(periodMap).map(row => {
+      const salesCount = row.salesLeads.length;
+      const selisih = salesCount - row.metaLeads; // negative means drop-off from Meta to WA
+      const dropOff = row.metaLeads > salesCount ? (row.metaLeads - salesCount) : 0;
+      const dropOffRate = row.metaLeads > 0 ? Math.round((dropOff / row.metaLeads) * 100) : 0;
+      const akurasi = row.metaLeads > 0 ? Math.round((salesCount / row.metaLeads) * 100) : (salesCount > 0 ? 100 : 0);
+      const metaCpl = row.metaLeads > 0 ? Math.round(row.metaSpend / row.metaLeads) : 0;
+      const realCpl = salesCount > 0 ? Math.round(row.metaSpend / salesCount) : (row.metaSpend > 0 ? row.metaSpend : 0);
+      const contactedCount = row.salesLeads.filter(l => l.status !== "Cold Leads" && l.status !== "Not Qualified (NQ)").length;
+      const surveyCount = row.salesLeads.filter(l => ["Survey", "Negosiasi", "Booking", "Closing"].includes(l.status)).length;
+      const closingCount = row.salesLeads.filter(l => l.status === "Closing").length;
+
+      return {
+        ...row,
+        salesCount,
+        selisih,
+        dropOff,
+        dropOffRate,
+        akurasi,
+        metaCpl,
+        realCpl,
+        contactedCount,
+        surveyCount,
+        closingCount
+      };
+    });
+
+    // Filter by search date if provided
+    const filtered = reconcileSearchDate 
+      ? rows.filter(r => r.periodKey.includes(reconcileSearchDate) || r.displayLabel.toLowerCase().includes(reconcileSearchDate.toLowerCase()))
+      : rows;
+
+    // Sort descending by periodKey
+    return filtered.sort((a, b) => b.periodKey.localeCompare(a.periodKey));
+  }, [adMetrics, filteredLeads, reconcilePeriod, reconcileOnlyMeta, reconcileSearchDate]);
+
+  const reconcileTotals = useMemo(() => {
+    const totalSpend = reconciliationData.reduce((sum, r) => sum + r.metaSpend, 0);
+    const totalMetaLeads = reconciliationData.reduce((sum, r) => sum + r.metaLeads, 0);
+    const totalSalesLeads = reconciliationData.reduce((sum, r) => sum + r.salesCount, 0);
+    const totalSelisih = totalSalesLeads - totalMetaLeads;
+    const totalDropOff = totalMetaLeads > totalSalesLeads ? (totalMetaLeads - totalSalesLeads) : 0;
+    const dropOffPercent = totalMetaLeads > 0 ? Math.round((totalDropOff / totalMetaLeads) * 100) : 0;
+    const avgMetaCpl = totalMetaLeads > 0 ? Math.round(totalSpend / totalMetaLeads) : 0;
+    const avgRealCpl = totalSalesLeads > 0 ? Math.round(totalSpend / totalSalesLeads) : 0;
+    const totalSurveys = reconciliationData.reduce((sum, r) => sum + r.surveyCount, 0);
+    const totalClosings = reconciliationData.reduce((sum, r) => sum + r.closingCount, 0);
+
+    return {
+      totalSpend,
+      totalMetaLeads,
+      totalSalesLeads,
+      totalSelisih,
+      totalDropOff,
+      dropOffPercent,
+      avgMetaCpl,
+      avgRealCpl,
+      totalSurveys,
+      totalClosings
+    };
+  }, [reconciliationData]);
 
   const salesPointsData = useMemo(() => {
     // Current year-month for default period
@@ -1779,6 +1930,16 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                 {/* Sub-Navigation Tabs */}
                 <div className="flex bg-slate-100 dark:bg-slate-950 p-1.5 rounded-xl border border-slate-200 dark:border-slate-850 gap-1 overflow-x-auto">
                   <button
+                    onClick={() => setAdSubTab("rekonsiliasi")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all whitespace-nowrap cursor-pointer ${
+                      adSubTab === "rekonsiliasi"
+                        ? "bg-white dark:bg-slate-850 text-indigo-600 dark:text-indigo-400 shadow-xs ring-1 ring-indigo-500/30"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    ⚖️ Rekonsiliasi Meta vs WA Sales
+                  </button>
+                  <button
                     onClick={() => setAdSubTab("riil-ads")}
                     className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all whitespace-nowrap cursor-pointer ${
                       adSubTab === "riil-ads"
@@ -1820,6 +1981,448 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* PILL 0: REKONSILIASI REAL-TIME IKLAN META VS LEADS SALES WA */}
+              {adSubTab === "rekonsiliasi" && (
+                <div className="space-y-6 animate-fade-in">
+                  
+                  {/* Control Bar: Periode, Filter Sumber, Search & Export */}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="p-1.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 rounded-lg">
+                            <Layers className="w-4 h-4" />
+                          </span>
+                          <h5 className="text-xs font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide">
+                            Rekonsiliasi Real-Time: Input Iklan Meta vs Real Leads Sales WA
+                          </h5>
+                        </div>
+                        <p className="text-[10.5px] text-slate-450 mt-0.5">
+                          Membandingkan secara akurat prospek yang dicatat Tim Advertising dari Meta Ads Manager dengan prospek riil yang diterima Tim Sales.
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                        <button
+                          type="button"
+                          onClick={() => setAdSubTab("input-form")}
+                          className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center gap-1.5"
+                        >
+                          <span>+ Input Laporan Meta Hari Ini</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const exportData = reconciliationData.map(r => ({
+                              "Periode / Tanggal": r.displayLabel,
+                              "Spend Iklan (Rp)": r.metaSpend,
+                              "Leads Meta Ads": r.metaLeads,
+                              "CPL Meta (Rp)": r.metaCpl,
+                              "Real Leads Sales WA": r.salesCount,
+                              "Real CPL Sales (Rp)": r.realCpl,
+                              "Selisih Leads": r.selisih,
+                              "Drop-off (%)": `${r.dropOffRate}%`,
+                              "Akurasi Valid (%)": `${r.akurasi}%`,
+                              "Survei Valid": r.surveyCount,
+                              "Closing Unit": r.closingCount
+                            }));
+                            handleExportToCSV(exportData, `rekonsiliasi-meta-vs-sales-${reconcilePeriod}`);
+                          }}
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center gap-1.5"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                          <span>Export CSV</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Filter Controls Row */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-3 items-center">
+                      {/* Pilihan Periode */}
+                      <div className="space-y-1">
+                        <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Mode Tampilan Periode</label>
+                        <div className="flex bg-slate-100 dark:bg-slate-950 p-0.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-bold">
+                          <button
+                            type="button"
+                            onClick={() => setReconcilePeriod("daily")}
+                            className={`flex-1 py-1 rounded-md text-center transition-all cursor-pointer ${
+                              reconcilePeriod === "daily"
+                                ? "bg-white dark:bg-slate-850 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                            }`}
+                          >
+                            📅 Harian
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReconcilePeriod("weekly")}
+                            className={`flex-1 py-1 rounded-md text-center transition-all cursor-pointer ${
+                              reconcilePeriod === "weekly"
+                                ? "bg-white dark:bg-slate-850 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                            }`}
+                          >
+                            📆 Mingguan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setReconcilePeriod("monthly")}
+                            className={`flex-1 py-1 rounded-md text-center transition-all cursor-pointer ${
+                              reconcilePeriod === "monthly"
+                                ? "bg-white dark:bg-slate-850 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                            }`}
+                          >
+                            🗓️ Bulanan
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Filter Sumber Prospek Sales */}
+                      <div className="space-y-1">
+                        <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Filter Sumber Prospek Sales</label>
+                        <div className="flex items-center gap-2 h-8 px-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+                          <input
+                            type="checkbox"
+                            id="reconcileOnlyMetaCheck"
+                            checked={reconcileOnlyMeta}
+                            onChange={(e) => setReconcileOnlyMeta(e.target.checked)}
+                            className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                          />
+                          <label htmlFor="reconcileOnlyMetaCheck" className="text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                            Hanya Sumber Iklan Meta (FB/IG/WA)
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Pencarian Tanggal / Periode */}
+                      <div className="space-y-1">
+                        <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Cari Tanggal / Periode</label>
+                        <div className="relative">
+                          <input
+                            type="text"
+                            placeholder="Contoh: 2026-06 atau Juni..."
+                            value={reconcileSearchDate}
+                            onChange={(e) => setReconcileSearchDate(e.target.value)}
+                            className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-indigo-500"
+                          />
+                          {reconcileSearchDate && (
+                            <button
+                              type="button"
+                              onClick={() => setReconcileSearchDate("")}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Info Filter Aktif */}
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950/60 p-2 rounded-lg border border-slate-200/50 dark:border-slate-800/50">
+                        <span className="font-bold text-indigo-600 dark:text-indigo-400">Total Baris:</span> {reconciliationData.length} Periode Data Terpantau
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Top Executive Side-by-Side KPI Cards */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    {/* CARD 1: TIM ADVERTISING */}
+                    <div className="bg-gradient-to-br from-blue-50 to-indigo-50/30 dark:from-blue-950/20 dark:to-slate-900 border border-blue-200 dark:border-blue-900/40 p-4 rounded-2xl shadow-xs space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                          1. Tim Advertising (Meta Ads Manager)
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300">
+                          Input Iklan
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between mt-1">
+                        <div>
+                          <div className="text-2xl font-black text-slate-900 dark:text-white font-mono">
+                            {reconcileTotals.totalMetaLeads} <span className="text-xs font-semibold text-slate-500">Leads Diklaim</span>
+                          </div>
+                          <div className="text-xs font-bold text-slate-600 dark:text-slate-400 mt-0.5">
+                            Total Spend: Rp {reconcileTotals.totalSpend.toLocaleString("id-ID")}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[9px] text-slate-400 uppercase font-bold block">CPL Meta</span>
+                          <span className="text-sm font-black text-blue-600 dark:text-blue-400 font-mono">
+                            Rp {reconcileTotals.avgMetaCpl.toLocaleString("id-ID")}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-[9.5px] text-slate-500 dark:text-slate-400 border-t border-blue-200/50 dark:border-blue-900/30 pt-1.5">
+                        Data diambil dari anggaran & hasil leads yang diinput tim advertising dari Meta Ads Manager.
+                      </p>
+                    </div>
+
+                    {/* CARD 2: TIM SALES */}
+                    <div className="bg-gradient-to-br from-emerald-50 to-teal-50/30 dark:from-emerald-950/20 dark:to-slate-900 border border-emerald-200 dark:border-emerald-900/40 p-4 rounded-2xl shadow-xs space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                          2. Tim Sales (WhatsApp Riil & CRM)
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
+                          Masuk WA & Sales
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between mt-1">
+                        <div>
+                          <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">
+                            {reconcileTotals.totalSalesLeads} <span className="text-xs font-semibold text-slate-500">Real Leads Masuk</span>
+                          </div>
+                          <div className="text-xs font-bold text-slate-600 dark:text-slate-400 mt-0.5">
+                            {reconcileTotals.totalSurveys} Survei • {reconcileTotals.totalClosings} Closing
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[9px] text-slate-400 uppercase font-bold block">Real CPL Bisnis</span>
+                          <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 font-mono">
+                            Rp {reconcileTotals.avgRealCpl.toLocaleString("id-ID")}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-[9.5px] text-slate-500 dark:text-slate-400 border-t border-emerald-200/50 dark:border-emerald-900/30 pt-1.5">
+                        Prospek riil yang benar-benar masuk melalui chat WhatsApp atau diinput langsung oleh tim sales di CRM.
+                      </p>
+                    </div>
+
+                    {/* CARD 3: REKONSILIASI & GAP */}
+                    <div className="bg-gradient-to-br from-amber-50 to-orange-50/30 dark:from-amber-950/20 dark:to-slate-900 border border-amber-200 dark:border-amber-900/40 p-4 rounded-2xl shadow-xs space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-400">
+                          3. Selisih (Drop-Off) & Akurasi
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold ${
+                          reconcileTotals.dropOffPercent <= 15
+                            ? "bg-emerald-100 dark:bg-emerald-950 text-emerald-700"
+                            : reconcileTotals.dropOffPercent <= 30
+                            ? "bg-amber-100 dark:bg-amber-950 text-amber-800"
+                            : "bg-rose-100 dark:bg-rose-950 text-rose-700"
+                        }`}>
+                          {reconcileTotals.dropOffPercent <= 15 ? "🟢 Normal" : reconcileTotals.dropOffPercent <= 30 ? "🟡 Wajar" : "🔴 Cek WA Link"}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between mt-1">
+                        <div>
+                          <div className={`text-2xl font-black font-mono ${
+                            reconcileTotals.totalSelisih < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"
+                          }`}>
+                            {reconcileTotals.totalSelisih > 0 ? `+${reconcileTotals.totalSelisih}` : reconcileTotals.totalSelisih} <span className="text-xs font-semibold text-slate-500">Selisih Leads</span>
+                          </div>
+                          <div className="text-xs font-bold text-slate-600 dark:text-slate-400 mt-0.5">
+                            Kebocoran: {reconcileTotals.totalDropOff} leads ({reconcileTotals.dropOffPercent}%)
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[9px] text-slate-400 uppercase font-bold block">Akurasi Valid</span>
+                          <span className="text-sm font-black text-indigo-600 dark:text-indigo-400 font-mono">
+                            {Math.max(0, 100 - reconcileTotals.dropOffPercent)}%
+                          </span>
+                        </div>
+                      </div>
+                      <p className="text-[9.5px] text-slate-500 dark:text-slate-400 border-t border-amber-200/50 dark:border-amber-900/30 pt-1.5">
+                        Menghitung selisih calon pembeli yang mengeklik iklan di Meta tapi membatalkan kirim pesan ke WhatsApp.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Callout Box: Contoh Skenario Nyata Harian */}
+                  <div className="bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/50 p-4 rounded-xl flex items-start gap-3">
+                    <Info className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                    <div className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                      <p className="font-extrabold text-indigo-900 dark:text-indigo-300">
+                        Prinsip Cara Kerja Rekonsiliasi Real-Time:
+                      </p>
+                      <p className="mt-0.5">
+                        Contoh: Jika hari ini <strong>Tim Advertising</strong> mencatat <strong>10 Leads</strong> di dashboard Meta dengan budget Rp 450.000, namun <strong>Tim Sales</strong> mencatat hanya <strong>7 Real Leads</strong> yang masuk ke WhatsApp:
+                      </p>
+                      <ul className="list-disc list-inside mt-1.5 space-y-0.5 font-medium text-slate-600 dark:text-slate-400">
+                        <li>Sistem mendeteksi selisih <strong>-3 Leads (Drop-off 30%)</strong> karena calon prospek tidak jadi mengirim pesan di WhatsApp.</li>
+                        <li>Biaya per prospek riil yang sebenarnya (Real CPL) otomatis dihitung menjadi <strong>Rp 64.285 / lead riil</strong> (bukan Rp 45.000).</li>
+                        <li>Anda dapat mengklik tombol <strong>&quot;👁️ Rincian Leads Sales&quot;</strong> pada baris tabel di bawah untuk melihat nama dan nomor WhatsApp ke-7 konsumen tersebut.</li>
+                      </ul>
+                    </div>
+                  </div>
+
+                  {/* TABEL REKONSILIASI HARIAN / MINGGUAN / BULANAN */}
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
+                    <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-black uppercase text-slate-800 dark:text-slate-200 tracking-wider">
+                          Tabel Perbandingan Harian / Mingguan / Bulanan (Meta Ads vs Real Sales)
+                        </h4>
+                        <p className="text-[10px] text-slate-450 mt-0.5">
+                          Menyandingkan anggaran & leads dari iklan dengan penerimaan fisik pesan chat WhatsApp oleh tim sales.
+                        </p>
+                      </div>
+                      <span className="text-[10px] font-mono px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded text-slate-600 dark:text-slate-400 font-bold self-start sm:self-auto">
+                        Mode: {reconcilePeriod === "daily" ? "Harian" : reconcilePeriod === "weekly" ? "Mingguan" : "Bulanan"}
+                      </span>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] text-slate-400 font-bold uppercase tracking-widest bg-slate-50 dark:bg-slate-950/20">
+                            <th className="py-3 px-3.5">Periode / Tanggal</th>
+                            <th className="py-3 px-3.5 text-right">Spend Iklan</th>
+                            <th className="py-3 px-3.5 text-center bg-blue-50/50 dark:bg-blue-950/10">
+                              Input Advertising (Meta Ads)
+                            </th>
+                            <th className="py-3 px-3.5 text-center bg-emerald-50/50 dark:bg-emerald-950/10">
+                              Input & Masuk Sales (WA / CRM)
+                            </th>
+                            <th className="py-3 px-3.5 text-center">Selisih (Gap)</th>
+                            <th className="py-3 px-3.5 text-center">Drop-Off (%)</th>
+                            <th className="py-3 px-3.5 text-center">Status Validasi</th>
+                            <th className="py-3 px-3.5 text-center">Hasil Sales</th>
+                            <th className="py-3 px-3.5 text-center">Aksi Audit</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {reconciliationData.length === 0 ? (
+                            <tr>
+                              <td colSpan={9} className="py-8 text-center text-slate-400 text-xs">
+                                Tidak ada rekaman data iklan atau prospek untuk periode yang dicari. Silakan input laporan iklan di tab <strong>&quot;⚙️ Input & Atur KPI&quot;</strong>.
+                              </td>
+                            </tr>
+                          ) : (
+                            reconciliationData.map((row) => {
+                              const isToday = row.periodKey === new Date().toISOString().split("T")[0];
+                              return (
+                                <tr 
+                                  key={row.periodKey} 
+                                  className={`hover:bg-slate-50/80 dark:hover:bg-slate-850/40 transition-colors ${
+                                    isToday ? "bg-indigo-50/20 dark:bg-indigo-950/10 font-medium" : ""
+                                  }`}
+                                >
+                                  {/* Tanggal */}
+                                  <td className="py-3 px-3.5 font-bold text-slate-900 dark:text-slate-100">
+                                    <div className="flex items-center gap-1.5">
+                                      <span>{row.displayLabel}</span>
+                                      {isToday && (
+                                        <span className="px-1.5 py-0.2 bg-blue-600 text-white text-[8px] font-black uppercase rounded">
+                                          Hari Ini
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-[9px] text-slate-400 font-mono block mt-0.5">
+                                      {row.periodKey}
+                                    </span>
+                                  </td>
+
+                                  {/* Spend */}
+                                  <td className="py-3 px-3.5 text-right font-mono font-bold text-slate-800 dark:text-slate-200">
+                                    {row.metaSpend > 0 ? `Rp ${row.metaSpend.toLocaleString("id-ID")}` : "-"}
+                                  </td>
+
+                                  {/* Tim Advertising (Meta Ads) */}
+                                  <td className="py-3 px-3.5 text-center bg-blue-50/30 dark:bg-blue-950/5">
+                                    <div className="font-mono font-black text-blue-600 dark:text-blue-400 text-sm">
+                                      {row.metaLeads} <span className="text-[10px] font-normal text-slate-500">leads</span>
+                                    </div>
+                                    <div className="text-[9px] text-slate-400 font-mono mt-0.5">
+                                      {row.metaCpl > 0 ? `CPL: Rp ${row.metaCpl.toLocaleString("id-ID")}` : "CPL: -"}
+                                    </div>
+                                  </td>
+
+                                  {/* Tim Sales (WA & CRM) */}
+                                  <td className="py-3 px-3.5 text-center bg-emerald-50/30 dark:bg-emerald-950/5">
+                                    <div className="font-mono font-black text-emerald-600 dark:text-emerald-400 text-sm">
+                                      {row.salesCount} <span className="text-[10px] font-normal text-slate-500">leads</span>
+                                    </div>
+                                    <div className="text-[9px] text-slate-400 font-mono mt-0.5">
+                                      {row.realCpl > 0 ? `Real CPL: Rp ${row.realCpl.toLocaleString("id-ID")}` : "Real CPL: -"}
+                                    </div>
+                                  </td>
+
+                                  {/* Selisih */}
+                                  <td className="py-3 px-3.5 text-center font-mono">
+                                    <span className={`px-2 py-0.5 rounded text-xs font-black ${
+                                      row.selisih === 0
+                                        ? "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                                        : row.selisih < 0
+                                        ? "bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400"
+                                        : "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400"
+                                    }`}>
+                                      {row.selisih > 0 ? `+${row.selisih}` : row.selisih}
+                                    </span>
+                                  </td>
+
+                                  {/* Drop-off % */}
+                                  <td className="py-3 px-3.5 text-center font-mono">
+                                    <span className={`text-xs font-black ${
+                                      row.dropOffRate <= 15
+                                        ? "text-emerald-600"
+                                        : row.dropOffRate <= 30
+                                        ? "text-amber-600"
+                                        : "text-rose-600"
+                                    }`}>
+                                      {row.dropOffRate}%
+                                    </span>
+                                    <span className="text-[8.5px] text-slate-400 block mt-0.5">
+                                      {row.dropOff} drop
+                                    </span>
+                                  </td>
+
+                                  {/* Status Validasi */}
+                                  <td className="py-3 px-3.5 text-center">
+                                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                      row.dropOffRate <= 15
+                                        ? "bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300"
+                                        : row.dropOffRate <= 30
+                                        ? "bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300"
+                                        : "bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300"
+                                    }`}>
+                                      {row.dropOffRate <= 15 ? "🟢 Normal" : row.dropOffRate <= 30 ? "🟡 Wajar" : "🔴 Cek Link"}
+                                    </span>
+                                    <div className="text-[8.5px] text-slate-400 font-mono mt-0.5">
+                                      {row.akurasi}% Valid
+                                    </div>
+                                  </td>
+
+                                  {/* Hasil Lapangan Sales */}
+                                  <td className="py-3 px-3.5 text-center text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                                    <div>{row.surveyCount} Survei</div>
+                                    <div className="text-emerald-600 dark:text-emerald-400 font-bold">{row.closingCount} Closing</div>
+                                  </td>
+
+                                  {/* Aksi Audit Drill-Down */}
+                                  <td className="py-3 px-3.5 text-center">
+                                    {row.salesCount > 0 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => setDrillDownModal({
+                                          isOpen: true,
+                                          title: `Prospek Riil Sales: ${row.displayLabel}`,
+                                          subtitle: `Menampilkan ${row.salesLeads.length} calon konsumen yang masuk ke WhatsApp atau dicatat tim sales`,
+                                          metricType: "leads",
+                                          leadsList: row.salesLeads
+                                        })}
+                                        className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 font-black rounded-lg text-[10px] transition-all cursor-pointer flex items-center justify-center gap-1 mx-auto"
+                                      >
+                                        <Eye className="w-3 h-3" />
+                                        <span>Lihat ({row.salesCount})</span>
+                                      </button>
+                                    ) : (
+                                      <span className="text-[10px] text-slate-400 italic">Belum ada</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                </div>
+              )}
 
               {/* PILL 1: REAL METRICS LIST & KPI EVALUATION CARDS */}
               {adSubTab === "riil-ads" && (
