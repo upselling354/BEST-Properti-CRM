@@ -225,6 +225,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [reconcilePeriod, setReconcilePeriod] = useState<"daily" | "weekly" | "monthly">("daily");
   const [reconcileOnlyMeta, setReconcileOnlyMeta] = useState<boolean>(true);
   const [reconcileSearchDate, setReconcileSearchDate] = useState<string>("");
+  const [reconcileStartDate, setReconcileStartDate] = useState<string>("2026-10-01");
+  const [reconcileEndDate, setReconcileEndDate] = useState<string>("2026-10-14");
   
   // Interactive ROI & What-If Analyzer local states
   const [calcSpend, setCalcSpend] = useState<number>(15000000); // Rp 15,000,000 default spend
@@ -773,12 +775,56 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       if (reconcilePeriod === "weekly") {
         return `Minggu Mulai ${key}`;
       }
+      try {
+        const [y, m, d] = key.split("-");
+        if (y && m && d) {
+          const monthNames = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+          const mIdx = parseInt(m, 10) - 1;
+          return `${parseInt(d, 10)} ${monthNames[mIdx] || m} ${y}`;
+        }
+      } catch (e) {
+        // fallback
+      }
       return key;
     };
+
+    // Pre-fill daily slots if date range is chosen in Daily mode
+    if (reconcilePeriod === "daily" && reconcileStartDate && reconcileEndDate) {
+      try {
+        const start = new Date(reconcileStartDate + "T00:00:00");
+        const end = new Date(reconcileEndDate + "T00:00:00");
+        if (end >= start) {
+          const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 3600 * 24));
+          if (diffDays <= 90) {
+            const cur = new Date(start);
+            while (cur <= end) {
+              const y = cur.getFullYear();
+              const m = String(cur.getMonth() + 1).padStart(2, "0");
+              const d = String(cur.getDate()).padStart(2, "0");
+              const dKey = `${y}-${m}-${d}`;
+              periodMap[dKey] = {
+                periodKey: dKey,
+                displayLabel: getDisplayLabel(dKey),
+                metaSpend: 0,
+                metaLeads: 0,
+                metaClicks: 0,
+                metaImpressions: 0,
+                salesLeads: []
+              };
+              cur.setDate(cur.getDate() + 1);
+            }
+          }
+        }
+      } catch (err) {
+        console.error("Error prefilling date range:", err);
+      }
+    }
 
     // 1. Process adMetrics (inputted by Advertising)
     (adMetrics || []).forEach(m => {
       if (!m.date) return;
+      if (reconcileStartDate && m.date < reconcileStartDate) return;
+      if (reconcileEndDate && m.date > reconcileEndDate) return;
       const key = formatPeriodKey(m.date);
       if (!periodMap[key]) {
         periodMap[key] = {
@@ -801,6 +847,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     (filteredLeads || []).forEach(l => {
       const leadDate = l.createdAt ? l.createdAt.split("T")[0] : "";
       if (!leadDate) return;
+      if (reconcileStartDate && leadDate < reconcileStartDate) return;
+      if (reconcileEndDate && leadDate > reconcileEndDate) return;
       if (reconcileOnlyMeta && !isMetaAdsSource(l.sumberLeads)) {
         return;
       }
@@ -854,7 +902,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
     // Sort descending by periodKey
     return filtered.sort((a, b) => b.periodKey.localeCompare(a.periodKey));
-  }, [adMetrics, filteredLeads, reconcilePeriod, reconcileOnlyMeta, reconcileSearchDate]);
+  }, [adMetrics, filteredLeads, reconcilePeriod, reconcileOnlyMeta, reconcileSearchDate, reconcileStartDate, reconcileEndDate]);
 
   const reconcileTotals = useMemo(() => {
     const totalSpend = reconciliationData.reduce((sum, r) => sum + r.metaSpend, 0);
@@ -2038,90 +2086,223 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     </div>
 
                     {/* Filter Controls Row */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-3 items-center">
-                      {/* Pilihan Periode */}
-                      <div className="space-y-1">
-                        <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Mode Tampilan Periode</label>
-                        <div className="flex bg-slate-100 dark:bg-slate-950 p-0.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-bold">
-                          <button
-                            type="button"
-                            onClick={() => setReconcilePeriod("daily")}
-                            className={`flex-1 py-1 rounded-md text-center transition-all cursor-pointer ${
-                              reconcilePeriod === "daily"
-                                ? "bg-white dark:bg-slate-850 text-indigo-600 dark:text-indigo-400 shadow-xs"
-                                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                            }`}
-                          >
-                            📅 Harian
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setReconcilePeriod("weekly")}
-                            className={`flex-1 py-1 rounded-md text-center transition-all cursor-pointer ${
-                              reconcilePeriod === "weekly"
-                                ? "bg-white dark:bg-slate-850 text-indigo-600 dark:text-indigo-400 shadow-xs"
-                                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                            }`}
-                          >
-                            📆 Mingguan
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setReconcilePeriod("monthly")}
-                            className={`flex-1 py-1 rounded-md text-center transition-all cursor-pointer ${
-                              reconcilePeriod === "monthly"
-                                ? "bg-white dark:bg-slate-850 text-indigo-600 dark:text-indigo-400 shadow-xs"
-                                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                            }`}
-                          >
-                            🗓️ Bulanan
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Filter Sumber Prospek Sales */}
-                      <div className="space-y-1">
-                        <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Filter Sumber Prospek Sales</label>
-                        <div className="flex items-center gap-2 h-8 px-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                          <input
-                            type="checkbox"
-                            id="reconcileOnlyMetaCheck"
-                            checked={reconcileOnlyMeta}
-                            onChange={(e) => setReconcileOnlyMeta(e.target.checked)}
-                            className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                          />
-                          <label htmlFor="reconcileOnlyMetaCheck" className="text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
-                            Hanya Sumber Iklan Meta (FB/IG/WA)
-                          </label>
-                        </div>
-                      </div>
-
-                      {/* Pencarian Tanggal / Periode */}
-                      <div className="space-y-1">
-                        <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Cari Tanggal / Periode</label>
-                        <div className="relative">
-                          <input
-                            type="text"
-                            placeholder="Contoh: 2026-06 atau Juni..."
-                            value={reconcileSearchDate}
-                            onChange={(e) => setReconcileSearchDate(e.target.value)}
-                            className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-indigo-500"
-                          />
-                          {reconcileSearchDate && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                        {/* 1. Mode Tampilan Periode */}
+                        <div className="lg:col-span-3 space-y-1">
+                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Mode Tampilan</label>
+                          <div className="flex bg-slate-100 dark:bg-slate-950 p-0.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-bold">
                             <button
                               type="button"
-                              onClick={() => setReconcileSearchDate("")}
-                              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                              onClick={() => setReconcilePeriod("daily")}
+                              className={`flex-1 py-1 rounded-md text-center transition-all cursor-pointer ${
+                                reconcilePeriod === "daily"
+                                  ? "bg-white dark:bg-slate-850 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                              }`}
                             >
-                              ✕
+                              📅 Harian
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => setReconcilePeriod("weekly")}
+                              className={`flex-1 py-1 rounded-md text-center transition-all cursor-pointer ${
+                                reconcilePeriod === "weekly"
+                                  ? "bg-white dark:bg-slate-850 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                              }`}
+                            >
+                              📆 Mingguan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReconcilePeriod("monthly")}
+                              className={`flex-1 py-1 rounded-md text-center transition-all cursor-pointer ${
+                                reconcilePeriod === "monthly"
+                                  ? "bg-white dark:bg-slate-850 text-indigo-600 dark:text-indigo-400 shadow-xs"
+                                  : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                              }`}
+                            >
+                              🗓️ Bulanan
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* 2. Rentang Tanggal (Date Range Picker) */}
+                        <div className="lg:col-span-5 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">
+                              📅 Rentang Tanggal (Date Range)
+                            </label>
+                            {(reconcileStartDate || reconcileEndDate) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReconcileStartDate("");
+                                  setReconcileEndDate("");
+                                }}
+                                className="text-[9px] font-bold text-rose-500 hover:text-rose-600 cursor-pointer"
+                              >
+                                ✕ Reset Rentang
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <div className="flex-1">
+                              <input
+                                type="date"
+                                value={reconcileStartDate}
+                                onChange={(e) => setReconcileStartDate(e.target.value)}
+                                className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                              />
+                            </div>
+                            <span className="text-slate-400 text-xs font-bold">s/d</span>
+                            <div className="flex-1">
+                              <input
+                                type="date"
+                                value={reconcileEndDate}
+                                onChange={(e) => setReconcileEndDate(e.target.value)}
+                                className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 3. Filter Sumber Meta */}
+                        <div className="lg:col-span-2 space-y-1">
+                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Sumber Prospek</label>
+                          <div className="flex items-center gap-2 h-8 px-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+                            <input
+                              type="checkbox"
+                              id="reconcileOnlyMetaCheck"
+                              checked={reconcileOnlyMeta}
+                              onChange={(e) => setReconcileOnlyMeta(e.target.checked)}
+                              className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                            />
+                            <label htmlFor="reconcileOnlyMetaCheck" className="text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none truncate">
+                              Hanya Meta Ads
+                            </label>
+                          </div>
+                        </div>
+
+                        {/* 4. Pencarian Tanggal / Teks */}
+                        <div className="lg:col-span-2 space-y-1">
+                          <label className="text-[9px] text-slate-400 uppercase font-black tracking-wider block">Cari Tanggal / Teks</label>
+                          <div className="relative">
+                            <input
+                              type="text"
+                              placeholder="Cari..."
+                              value={reconcileSearchDate}
+                              onChange={(e) => setReconcileSearchDate(e.target.value)}
+                              className="w-full px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-bold text-slate-700 dark:text-slate-300 focus:ring-1 focus:ring-indigo-500"
+                            />
+                            {reconcileSearchDate && (
+                              <button
+                                type="button"
+                                onClick={() => setReconcileSearchDate("")}
+                                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
 
-                      {/* Info Filter Aktif */}
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950/60 p-2 rounded-lg border border-slate-200/50 dark:border-slate-800/50">
-                        <span className="font-bold text-indigo-600 dark:text-indigo-400">Total Baris:</span> {reconciliationData.length} Periode Data Terpantau
+                      {/* Baris Quick Preset Buttons untuk Rentang Tanggal */}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-850">
+                        <span className="text-[10px] font-bold text-slate-400 mr-1">Preset Rentang:</span>
+                        
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReconcileStartDate("2026-10-01");
+                            setReconcileEndDate("2026-10-14");
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                            reconcileStartDate === "2026-10-01" && reconcileEndDate === "2026-10-14"
+                              ? "bg-indigo-600 text-white shadow-xs"
+                              : "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 border border-indigo-200/60 dark:border-indigo-800/40"
+                          }`}
+                        >
+                          <span>🎯 1 - 14 Okt 2026</span>
+                          {reconcileStartDate === "2026-10-01" && reconcileEndDate === "2026-10-14" && <span className="text-[9px]">✓</span>}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReconcileStartDate("2026-10-14");
+                            setReconcileEndDate("2026-10-14");
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                            reconcileStartDate === "2026-10-14" && reconcileEndDate === "2026-10-14"
+                              ? "bg-indigo-600 text-white shadow-xs"
+                              : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                          }`}
+                        >
+                          Hari Ini (14 Okt)
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReconcileStartDate("2026-10-08");
+                            setReconcileEndDate("2026-10-14");
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                            reconcileStartDate === "2026-10-08" && reconcileEndDate === "2026-10-14"
+                              ? "bg-indigo-600 text-white shadow-xs"
+                              : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                          }`}
+                        >
+                          7 Hari Terakhir
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReconcileStartDate("2026-10-01");
+                            setReconcileEndDate("2026-10-31");
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                            reconcileStartDate === "2026-10-01" && reconcileEndDate === "2026-10-31"
+                              ? "bg-indigo-600 text-white shadow-xs"
+                              : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                          }`}
+                        >
+                          Bulan Oktober 2026
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReconcileStartDate("");
+                            setReconcileEndDate("");
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                            !reconcileStartDate && !reconcileEndDate
+                              ? "bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 shadow-xs"
+                              : "bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                          }`}
+                        >
+                          Semua Tanggal
+                        </button>
+
+                        {/* Status rentang aktif */}
+                        <div className="ml-auto text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 font-medium">
+                          <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                            {reconcileStartDate && reconcileEndDate 
+                              ? `Rentang: ${reconcileStartDate} s/d ${reconcileEndDate}`
+                              : reconcileStartDate 
+                              ? `Mulai: ${reconcileStartDate}` 
+                              : reconcileEndDate 
+                              ? `Sampai: ${reconcileEndDate}` 
+                              : "Semua Tanggal"}
+                          </span>
+                          <span>•</span>
+                          <span>{reconciliationData.length} baris data</span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2259,9 +2440,14 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                           Menyandingkan anggaran & leads dari iklan dengan penerimaan fisik pesan chat WhatsApp oleh tim sales.
                         </p>
                       </div>
-                      <span className="text-[10px] font-mono px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded text-slate-600 dark:text-slate-400 font-bold self-start sm:self-auto">
-                        Mode: {reconcilePeriod === "daily" ? "Harian" : reconcilePeriod === "weekly" ? "Mingguan" : "Bulanan"}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5 self-start sm:self-auto">
+                        <span className="text-[10px] font-mono px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/50 rounded text-indigo-700 dark:text-indigo-300 font-bold border border-indigo-200/50 dark:border-indigo-800/50">
+                          {reconcileStartDate && reconcileEndDate ? `📅 ${reconcileStartDate} s/d ${reconcileEndDate}` : reconcileStartDate ? `📅 Mulai ${reconcileStartDate}` : reconcileEndDate ? `📅 Sampai ${reconcileEndDate}` : '📅 Semua Tanggal'}
+                        </span>
+                        <span className="text-[10px] font-mono px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded text-slate-600 dark:text-slate-400 font-bold">
+                          Mode: {reconcilePeriod === "daily" ? "Harian" : reconcilePeriod === "weekly" ? "Mingguan" : "Bulanan"}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="overflow-x-auto">

@@ -156,10 +156,456 @@ const cleanUndefined = (obj: any): any => {
   return newObj;
 };
 
+const octoberSeedLeadsRaw = [
+  // 14 Okt 2026 (7 leads real WA vs 10 leads Meta Ads)
+  {
+    id: "lead-oct-14-1",
+    nama: "Aditya Pratama",
+    nomorWa: "081298711001",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Cluster Jasmine",
+    status: "Warm Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 2,
+    catatan: "WA masuk dari iklan Meta jam 09:15. Tanya simulasi cicilan KPR syariah.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-14T09:15:00.000Z",
+    updatedAt: "2026-10-14T10:00:00.000Z",
+    inputtedBySales: false
+  },
+  {
+    id: "lead-oct-14-2",
+    nama: "Ibu Ratna Sari",
+    nomorWa: "081387654321",
+    sumberLeads: "Meta Ads (Instagram)",
+    namaProyek: "Cluster Jasmine",
+    status: "Survey",
+    kategoriLeads: "Database Baru",
+    followUpStage: 3,
+    catatan: "Tertarik rumah tipe 45/90. Janji survey lokasi akhir pekan ini.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-14T10:30:00.000Z",
+    updatedAt: "2026-10-14T11:00:00.000Z",
+    inputtedBySales: false
+  },
+  {
+    id: "lead-oct-14-3",
+    nama: "Bapak Hendra Gunawan",
+    nomorWa: "082199887711",
+    sumberLeads: "Meta Ads (Facebook)",
+    namaProyek: "Cluster Jasmine",
+    status: "Warm Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 2,
+    catatan: "Minta kirimkan brosur lengkap dan denah lokasi.",
+    assignedSalesId: "user-3",
+    assignedSalesName: "Sheli Clarissa",
+    createdAt: "2026-10-14T11:45:00.000Z",
+    updatedAt: "2026-10-14T12:00:00.000Z",
+    inputtedBySales: false
+  },
+  {
+    id: "lead-oct-14-4",
+    nama: "Ibu Maya Anggraini",
+    nomorWa: "085611223344",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Cluster Jasmine",
+    status: "Survey",
+    kategoriLeads: "Database Baru",
+    followUpStage: 3,
+    catatan: "Sudah dihubungi sales, konfirmasi mau lihat show unit tipe mezzanine.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-14T13:20:00.000Z",
+    updatedAt: "2026-10-14T14:00:00.000Z",
+    inputtedBySales: false
+  },
+  {
+    id: "lead-oct-14-5",
+    nama: "Bapak Budi Santoso",
+    nomorWa: "081234567890",
+    sumberLeads: "Meta Ads (Facebook)",
+    namaProyek: "Cluster Jasmine",
+    status: "Hot Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 4,
+    catatan: "Budget cocok, siap booking bila skema pembayaran bertahap disetujui.",
+    assignedSalesId: "user-3",
+    assignedSalesName: "Sheli Clarissa",
+    createdAt: "2026-10-14T14:10:00.000Z",
+    updatedAt: "2026-10-14T15:00:00.000Z",
+    inputtedBySales: false
+  },
+  {
+    id: "lead-oct-14-6",
+    nama: "Hj. Siti Fatimah",
+    nomorWa: "087788990011",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Cluster Jasmine",
+    status: "Booking",
+    kategoriLeads: "Database Baru",
+    followUpStage: 5,
+    catatan: "Transfer booking fee tanda jadi unit C-04 via transfer bank.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-14T15:40:00.000Z",
+    updatedAt: "2026-10-14T16:00:00.000Z",
+    inputtedBySales: false
+  },
+  {
+    id: "lead-oct-14-7",
+    nama: "Dimas Wahyu",
+    nomorWa: "081390112233",
+    sumberLeads: "Meta Ads (Instagram)",
+    namaProyek: "Cluster Jasmine",
+    status: "Closing",
+    kategoriLeads: "Database Baru",
+    followUpStage: 6,
+    catatan: "Akad jual beli unit B-02, DP 20% lunas.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-14T16:15:00.000Z",
+    updatedAt: "2026-10-14T17:00:00.000Z",
+    inputtedBySales: false
+  },
+  // 13 Okt 2026 (6 leads)
+  {
+    id: "lead-oct-13-1",
+    nama: "Rizky Ramadhan",
+    nomorWa: "081299112201",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Cluster Jasmine",
+    status: "Survey",
+    kategoriLeads: "Database Baru",
+    followUpStage: 3,
+    catatan: "Datang survey didampingi istri.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-13T09:30:00.000Z",
+    updatedAt: "2026-10-13T10:00:00.000Z"
+  },
+  {
+    id: "lead-oct-13-2",
+    nama: "Eka Putri",
+    nomorWa: "081399112202",
+    sumberLeads: "Meta Ads (Instagram)",
+    namaProyek: "Cluster Jasmine",
+    status: "Warm Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 2,
+    catatan: "Tanya promo DP 0%.",
+    assignedSalesId: "user-3",
+    assignedSalesName: "Sheli Clarissa",
+    createdAt: "2026-10-13T11:00:00.000Z",
+    updatedAt: "2026-10-13T11:30:00.000Z"
+  },
+  {
+    id: "lead-oct-13-3",
+    nama: "Bambang Irawan",
+    nomorWa: "082199112203",
+    sumberLeads: "Meta Ads (Facebook)",
+    namaProyek: "Cluster Jasmine",
+    status: "Hot Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 4,
+    catatan: "Bandingkan tipe 36 dan tipe 45.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-13T13:45:00.000Z",
+    updatedAt: "2026-10-13T14:00:00.000Z"
+  },
+  {
+    id: "lead-oct-13-4",
+    nama: "Nadia Utami",
+    nomorWa: "085699112204",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Cluster Jasmine",
+    status: "Survey",
+    kategoriLeads: "Database Baru",
+    followUpStage: 3,
+    catatan: "Survey lokasi sukses.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-13T14:30:00.000Z",
+    updatedAt: "2026-10-13T15:00:00.000Z"
+  },
+  {
+    id: "lead-oct-13-5",
+    nama: "Fajar Nugraha",
+    nomorWa: "087799112205",
+    sumberLeads: "Meta Ads (Instagram)",
+    namaProyek: "Cluster Jasmine",
+    status: "Warm Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 2,
+    catatan: "Minta kalkulasi KPR tenor 15 tahun.",
+    assignedSalesId: "user-3",
+    assignedSalesName: "Sheli Clarissa",
+    createdAt: "2026-10-13T15:20:00.000Z",
+    updatedAt: "2026-10-13T16:00:00.000Z"
+  },
+  {
+    id: "lead-oct-13-6",
+    nama: "Wawan Setiawan",
+    nomorWa: "081399112206",
+    sumberLeads: "Meta Ads (Facebook)",
+    namaProyek: "Cluster Jasmine",
+    status: "Booking",
+    kategoriLeads: "Database Baru",
+    followUpStage: 5,
+    catatan: "Pilih kavling pojok A-01, bayar UTJ.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-13T16:40:00.000Z",
+    updatedAt: "2026-10-13T17:00:00.000Z"
+  },
+  // 12 Okt 2026 (9 leads)
+  {
+    id: "lead-oct-12-1",
+    nama: "Anisa Fitri",
+    nomorWa: "081288112201",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Survey",
+    kategoriLeads: "Database Baru",
+    followUpStage: 3,
+    catatan: "Survey lokasi Puri Harmoni.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-12T09:00:00.000Z",
+    updatedAt: "2026-10-12T10:00:00.000Z"
+  },
+  {
+    id: "lead-oct-12-2",
+    nama: "Budi Harsono",
+    nomorWa: "081388112202",
+    sumberLeads: "Meta Ads (Instagram)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Hot Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 4,
+    catatan: "Cek legalitas SHM dan IMB.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-12T10:15:00.000Z",
+    updatedAt: "2026-10-12T11:00:00.000Z"
+  },
+  {
+    id: "lead-oct-12-3",
+    nama: "Citra Kirana",
+    nomorWa: "082188112203",
+    sumberLeads: "Meta Ads (Facebook)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Closing",
+    kategoriLeads: "Database Baru",
+    followUpStage: 6,
+    catatan: "Closing cash bertahap unit D-12.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-12T11:30:00.000Z",
+    updatedAt: "2026-10-12T12:00:00.000Z"
+  },
+  {
+    id: "lead-oct-12-4",
+    nama: "Deni Saputra",
+    nomorWa: "085688112204",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Warm Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 2,
+    catatan: "Tanya akses tol terdekat.",
+    assignedSalesId: "user-3",
+    assignedSalesName: "Sheli Clarissa",
+    createdAt: "2026-10-12T13:00:00.000Z",
+    updatedAt: "2026-10-12T13:30:00.000Z"
+  },
+  {
+    id: "lead-oct-12-5",
+    nama: "Erwin Syahputra",
+    nomorWa: "087788112205",
+    sumberLeads: "Meta Ads (Instagram)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Survey",
+    kategoriLeads: "Database Baru",
+    followUpStage: 3,
+    catatan: "Survey unit contoh.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-12T14:15:00.000Z",
+    updatedAt: "2026-10-12T15:00:00.000Z"
+  },
+  {
+    id: "lead-oct-12-6",
+    nama: "Fitri Handayani",
+    nomorWa: "081388112206",
+    sumberLeads: "Meta Ads (Facebook)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Warm Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 2,
+    catatan: "Follow up respon baik.",
+    assignedSalesId: "user-3",
+    assignedSalesName: "Sheli Clarissa",
+    createdAt: "2026-10-12T15:30:00.000Z",
+    updatedAt: "2026-10-12T16:00:00.000Z"
+  },
+  {
+    id: "lead-oct-12-7",
+    nama: "Gilang Permana",
+    nomorWa: "081288112207",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Hot Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 4,
+    catatan: "Sudah siapkan berkas KPR.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-12T16:00:00.000Z",
+    updatedAt: "2026-10-12T16:30:00.000Z"
+  },
+  {
+    id: "lead-oct-12-8",
+    nama: "Hesti Susilowati",
+    nomorWa: "082188112208",
+    sumberLeads: "Meta Ads (Instagram)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Warm Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 2,
+    catatan: "Tanya diskon biaya akad.",
+    assignedSalesId: "user-3",
+    assignedSalesName: "Sheli Clarissa",
+    createdAt: "2026-10-12T16:45:00.000Z",
+    updatedAt: "2026-10-12T17:00:00.000Z"
+  },
+  {
+    id: "lead-oct-12-9",
+    nama: "Iqbal Maulana",
+    nomorWa: "085688112209",
+    sumberLeads: "Meta Ads (Facebook)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Booking",
+    kategoriLeads: "Database Baru",
+    followUpStage: 5,
+    catatan: "Booking unit E-05.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-12T17:15:00.000Z",
+    updatedAt: "2026-10-12T17:45:00.000Z"
+  },
+  // Sample leads for 10 Okt, 8 Okt, 5 Okt, 2 Okt, 1 Okt
+  {
+    id: "lead-oct-10-1",
+    nama: "Joko Widodo S.",
+    nomorWa: "081277112201",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Cluster Jasmine",
+    status: "Survey",
+    kategoriLeads: "Database Baru",
+    followUpStage: 3,
+    catatan: "Survey lokasi Cluster Jasmine.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-10T10:00:00.000Z",
+    updatedAt: "2026-10-10T11:00:00.000Z"
+  },
+  {
+    id: "lead-oct-10-2",
+    nama: "Kartika Sari",
+    nomorWa: "081377112202",
+    sumberLeads: "Meta Ads (Instagram)",
+    namaProyek: "Cluster Jasmine",
+    status: "Closing",
+    kategoriLeads: "Database Baru",
+    followUpStage: 6,
+    catatan: "Closing unit A-09.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-10T14:00:00.000Z",
+    updatedAt: "2026-10-10T15:00:00.000Z"
+  },
+  {
+    id: "lead-oct-08-1",
+    nama: "Lukman Hakim",
+    nomorWa: "082166112201",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Survey",
+    kategoriLeads: "Database Baru",
+    followUpStage: 3,
+    catatan: "Survey show unit.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-08T11:00:00.000Z",
+    updatedAt: "2026-10-08T12:00:00.000Z"
+  },
+  {
+    id: "lead-oct-05-1",
+    nama: "Mega Utami",
+    nomorWa: "085655112201",
+    sumberLeads: "Meta Ads (Facebook)",
+    namaProyek: "Cluster Jasmine",
+    status: "Booking",
+    kategoriLeads: "Database Baru",
+    followUpStage: 5,
+    catatan: "Booking fee unit F-01.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-05T13:00:00.000Z",
+    updatedAt: "2026-10-05T14:00:00.000Z"
+  },
+  {
+    id: "lead-oct-01-1",
+    nama: "Nugroho Santika",
+    nomorWa: "081244112201",
+    sumberLeads: "Meta Ads (WhatsApp Lead)",
+    namaProyek: "Puri Harmoni 3",
+    status: "Closing",
+    kategoriLeads: "Database Baru",
+    followUpStage: 6,
+    catatan: "Closing KPR BSI unit B-07.",
+    assignedSalesId: "user-2",
+    assignedSalesName: "Adit Nugroho",
+    createdAt: "2026-10-01T15:00:00.000Z",
+  }
+];
+
+const octoberSeedLeads: Lead[] = octoberSeedLeadsRaw.map((l) => ({
+  pekerjaan: "Wiraswasta / Karyawan",
+  domisili: "Jakarta & Sekitarnya",
+  typeMinat: "Tipe 45 / Cluster",
+  pembayaran: "KPR" as const,
+  kategoriLeads: "Database Baru" as const,
+  followUpStage: 2,
+  catatan: "Prospek masuk via Meta Ads WhatsApp",
+  assignedSalesId: "user-2",
+  assignedSalesName: "Adit Nugroho",
+  followUpHistory: [],
+  ...l
+})) as Lead[];
+
 export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [leads, setLeads] = useState<Lead[]>(() => {
     const saved = localStorage.getItem("best_crm_leads");
-    return saved ? JSON.parse(saved) : initialLeads;
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const hasOctober = parsed.some((l: Lead) => l.createdAt && l.createdAt.startsWith("2026-10"));
+          if (!hasOctober) {
+            return [...octoberSeedLeads, ...parsed];
+          }
+          return parsed;
+        }
+      } catch (e) {
+        console.error("Error parsing saved leads:", e);
+      }
+    }
+    return [...octoberSeedLeads, ...initialLeads];
   });
 
   const [activities, setActivities] = useState<DailyActivity[]>(() => {
@@ -1522,8 +1968,273 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [adMetrics, setAdMetrics] = useState<AdMetric[]>(() => {
     const saved = localStorage.getItem("best_crm_ad_metrics");
-    if (saved) return JSON.parse(saved);
-    return [
+    const defaultOctMetricsRaw = [
+      {
+        id: "ad-oct-14",
+        date: "2026-10-14",
+        platform: "Meta Ads",
+        spend: 450000,
+        impressions: 16500,
+        clicks: 340,
+        leads: 10,
+        ctr: 2.06,
+        cpc: 1323,
+        cpl: 45000,
+        cpm: 27272,
+        campaignName: "Promo Rumah Syariah Cluster Jasmine",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-14T08:00:00.000Z",
+        updatedAt: "2026-10-14T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-13",
+        date: "2026-10-13",
+        platform: "Meta Ads",
+        spend: 400000,
+        impressions: 14200,
+        clicks: 310,
+        leads: 8,
+        ctr: 2.18,
+        cpc: 1290,
+        cpl: 50000,
+        cpm: 28169,
+        campaignName: "Promo Rumah Syariah Cluster Jasmine",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-13T08:00:00.000Z",
+        updatedAt: "2026-10-13T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-12",
+        date: "2026-10-12",
+        platform: "Meta Ads",
+        spend: 500000,
+        impressions: 18000,
+        clicks: 380,
+        leads: 12,
+        ctr: 2.11,
+        cpc: 1315,
+        cpl: 41666,
+        cpm: 27777,
+        campaignName: "Promo DP 0% Puri Harmoni",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-12T08:00:00.000Z",
+        updatedAt: "2026-10-12T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-11",
+        date: "2026-10-11",
+        platform: "Meta Ads",
+        spend: 450000,
+        impressions: 15000,
+        clicks: 320,
+        leads: 9,
+        ctr: 2.13,
+        cpc: 1406,
+        cpl: 50000,
+        cpm: 30000,
+        campaignName: "Promo Rumah Syariah Cluster Jasmine",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-11T08:00:00.000Z",
+        updatedAt: "2026-10-11T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-10",
+        date: "2026-10-10",
+        platform: "Meta Ads",
+        spend: 450000,
+        impressions: 15500,
+        clicks: 330,
+        leads: 11,
+        ctr: 2.12,
+        cpc: 1363,
+        cpl: 40909,
+        cpm: 29032,
+        campaignName: "Promo DP 0% Puri Harmoni",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-10T08:00:00.000Z",
+        updatedAt: "2026-10-10T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-09",
+        date: "2026-10-09",
+        platform: "Meta Ads",
+        spend: 380000,
+        impressions: 13500,
+        clicks: 290,
+        leads: 8,
+        ctr: 2.15,
+        cpc: 1310,
+        cpl: 47500,
+        cpm: 28148,
+        campaignName: "Promo Rumah Syariah Cluster Jasmine",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-09T08:00:00.000Z",
+        updatedAt: "2026-10-09T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-08",
+        date: "2026-10-08",
+        platform: "Meta Ads",
+        spend: 350000,
+        impressions: 12000,
+        clicks: 280,
+        leads: 7,
+        ctr: 2.33,
+        cpc: 1250,
+        cpl: 50000,
+        cpm: 29166,
+        campaignName: "Promo DP 0% Puri Harmoni",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-08T08:00:00.000Z",
+        updatedAt: "2026-10-08T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-07",
+        date: "2026-10-07",
+        platform: "Meta Ads",
+        spend: 400000,
+        impressions: 14000,
+        clicks: 300,
+        leads: 9,
+        ctr: 2.14,
+        cpc: 1333,
+        cpl: 44444,
+        cpm: 28571,
+        campaignName: "Promo Rumah Syariah Cluster Jasmine",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-07T08:00:00.000Z",
+        updatedAt: "2026-10-07T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-06",
+        date: "2026-10-06",
+        platform: "Meta Ads",
+        spend: 420000,
+        impressions: 14500,
+        clicks: 315,
+        leads: 10,
+        ctr: 2.17,
+        cpc: 1333,
+        cpl: 42000,
+        cpm: 28965,
+        campaignName: "Promo DP 0% Puri Harmoni",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-06T08:00:00.000Z",
+        updatedAt: "2026-10-06T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-05",
+        date: "2026-10-05",
+        platform: "Meta Ads",
+        spend: 400000,
+        impressions: 13800,
+        clicks: 295,
+        leads: 9,
+        ctr: 2.13,
+        cpc: 1355,
+        cpl: 44444,
+        cpm: 28985,
+        campaignName: "Promo Rumah Syariah Cluster Jasmine",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-05T08:00:00.000Z",
+        updatedAt: "2026-10-05T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-04",
+        date: "2026-10-04",
+        platform: "Meta Ads",
+        spend: 350000,
+        impressions: 12000,
+        clicks: 260,
+        leads: 7,
+        ctr: 2.16,
+        cpc: 1346,
+        cpl: 50000,
+        cpm: 29166,
+        campaignName: "Promo Rumah Syariah Cluster Jasmine",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-04T08:00:00.000Z",
+        updatedAt: "2026-10-04T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-03",
+        date: "2026-10-03",
+        platform: "Meta Ads",
+        spend: 320000,
+        impressions: 11500,
+        clicks: 250,
+        leads: 6,
+        ctr: 2.17,
+        cpc: 1280,
+        cpl: 53333,
+        cpm: 27826,
+        campaignName: "Promo DP 0% Puri Harmoni",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-03T08:00:00.000Z",
+        updatedAt: "2026-10-03T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-02",
+        date: "2026-10-02",
+        platform: "Meta Ads",
+        spend: 300000,
+        impressions: 11000,
+        clicks: 240,
+        leads: 6,
+        ctr: 2.18,
+        cpc: 1250,
+        cpl: 50000,
+        cpm: 27272,
+        campaignName: "Promo Rumah Syariah Cluster Jasmine",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-02T08:00:00.000Z",
+        updatedAt: "2026-10-02T08:00:00.000Z"
+      },
+      {
+        id: "ad-oct-01",
+        date: "2026-10-01",
+        platform: "Meta Ads",
+        spend: 350000,
+        impressions: 12500,
+        clicks: 270,
+        leads: 8,
+        ctr: 2.16,
+        cpc: 1296,
+        cpl: 43750,
+        cpm: 28000,
+        campaignName: "Promo DP 0% Puri Harmoni",
+        adAccount: "Akun Ads Utama (PT BEST)",
+        inputtedById: "user-1",
+        inputtedByName: "Tim Advertising",
+        createdAt: "2026-10-01T08:00:00.000Z",
+        updatedAt: "2026-10-01T08:00:00.000Z"
+      },
       {
         id: "ad-1",
         date: "2026-06-24",
@@ -1576,9 +2287,29 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         inputtedById: "user-1",
         inputtedByName: "Admin Best CRM",
         createdAt: "2026-06-26T18:00:00.000Z",
-        updatedAt: "2026-06-26T18:00:00.000Z"
       }
     ];
+
+    const defaultOctMetrics: AdMetric[] = defaultOctMetricsRaw.map(m => ({
+      cpa: 450000,
+      ...m
+    }));
+
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const hasOctober = parsed.some((m: AdMetric) => m.date && m.date.startsWith("2026-10"));
+          if (!hasOctober) {
+            return [...defaultOctMetrics.filter(m => m.date.startsWith("2026-10")), ...parsed];
+          }
+          return parsed;
+        }
+      } catch (e) {
+        console.error("Error parsing saved ad metrics:", e);
+      }
+    }
+    return defaultOctMetrics;
   });
 
   const [adKpiTargets, setAdKpiTargets] = useState<AdKpiTargets>(() => {
