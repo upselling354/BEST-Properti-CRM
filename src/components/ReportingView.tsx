@@ -45,6 +45,8 @@ import {
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Lead, TeamMember, DailyActivity, PropertyProject } from "../types";
+import { PrintableSalesReportModal } from "./PrintableSalesReportModal";
+import { PrintableReconciliationModal } from "./PrintableReconciliationModal";
 
 // Extracted color palette for premium design aesthetics
 const COLORS = ["#1E3A8A", "#22C55E", "#EAB308", "#F97316", "#EC4899", "#8B5CF6", "#3B82F6", "#14B8A6"];
@@ -200,6 +202,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [simulatingEmailSend, setSimulatingEmailSend] = useState(false);
   const [showEmailPreview, setShowEmailPreview] = useState(false);
   const [showPrintModal, setShowPrintModal] = useState(false);
+  const [showReconciliationPrintModal, setShowReconciliationPrintModal] = useState(false);
+  const [showSalesPerformancePrintModal, setShowSalesPerformancePrintModal] = useState(false);
   const [selectedDailyDate, setSelectedDailyDate] = useState(() => new Date().toISOString().split("T")[0]);
 
   // Consumer Drill-Down Validation Modal State
@@ -2081,6 +2085,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         >
                           <FileSpreadsheet className="w-3.5 h-3.5" />
                           <span>Export CSV</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowReconciliationPrintModal(true)}
+                          className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center gap-1.5"
+                          title="Cetak Lembar Rekonsiliasi 1 Halaman Siap Cetak (A4 / PDF)"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-white" />
+                          <span>Cetak Lembar Rekonsiliasi (PDF)</span>
                         </button>
                       </div>
                     </div>
@@ -4827,6 +4840,17 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     <FileSpreadsheet className="w-3.5 h-3.5" />
                     <span>Export CSV</span>
                   </button>
+
+                  {/* Print Sales Performance & Quality Report */}
+                  <button
+                    type="button"
+                    onClick={() => setShowSalesPerformancePrintModal(true)}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                    title="Cetak Laporan Kinerja Sales (1 File Printable / PDF)"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-white" />
+                    <span>Cetak Laporan (PDF)</span>
+                  </button>
                 </div>
               </div>
 
@@ -5285,6 +5309,14 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 animate-bounce" />
                   <span>Export Leaderboard (CSV)</span>
+                </button>
+                <button
+                  onClick={() => setShowSalesPerformancePrintModal(true)}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer active:scale-95"
+                  title="Cetak Laporan Kinerja Sales (1 File Printable / PDF)"
+                >
+                  <Printer className="w-3.5 h-3.5 text-white" />
+                  <span>Cetak Laporan Kinerja (PDF)</span>
                 </button>
               </div>
             </div>
@@ -6197,7 +6229,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
             <div className="flex-1 overflow-y-auto bg-slate-100 p-8 flex justify-center items-start print:bg-white print:p-0">
               
               {/* Paper styled document */}
-              <div className="bg-white text-slate-900 p-12 shadow-md border border-slate-205 w-full max-w-[800px] min-h-[1050px] space-y-6 flex flex-col justify-between print:shadow-none print:border-none print:p-0">
+              <div className="printable-document bg-white text-slate-900 p-12 shadow-md border border-slate-205 w-full max-w-[800px] min-h-[1050px] space-y-6 flex flex-col justify-between print:shadow-none print:border-none print:p-0">
                 
                 <div className="space-y-6">
                   {/* Document Header block */}
@@ -6553,6 +6585,29 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* PRINTABLE META ADS VS SALES RECONCILIATION AUDIT SHEET */}
+      <PrintableReconciliationModal
+        isOpen={showReconciliationPrintModal}
+        onClose={() => setShowReconciliationPrintModal(false)}
+        reconciliationData={reconciliationData}
+        startDate={reconcileStartDate}
+        endDate={reconcileEndDate}
+        periodType={reconcilePeriod}
+        totals={reconcileTotals}
+      />
+
+      {/* PRINTABLE SALES PERFORMANCE & LEADS REPORT SHEET */}
+      <PrintableSalesReportModal
+        isOpen={showSalesPerformancePrintModal}
+        onClose={() => setShowSalesPerformancePrintModal(false)}
+        leads={filteredLeads}
+        currentSalesName={currentUser?.name}
+        startDate={lqPeriodType === "custom" ? lqStartDate : undefined}
+        endDate={lqPeriodType === "custom" ? lqEndDate : undefined}
+        teamMembers={teamMembers}
+        projects={projects}
+      />
 
     </div>
   );

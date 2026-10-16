@@ -29,11 +29,14 @@ import {
   Zap,
   CheckCircle2,
   Smartphone,
-  LayoutList
+  LayoutList,
+  Printer,
+  FileText
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { callGeminiApi, extractErrorMessage } from "../lib/geminiClient";
 import { ImportLeadsModal } from "./ImportLeadsModal";
+import { PrintableSalesReportModal } from "./PrintableSalesReportModal";
 import { Lead, LeadStatus, TeamMember } from "../types";
 
 const getLocalDateString = () => {
@@ -91,6 +94,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   const [sortBy, setSortBy] = useState<"createdAt-desc" | "createdAt-asc" | "nama-asc" | "nama-desc" | "status-asc">("createdAt-desc");
   const [showExportDropdown, setShowExportDropdown] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
+  const [showPrintReportModal, setShowPrintReportModal] = useState(false);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   
   // Modals state
@@ -280,125 +284,8 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   };
 
   const exportToPDF = () => {
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert("Popup blocker menghalangi ekspor PDF. Harap izinkan popup untuk situs ini.");
-      return;
-    }
-    
-    const htmlContent = `
-      <html>
-        <head>
-          <title>Laporan Database Leads - BEST Property CRM</title>
-          <style>
-            body { font-family: 'Inter', system-ui, sans-serif; color: #0f172a; padding: 30px; margin: 0; }
-            .header { display: flex; justify-content: space-between; border-bottom: 2px solid #e2e8f0; padding-bottom: 15px; margin-bottom: 25px; }
-            .title { font-size: 20px; font-weight: bold; color: #1e3a8a; text-transform: uppercase; letter-spacing: 0.5px; }
-            .subtitle { font-size: 11px; color: #64748b; margin-top: 4px; }
-            .stats { display: flex; gap: 15px; margin-bottom: 25px; background-color: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0; }
-            .stat-box { flex: 1; }
-            .stat-label { font-size: 9px; text-transform: uppercase; color: #94a3b8; font-weight: bold; letter-spacing: 0.5px; }
-            .stat-val { font-size: 16px; font-weight: bold; color: #1e3a8a; margin-top: 2px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 10px; }
-            th { background-color: #1e3a8a; color: white; padding: 8px 10px; text-align: left; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
-            td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; color: #334155; }
-            tr:nth-child(even) { background-color: #f8fafc; }
-            .badge { display: inline-block; padding: 2px 6px; font-size: 8px; font-weight: bold; border-radius: 4px; text-transform: uppercase; }
-            .badge-cold { background-color: #dbeafe; color: #1e40af; }
-            .badge-warm { background-color: #fef9c3; color: #854d0e; }
-            .badge-hot { background-color: #ffedd5; color: #9a3412; }
-            .badge-survey { background-color: #f3e8ff; color: #6b21a8; }
-            .badge-closing { background-color: #dcfce7; color: #166534; }
-            .footer { margin-top: 40px; text-align: center; font-size: 9px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 10px; }
-          </style>
-        </head>
-        <body>
-          <div class="header">
-            <div>
-              <div class="title">BEST Property CRM</div>
-              <div class="subtitle">Laporan Database Leads & Prospek Klien</div>
-            </div>
-            <div style="text-align: right">
-              <div style="font-weight: bold; font-size: 12px; color: #1e3a8a;">DOKUMEN INTEGRITAS CRM</div>
-              <div class="subtitle">Tanggal: ${new Date().toLocaleDateString('id-ID')}</div>
-            </div>
-          </div>
-
-          <div class="stats">
-            <div class="stat-box">
-              <div class="stat-label">Total Leads Terfilter</div>
-              <div class="stat-val">${filteredList.length} Prospect</div>
-            </div>
-            <div class="stat-box">
-              <div class="stat-label">Status Filter</div>
-              <div class="stat-val">${statusFilter === "All" ? "Semua Status" : statusFilter}</div>
-            </div>
-            <div class="stat-box">
-              <div class="stat-label">Sumber Data Filter</div>
-              <div class="stat-val">${sourceFilter === "All" ? "Semua Sumber" : sourceFilter}</div>
-            </div>
-            <div class="stat-box">
-              <div class="stat-label">Exporter</div>
-              <div class="stat-val">${currentUser?.name || "Premium User"}</div>
-            </div>
-          </div>
-
-          <table>
-            <thead>
-              <tr>
-                <th>Nama</th>
-                <th>Aksi WA</th>
-                <th>Proyek / Tipe</th>
-                <th>Skema</th>
-                <th>Status</th>
-                <th>Penginput Database</th>
-                <th>Sales Assigned</th>
-                <th>Terdaftar</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filteredList.map(lead => {
-                const inputterName = lead.inputtedBySalesName || teamMembers.find(m => m.id === lead.inputtedBySalesId)?.name || "System";
-                const assignedSalesName = teamMembers.find(m => m.id === lead.assignedSalesId)?.name || "Unassigned";
-                return `
-                <tr>
-                  <td style="font-weight: bold; color: #0f172a;">${lead.nama}</td>
-                  <td>+${lead.nomorWa}</td>
-                  <td>${lead.namaProyek} (${lead.typeMinat})</td>
-                  <td>${lead.pembayaran}</td>
-                  <td>
-                    <span class="badge ${
-                      lead.status === 'Closing' ? 'badge-closing' : 
-                      lead.status === 'Hot Leads' ? 'badge-hot' : 
-                      lead.status === 'Warm Leads' ? 'badge-warm' :
-                      lead.status === 'Survey' ? 'badge-survey' : 'badge-cold'
-                    }">${lead.status}</span>
-                  </td>
-                  <td>${inputterName}</td>
-                  <td>${assignedSalesName}</td>
-                  <td>${lead.createdAt ? lead.createdAt.split("T")[0] : "-"}</td>
-                </tr>
-              `;
-              }).join('')}
-            </tbody>
-          </table>
-
-          <div class="footer">
-            BEST PROPERTY CRM &bull; Rekor terlapor dari system database berintegritas tinggi &bull; Rilis 2026
-          </div>
-
-          <script>
-            window.onload = function() {
-              window.print();
-            }
-          </script>
-        </body>
-      </html>
-    `;
-    
-    printWindow.document.write(htmlContent);
-    printWindow.document.close();
     setShowExportDropdown(false);
+    setShowPrintReportModal(true);
   };
 
   // Filter & Sort logic
@@ -699,11 +586,23 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                   className="w-full text-left px-3.5 py-2 text-[11px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/65 font-semibold flex items-center gap-2"
                 >
                   <span className="text-red-500 font-extrabold font-mono text-[9px] border border-red-500/20 px-1 py-0.5 rounded bg-red-500/5">PDF</span>
-                  <span>Ekspor & Cetak PDF</span>
+                  <span>Cetak Lembar Laporan (A4)</span>
                 </button>
               </div>
             )}
           </div>
+
+          {/* Quick Print Sales Report Button */}
+          <button
+            type="button"
+            onClick={() => setShowPrintReportModal(true)}
+            className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs p-2.5 px-3.5 rounded-lg flex items-center gap-2 transition-transform hover:-translate-y-0.5 shadow-sm shadow-indigo-900/10 cursor-pointer"
+            title="Cetak Laporan Mingguan / Bulanan Sales (1 File Printable / PDF)"
+          >
+            <Printer className="w-3.5 h-3.5 text-white shrink-0" />
+            <span className="hidden sm:inline">Cetak Laporan Sales (PDF)</span>
+            <span className="sm:hidden">Laporan PDF</span>
+          </button>
 
           <button
             onClick={() => setShowImportModal(true)}
@@ -2557,6 +2456,23 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
           <span className="text-[11px] font-extrabold pr-0.5">Tambah Lead</span>
         </button>
       </div>
+
+      {/* Printable Sales Performance & Leads Report Modal (1 Page / Sheet) */}
+      <PrintableSalesReportModal
+        isOpen={showPrintReportModal}
+        onClose={() => setShowPrintReportModal(false)}
+        leads={filteredList}
+        currentSalesName={currentUser?.name}
+        startDate={startDate}
+        endDate={endDate}
+        teamMembers={teamMembers}
+        projects={projects}
+        activeFilterSummary={{
+          status: statusFilter,
+          source: sourceFilter,
+          category: categoryFilter,
+        }}
+      />
 
     </div>
   );
