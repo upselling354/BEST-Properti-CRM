@@ -2462,7 +2462,13 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         isOpen={showPrintReportModal}
         onClose={() => setShowPrintReportModal(false)}
         leads={filteredList}
-        currentSalesName={currentUser?.name}
+        currentSalesName={
+          currentUser?.role === "Sales"
+            ? currentUser.name
+            : (salesFilter !== "All"
+                ? (teamMembers.find(m => m.id === salesFilter)?.name || salesFilter)
+                : currentUser?.name)
+        }
         startDate={startDate}
         endDate={endDate}
         teamMembers={teamMembers}

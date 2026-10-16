@@ -1,41 +1,70 @@
 @import "tailwindcss";
 
 @media print {
-  /* Hide all app wrapper elements and UI modals background */
-  body {
+  /* Reset document flow for crisp printing */
+  html, body {
     background: white !important;
     color: black !important;
+    height: auto !important;
+    min-height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
-  body * {
-    visibility: hidden !important;
+  /* Hide app chrome, sidebars, topbars, buttons and modals navigation */
+  .no-print,
+  .print-hidden,
+  header,
+  nav,
+  aside,
+  button,
+  select,
+  input {
+    display: none !important;
   }
 
-  /* Show only the printable document container and its children */
-  .printable-document,
-  .printable-document * {
-    visibility: visible !important;
-  }
-
-  .printable-document {
-    position: absolute !important;
-    left: 0 !important;
-    top: 0 !important;
+  /* Reset modal containers so they don't clip or absolute-position outside the page */
+  .printable-modal-overlay,
+  .printable-modal-wrapper,
+  .printable-modal-container {
+    position: static !important;
+    inset: auto !important;
     width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  /* Document sheet formatting */
+  .printable-document {
+    position: relative !important;
+    width: 100% !important;
+    max-width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
     box-shadow: none !important;
     border: none !important;
     background: white !important;
     color: black !important;
+    display: block !important;
+    visibility: visible !important;
+    overflow: visible !important;
+  }
+
+  .printable-document * {
+    visibility: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   @page {
     size: A4 portrait;
-    margin: 10mm 15mm 10mm 15mm;
-  }
-
-  .no-print {
-    display: none !important;
+    margin: 10mm 12mm 10mm 12mm;
   }
 }

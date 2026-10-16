@@ -54,7 +54,100 @@ export const PrintableReconciliationModal: React.FC<PrintableReconciliationModal
   if (!isOpen) return null;
 
   const handlePrint = () => {
-    window.print();
+    const reportElement = document.getElementById("printable-reconciliation-sheet");
+    if (!reportElement) {
+      window.print();
+      return;
+    }
+
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "none";
+    iframe.style.zIndex = "-9999";
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (!doc) {
+      window.print();
+      return;
+    }
+
+    const stylesheets = Array.from(document.querySelectorAll("style, link[rel='stylesheet']"))
+      .map((el) => el.outerHTML)
+      .join("\n");
+
+    const printStyles = `
+      <style>
+        @page {
+          size: A4 portrait;
+          margin: 10mm 12mm 10mm 12mm;
+        }
+        html, body {
+          margin: 0 !important;
+          padding: 0 !important;
+          background: #ffffff !important;
+          color: #0f172a !important;
+          font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        .printable-document {
+          box-shadow: none !important;
+          border: none !important;
+          padding: 0 !important;
+          margin: 0 !important;
+          width: 100% !important;
+          max-width: 100% !important;
+          min-height: auto !important;
+          display: block !important;
+          position: relative !important;
+        }
+        .no-print {
+          display: none !important;
+        }
+        table {
+          width: 100% !important;
+          border-collapse: collapse !important;
+        }
+        * {
+          box-sizing: border-box !important;
+        }
+      </style>
+    `;
+
+    doc.open();
+    doc.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Lembar Audit Rekonsiliasi Iklan Meta vs Sales - BEST Property CRM</title>
+          ${stylesheets}
+          ${printStyles}
+        </head>
+        <body>
+          <div class="printable-document">
+            ${reportElement.innerHTML}
+          </div>
+        </body>
+      </html>
+    `);
+    doc.close();
+
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => {
+        try {
+          document.body.removeChild(iframe);
+        } catch (e) {
+          // ignore
+        }
+      }, 1500);
+    }, 300);
   };
 
   const formatRupiah = (val: number) => {
@@ -76,8 +169,8 @@ export const PrintableReconciliationModal: React.FC<PrintableReconciliationModal
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto font-sans print:m-0 print:p-0 print:static print:bg-white print:overflow-visible">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-5xl rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[94vh] print:h-auto print:shadow-none print:border-none print:rounded-none print:w-full print:max-w-none">
+    <div className="printable-modal-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto font-sans print:m-0 print:p-0 print:static print:bg-white print:overflow-visible">
+      <div className="printable-modal-wrapper bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-5xl rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[94vh] print:h-auto print:shadow-none print:border-none print:rounded-none print:w-full print:max-w-none">
         
         {/* Top Control Bar (Hidden when printing) */}
         <div className="px-5 py-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden no-print">
@@ -115,10 +208,13 @@ export const PrintableReconciliationModal: React.FC<PrintableReconciliationModal
         </div>
 
         {/* Scrollable Canvas */}
-        <div className="flex-1 overflow-y-auto bg-slate-100 dark:bg-slate-950 p-4 sm:p-8 flex justify-center items-start print:bg-white print:p-0 print:overflow-visible">
+        <div className="printable-modal-container flex-1 overflow-y-auto bg-slate-100 dark:bg-slate-950 p-4 sm:p-8 flex justify-center items-start print:bg-white print:p-0 print:overflow-visible">
           
           {/* THE PRINTABLE SHEET */}
-          <div className="printable-document bg-white text-slate-900 p-8 sm:p-10 shadow-lg border border-slate-300 w-full max-w-[850px] min-h-[1100px] flex flex-col justify-between print:shadow-none print:border-none print:p-0 print:max-w-none print:min-h-0 text-[11px] leading-normal font-sans">
+          <div
+            id="printable-reconciliation-sheet"
+            className="printable-document bg-white text-slate-900 p-8 sm:p-10 shadow-lg border border-slate-300 w-full max-w-[850px] min-h-[1100px] flex flex-col justify-between print:shadow-none print:border-none print:p-0 print:max-w-none print:min-h-0 text-[11px] leading-normal font-sans"
+          >
             
             <div className="space-y-4">
               

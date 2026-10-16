@@ -18,6 +18,27 @@ interface PrintableSalesReportModalProps {
   };
 }
 
+// Robust status classification helpers matching all CRM status conventions
+const isCold = (status: string) => /cold/i.test(status || "");
+const isWarm = (status: string) => /warm/i.test(status || "");
+const isHot = (status: string) => /hot/i.test(status || "");
+const isSurvey = (status: string) => /survey|survei|negosiasi/i.test(status || "");
+const isClosing = (status: string) => /closing|akad|deal/i.test(status || "");
+const isBooking = (status: string) => /booking|spk/i.test(status || "");
+const isContacted = (status: string) =>
+  isWarm(status) || isHot(status) || isSurvey(status) || isBooking(status) || isClosing(status);
+
+const matchesStatusFilter = (leadStatus: string, filterVal: string) => {
+  if (filterVal === "ALL") return true;
+  if (filterVal === "Hot Leads" || filterVal === "Hot") return isHot(leadStatus);
+  if (filterVal === "Warm Leads" || filterVal === "Warm") return isWarm(leadStatus);
+  if (filterVal === "Cold Leads" || filterVal === "Cold") return isCold(leadStatus);
+  if (filterVal === "Survey") return isSurvey(leadStatus);
+  if (filterVal === "Booking") return isBooking(leadStatus);
+  if (filterVal === "Closing") return isClosing(leadStatus);
+  return leadStatus === filterVal;
+};
+
 export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps> = ({
   isOpen,
   onClose,
@@ -47,7 +68,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
         teamMembers.find((m) => m.id === l.assignedSalesId)?.name === selectedAgentFilter;
       if (!matchAgent) return false;
     }
-    if (statusFilterLocal !== "ALL" && l.status !== statusFilterLocal) {
+    if (!matchesStatusFilter(l.status, statusFilterLocal)) {
       return false;
     }
     return true;
@@ -55,14 +76,15 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
 
   const displayedLeads = filteredForPrint.slice(0, maxRowsToPrint);
 
-  // Compute metrics
+  // Compute metrics with accurate substring/category detection
   const totalLeads = filteredForPrint.length;
-  const contactedLeads = filteredForPrint.filter((l) => ["Warm", "Hot", "Survey", "Closing"].includes(l.status)).length;
-  const surveyLeads = filteredForPrint.filter((l) => l.status === "Survey").length;
-  const closingLeads = filteredForPrint.filter((l) => l.status === "Closing").length;
-  const hotLeads = filteredForPrint.filter((l) => l.status === "Hot").length;
-  const warmLeads = filteredForPrint.filter((l) => l.status === "Warm").length;
-  const coldLeads = filteredForPrint.filter((l) => l.status === "Cold").length;
+  const contactedLeads = filteredForPrint.filter((l) => isContacted(l.status)).length;
+  const surveyLeads = filteredForPrint.filter((l) => isSurvey(l.status)).length;
+  const closingLeads = filteredForPrint.filter((l) => isClosing(l.status)).length;
+  const bookingLeads = filteredForPrint.filter((l) => isBooking(l.status)).length;
+  const hotLeads = filteredForPrint.filter((l) => isHot(l.status)).length;
+  const warmLeads = filteredForPrint.filter((l) => isWarm(l.status)).length;
+  const coldLeads = filteredForPrint.filter((l) => isCold(l.status)).length;
 
   // Approximate revenue from closing leads (default Rp 650.000.000 per unit if not specified)
   const totalEstimatedRevenue = closingLeads * 650000000;
@@ -75,8 +97,104 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
     }).format(val);
   };
 
+  // Dedicated, isolated print function to guarantee NO BLANK PAGES
   const handlePrint = () => {
-    window.print();
+    const reportElement = document.getElementById("printable-sales-report-sheet");
+    if (!reportElement) {
+      window.print();
+      return;
+    }
+
+    // Create an invisible iframe for completely isolated, zero-blank printing
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "none";
+    iframe.style.zIndex = "-9999";
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (!doc) {
+      window.print();
+      return;
+    }
+
+    // Collect stylesheets and fonts from main document
+    const stylesheets = Array.from(document.querySelectorAll("style, link[rel='stylesheet']"))
+      .map((el) => el.outerHTML)
+      .join("\n");
+
+    const printStyles = `
+      <style>
+        @page {
+          size: A4 portrait;
+          margin: 10mm 12mm 10mm 12mm;
+        }
+        html, body {
+          margin: 0 !important;
+          padding: 0 !important;
+          background: #ffffff !important;
+          color: #0f172a !important;
+          font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        .printable-document {
+          box-shadow: none !important;
+          border: none !important;
+          padding: 0 !important;
+          margin: 0 !important;
+          width: 100% !important;
+          max-width: 100% !important;
+          min-height: auto !important;
+          display: block !important;
+          position: relative !important;
+        }
+        .no-print {
+          display: none !important;
+        }
+        table {
+          width: 100% !important;
+          border-collapse: collapse !important;
+        }
+        * {
+          box-sizing: border-box !important;
+        }
+      </style>
+    `;
+
+    doc.open();
+    doc.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Laporan Kinerja & Prospek Sales - BEST Property CRM</title>
+          ${stylesheets}
+          ${printStyles}
+        </head>
+        <body>
+          <div class="printable-document">
+            ${reportElement.innerHTML}
+          </div>
+        </body>
+      </html>
+    `);
+    doc.close();
+
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => {
+        try {
+          document.body.removeChild(iframe);
+        } catch (e) {
+          // ignore
+        }
+      }, 1500);
+    }, 300);
   };
 
   const displayPeriod = () => {
@@ -100,9 +218,19 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
     year: "numeric",
   });
 
+  const getStatusBadge = (status: string) => {
+    if (isClosing(status)) return "bg-emerald-100 text-emerald-800 font-black border border-emerald-300";
+    if (isBooking(status)) return "bg-teal-100 text-teal-800 font-bold border border-teal-300";
+    if (isSurvey(status)) return "bg-purple-100 text-purple-800 font-bold border border-purple-300";
+    if (isHot(status)) return "bg-orange-100 text-orange-800 font-black border border-orange-300";
+    if (isWarm(status)) return "bg-amber-100 text-amber-800 font-bold border border-amber-300";
+    if (isCold(status)) return "bg-blue-100 text-blue-800 font-semibold border border-blue-200";
+    return "bg-slate-100 text-slate-700 border border-slate-300";
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto font-sans print:m-0 print:p-0 print:static print:bg-white print:overflow-visible">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-5xl rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[94vh] print:h-auto print:shadow-none print:border-none print:rounded-none print:w-full print:max-w-none">
+    <div className="printable-modal-overlay fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-xs overflow-y-auto font-sans print:m-0 print:p-0 print:static print:bg-white print:overflow-visible">
+      <div className="printable-modal-wrapper bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-5xl rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[94vh] print:h-auto print:shadow-none print:border-none print:rounded-none print:w-full print:max-w-none">
         
         {/* Top Control Bar (Hidden when printing) */}
         <div className="px-5 py-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden no-print">
@@ -152,11 +280,12 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                 className="bg-transparent text-white text-xs font-semibold focus:outline-none cursor-pointer"
               >
                 <option value="ALL" className="bg-slate-900 text-white">Semua Status</option>
-                <option value="Hot" className="bg-slate-900 text-white">Hot Leads</option>
-                <option value="Survey" className="bg-slate-900 text-white">Survei</option>
-                <option value="Closing" className="bg-slate-900 text-white">Closing</option>
-                <option value="Warm" className="bg-slate-900 text-white">Warm</option>
-                <option value="Cold" className="bg-slate-900 text-white">Cold</option>
+                <option value="Hot Leads" className="bg-slate-900 text-white">Hot Leads</option>
+                <option value="Warm Leads" className="bg-slate-900 text-white">Warm Leads</option>
+                <option value="Cold Leads" className="bg-slate-900 text-white">Cold Leads</option>
+                <option value="Survey" className="bg-slate-900 text-white">Survei Lokasi</option>
+                <option value="Booking" className="bg-slate-900 text-white">Booking / SPK</option>
+                <option value="Closing" className="bg-slate-900 text-white">Closing Unit</option>
               </select>
             </div>
 
@@ -179,10 +308,13 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
         </div>
 
         {/* Scrollable Document Canvas (with gray desk backdrop on screen, pure paper on print) */}
-        <div className="flex-1 overflow-y-auto bg-slate-100 dark:bg-slate-950 p-4 sm:p-8 flex justify-center items-start print:bg-white print:p-0 print:overflow-visible">
+        <div className="printable-modal-container flex-1 overflow-y-auto bg-slate-100 dark:bg-slate-950 p-4 sm:p-8 flex justify-center items-start print:bg-white print:p-0 print:overflow-visible">
           
           {/* THE PRINTABLE SHEET (uses .printable-document for exact A4 CSS print isolation) */}
-          <div className="printable-document bg-white text-slate-900 p-8 sm:p-10 shadow-lg border border-slate-300 w-full max-w-[850px] min-h-[1100px] flex flex-col justify-between print:shadow-none print:border-none print:p-0 print:max-w-none print:min-h-0 text-[11px] leading-normal font-sans">
+          <div
+            id="printable-sales-report-sheet"
+            className="printable-document bg-white text-slate-900 p-8 sm:p-10 shadow-lg border border-slate-300 w-full max-w-[850px] min-h-[1100px] flex flex-col justify-between print:shadow-none print:border-none print:p-0 print:max-w-none print:min-h-0 text-[11px] leading-normal font-sans"
+          >
             
             {/* DOCUMENT CONTENT WRAPPER */}
             <div className="space-y-4">
@@ -277,7 +409,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                   <div className="border border-slate-300 p-2 bg-slate-50 rounded-sm">
                     <span className="text-[8px] font-extrabold uppercase text-slate-500 block">Total Prospek</span>
                     <span className="text-sm font-black text-slate-900 font-mono block mt-0.5">{totalLeads}</span>
-                    <span className="text-[8px] text-slate-400 font-mono">100% Rasio</span>
+                    <span className="text-[8px] text-slate-400 font-mono">100% Terdaftar</span>
                   </div>
                   <div className="border border-slate-300 p-2 bg-slate-50 rounded-sm">
                     <span className="text-[8px] font-extrabold uppercase text-slate-500 block">Dihubungi (Follow-up)</span>
@@ -317,17 +449,17 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
               <div className="border border-slate-200 p-2 bg-slate-50/70 rounded-sm text-[9.5px]">
                 <div className="flex items-center justify-between text-slate-700 font-bold mb-1">
                   <span>Distribusi Kualitas Prospek:</span>
-                  <span className="text-[8.5px] font-mono text-slate-500">
+                  <span className="text-[8.5px] font-mono text-slate-600 font-bold">
                     Cold: {coldLeads} | Warm: {warmLeads} | Hot: {hotLeads} | Survei: {surveyLeads} | Closing: {closingLeads}
                   </span>
                 </div>
                 {/* Visual Segment Bar */}
-                <div className="h-2 w-full bg-slate-200 rounded-xs overflow-hidden flex">
-                  <div style={{ width: `${totalLeads ? (coldLeads / totalLeads) * 100 : 0}%` }} className="bg-sky-400 h-full" title="Cold" />
-                  <div style={{ width: `${totalLeads ? (warmLeads / totalLeads) * 100 : 0}%` }} className="bg-amber-400 h-full" title="Warm" />
-                  <div style={{ width: `${totalLeads ? (hotLeads / totalLeads) * 100 : 0}%` }} className="bg-orange-500 h-full" title="Hot" />
-                  <div style={{ width: `${totalLeads ? (surveyLeads / totalLeads) * 100 : 0}%` }} className="bg-purple-500 h-full" title="Survei" />
-                  <div style={{ width: `${totalLeads ? (closingLeads / totalLeads) * 100 : 0}%` }} className="bg-emerald-500 h-full" title="Closing" />
+                <div className="h-2.5 w-full bg-slate-200 rounded-xs overflow-hidden flex">
+                  <div style={{ width: `${totalLeads ? (coldLeads / totalLeads) * 100 : 0}%` }} className="bg-sky-400 h-full" title={`Cold: ${coldLeads}`} />
+                  <div style={{ width: `${totalLeads ? (warmLeads / totalLeads) * 100 : 0}%` }} className="bg-amber-400 h-full" title={`Warm: ${warmLeads}`} />
+                  <div style={{ width: `${totalLeads ? (hotLeads / totalLeads) * 100 : 0}%` }} className="bg-orange-500 h-full" title={`Hot: ${hotLeads}`} />
+                  <div style={{ width: `${totalLeads ? (surveyLeads / totalLeads) * 100 : 0}%` }} className="bg-purple-500 h-full" title={`Survei: ${surveyLeads}`} />
+                  <div style={{ width: `${totalLeads ? (closingLeads / totalLeads) * 100 : 0}%` }} className="bg-emerald-500 h-full" title={`Closing: ${closingLeads}`} />
                 </div>
               </div>
 
@@ -363,17 +495,6 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                         </tr>
                       ) : (
                         displayedLeads.map((lead, idx) => {
-                          const statusBg =
-                            lead.status === "Closing"
-                              ? "bg-emerald-100 text-emerald-800 font-bold"
-                              : lead.status === "Survey"
-                              ? "bg-purple-100 text-purple-800 font-bold"
-                              : lead.status === "Hot"
-                              ? "bg-orange-100 text-orange-800 font-bold"
-                              : lead.status === "Warm"
-                              ? "bg-amber-100 text-amber-800"
-                              : "bg-slate-100 text-slate-700";
-
                           return (
                             <tr key={lead.id || idx} className="hover:bg-slate-50">
                               <td className="py-1 px-2 text-center font-mono text-slate-500">{idx + 1}</td>
@@ -394,7 +515,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                                 {lead.kategoriLeads || lead.sumber || "Meta Ads"}
                               </td>
                               <td className="py-1 px-2 text-center">
-                                <span className={`px-1.5 py-0.5 rounded text-[8px] uppercase tracking-wider ${statusBg}`}>
+                                <span className={`px-1.5 py-0.5 rounded text-[8px] uppercase tracking-wider ${getStatusBadge(lead.status)}`}>
                                   {lead.status}
                                 </span>
                               </td>
