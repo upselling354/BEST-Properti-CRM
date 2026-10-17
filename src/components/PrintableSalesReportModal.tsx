@@ -440,13 +440,13 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                     </div>
                     <div>
                       <h1 className="text-[15px] font-black tracking-tight text-slate-950 uppercase leading-none">
-                        PT. BEST PROPERTY GRAHA UTAMA
+                        PT Bhumi Elok Sentosa
                       </h1>
                       <p className="text-[9.5px] text-slate-600 font-medium tracking-wide mt-0.5">
                         Divisi Pemasaran & Manajemen Penjualan Properti Terpadu (CRM)
                       </p>
                       <p className="text-[8.5px] text-slate-500 font-mono mt-0.5">
-                        Kawasan Niaga Terpadu Best Tower Lt. 8 • Hotline: (021) 8899-7766 • Email: marketing@bestproperty.com
+                        Arcadia Townhouse - Jalan somawinata, cipageran, Bandung Barat
                       </p>
                     </div>
                   </div>
@@ -728,29 +728,29 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                   </div>
                 </div>
 
-                {/* Kolom 2: Diperiksa Oleh Manager */}
+                {/* Kolom 2: Diperiksa Oleh Direktur Marketing */}
                 <div className="space-y-8">
                   <p className="uppercase text-slate-500 text-[7.5px] font-extrabold tracking-widest">
-                    DIPERIKSA OLEH (SUPERVISOR / MANAGER),
+                    DIPERIKSA OLEH (DIREKTUR MARKETING),
                   </p>
                   <div>
                     <span className="block border-b border-slate-400 pb-0.5 max-w-[160px] mx-auto font-bold text-slate-950">
-                      Adit Nugroho
+                      Steva Rizqi P
                     </span>
                     <span className="text-[8px] text-slate-500 font-mono tracking-wider block mt-0.5">
-                      Sales & Marketing Manager
+                      Direktur Marketing
                     </span>
                   </div>
                 </div>
 
-                {/* Kolom 3: Disetujui Oleh Direktur */}
+                {/* Kolom 3: Disetujui Oleh Direktur Utama */}
                 <div className="space-y-8">
                   <p className="uppercase text-slate-500 text-[7.5px] font-extrabold tracking-widest">
-                    DISETUJUI OLEH (MANAJEMEN / DIREKSI),
+                    DISETUJUI OLEH (DIREKTUR UTAMA),
                   </p>
                   <div>
                     <span className="block border-b border-slate-400 pb-0.5 max-w-[160px] mx-auto font-black text-slate-950">
-                      Bambang Sudiro
+                      Dudi Hermawan
                     </span>
                     <span className="text-[8px] text-slate-500 font-mono tracking-wider block mt-0.5">
                       Direktur Utama

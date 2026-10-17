@@ -227,13 +227,13 @@ export const PrintableReconciliationModal: React.FC<PrintableReconciliationModal
                     </div>
                     <div>
                       <h1 className="text-base font-black tracking-tight text-slate-950 uppercase leading-none">
-                        PT. BEST PROPERTY GRAHA UTAMA
+                        PT Bhumi Elok Sentosa
                       </h1>
                       <p className="text-[10px] text-slate-600 font-medium tracking-wide mt-0.5">
                         Divisi Digital Marketing & Strategic Sales Optimization
                       </p>
                       <p className="text-[9px] text-slate-500 font-mono mt-0.5">
-                        Kawasan Niaga Terpadu Best Tower Lt. 8 • Hotline: (021) 8899-7766 • Email: ad-audit@bestproperty.com
+                        Arcadia Townhouse - Jalan somawinata, cipageran, Bandung Barat
                       </p>
                     </div>
                   </div>
@@ -458,29 +458,29 @@ export const PrintableReconciliationModal: React.FC<PrintableReconciliationModal
                   </div>
                 </div>
 
-                {/* Kolom 2: Sales Coordinator */}
+                {/* Kolom 2: Direktur Marketing */}
                 <div className="space-y-10">
                   <p className="uppercase text-slate-500 text-[8px] font-extrabold tracking-widest">
-                    TIM SALES (COORDINATOR),
+                    DIPERIKSA OLEH (DIREKTUR MARKETING),
                   </p>
                   <div>
                     <span className="block border-b border-slate-400 pb-1 max-w-[170px] mx-auto font-bold text-slate-950">
-                      Adit Nugroho
+                      Steva Rizqi P
                     </span>
                     <span className="text-[8.5px] text-slate-500 font-mono tracking-wider block mt-0.5">
-                      Head of Sales Representative
+                      Direktur Marketing
                     </span>
                   </div>
                 </div>
 
-                {/* Kolom 3: Management */}
+                {/* Kolom 3: Direktur Utama */}
                 <div className="space-y-10">
                   <p className="uppercase text-slate-500 text-[8px] font-extrabold tracking-widest">
-                    DISETUJUI OLEH (MANAJEMEN / DIREKSI),
+                    DISETUJUI OLEH (DIREKTUR UTAMA),
                   </p>
                   <div>
                     <span className="block border-b border-slate-400 pb-1 max-w-[170px] mx-auto font-black text-slate-950">
-                      Bambang Sudiro
+                      Dudi Hermawan
                     </span>
                     <span className="text-[8.5px] text-slate-500 font-mono tracking-wider block mt-0.5">
                       Direktur Utama

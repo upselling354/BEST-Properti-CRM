@@ -6316,15 +6316,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   <div className="space-y-12">
                     <p className="uppercase text-slate-400 text-[9px] font-extrabold tracking-widest">DIPERIKSA OLEH,</p>
                     <div className="font-bold">
-                      <span className="block border-b border-slate-405 pb-1 max-w-[200px] mx-auto text-slate-950">Adit Nugroho</span>
-                      <span className="text-[9px] text-slate-450 font-mono tracking-wider">Manager Marketing</span>
+                      <span className="block border-b border-slate-405 pb-1 max-w-[200px] mx-auto text-slate-950">Steva Rizqi P</span>
+                      <span className="text-[9px] text-slate-450 font-mono tracking-wider">Direktur Marketing</span>
                     </div>
                   </div>
 
                   <div className="space-y-12">
                     <p className="uppercase text-slate-400 text-[9px] font-extrabold tracking-widest">DISAHKAN OLEH,</p>
                     <div className="font-bold">
-                      <span className="block border-b border-slate-405 pb-1 max-w-[200px] mx-auto font-black text-slate-950">Bambang Sudiro</span>
+                      <span className="block border-b border-slate-405 pb-1 max-w-[200px] mx-auto font-black text-slate-950">Dudi Hermawan</span>
                       <span className="text-[9px] text-slate-450 font-mono tracking-wider">Direktur Utama</span>
                     </div>
                   </div>
