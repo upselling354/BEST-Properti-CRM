@@ -99,11 +99,23 @@ export interface DailyActivity {
   leadsCanvas?: number;
 }
 
+export interface ProjectUnitType {
+  id: string;
+  name: string;
+  price: number; // in IDR
+  surfaceArea?: number; // LT (m2)
+  buildingArea?: number; // LB (m2)
+  stockAvailable?: number;
+  stockBooking?: number;
+  stockSold?: number;
+}
+
 export interface PropertyProject {
   id: string;
   name: string;
   location: string;
   typeUnits: string[];
+  unitTypes?: ProjectUnitType[];
   totalUnits: number;
   unitAvailable: number;
   unitBooking: number;

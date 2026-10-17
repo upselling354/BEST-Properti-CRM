@@ -33,7 +33,7 @@ import {
   CheckCheck
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
-import { PropertyProject } from "../types";
+import { PropertyProject, ProjectUnitType } from "../types";
 
 // Interface definitions for the premium files and kits
 interface PriceListFile {
@@ -69,20 +69,28 @@ export const ProjectManagementView: React.FC = () => {
 
   // Mortgage (KPR) Simulator state
   const [selectedKprProject, setSelectedKprProject] = useState<PropertyProject | null>(null);
+  const [selectedKprUnitType, setSelectedKprUnitType] = useState<ProjectUnitType | null>(null);
   const [kprDpPercent, setKprDpPercent] = useState(10);
   const [kprInterestRate, setKprInterestRate] = useState(6.5);
   const [kprTenorYears, setKprTenorYears] = useState(15);
 
+  const activeKprPrice = useMemo(() => {
+    if (selectedKprUnitType && selectedKprUnitType.price > 0) {
+      return selectedKprUnitType.price;
+    }
+    return selectedKprProject?.priceStart || 0;
+  }, [selectedKprProject, selectedKprUnitType]);
+
   const kprMonthlyInstallment = useMemo(() => {
-    if (!selectedKprProject) return 0;
-    const principal = selectedKprProject.priceStart - (selectedKprProject.priceStart * kprDpPercent) / 100;
+    if (!selectedKprProject || activeKprPrice <= 0) return 0;
+    const principal = activeKprPrice - (activeKprPrice * kprDpPercent) / 100;
     const monthlyRate = (kprInterestRate / 100) / 12;
     const totalMonths = kprTenorYears * 12;
     if (monthlyRate === 0) {
       return principal / totalMonths;
     }
     return (principal * monthlyRate * Math.pow(1 + monthlyRate, totalMonths)) / (Math.pow(1 + monthlyRate, totalMonths) - 1);
-  }, [selectedKprProject, kprDpPercent, kprInterestRate, kprTenorYears]);
+  }, [selectedKprProject, activeKprPrice, kprDpPercent, kprInterestRate, kprTenorYears]);
 
   // Stock logs state & helper
   const [stockLogs, setStockLogs] = useState<any[]>(() => {
@@ -404,15 +412,36 @@ export const ProjectManagementView: React.FC = () => {
     isOpen: false,
   });
 
-  const [newProject, setNewProject] = useState({
+  interface FormUnitType {
+    id: string;
+    name: string;
+    price: number;
+    buildingArea?: number;
+    surfaceArea?: number;
+  }
+
+  const [newProject, setNewProject] = useState<{
+    name: string;
+    location: string;
+    unitTypes: FormUnitType[];
+    totalUnits: number;
+    unitAvailable: number;
+    unitBooking: number;
+    unitSold: number;
+    priceStart: number;
+    description: string;
+  }>({
     name: "",
     location: "",
-    typeUnitsStr: "",
+    unitTypes: [
+      { id: "ut-new-1", name: "Tipe 45 (Standard)", price: 550000000, buildingArea: 45, surfaceArea: 72 },
+      { id: "ut-new-2", name: "Tipe 60 (Deluxe)", price: 750000000, buildingArea: 60, surfaceArea: 90 },
+    ],
     totalUnits: 50,
     unitAvailable: 50,
     unitBooking: 0,
     unitSold: 0,
-    priceStart: 500000000,
+    priceStart: 550000000,
     description: "",
   });
 
@@ -425,16 +454,32 @@ export const ProjectManagementView: React.FC = () => {
     const sold = Math.max(0, Number(newProject.unitSold) || 0);
     const calculatedTotal = available + booking + sold > 0 ? available + booking + sold : (Number(newProject.totalUnits) || 50);
 
+    const validUnitTypes = newProject.unitTypes.filter(u => u.name.trim().length > 0);
+    const resolvedUnitTypes: ProjectUnitType[] = validUnitTypes.length > 0
+      ? validUnitTypes.map(u => ({
+          id: u.id || `ut-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+          name: u.name.trim(),
+          price: Math.max(0, Number(u.price) || 0),
+          buildingArea: u.buildingArea ? Number(u.buildingArea) : undefined,
+          surfaceArea: u.surfaceArea ? Number(u.surfaceArea) : undefined,
+        }))
+      : [{ id: `ut-${Date.now()}-1`, name: "Tipe Standard", price: Number(newProject.priceStart) || 500000000 }];
+
+    const minPrice = resolvedUnitTypes.length > 0
+      ? Math.min(...resolvedUnitTypes.map(u => u.price || 0))
+      : (Number(newProject.priceStart) || 500000000);
+
     const added: PropertyProject = {
       id: "proj-" + Date.now(),
       name: newProject.name.trim(),
       location: newProject.location.trim(),
-      typeUnits: newProject.typeUnitsStr ? newProject.typeUnitsStr.split(",").map(s => s.trim()).filter(Boolean) : ["Tipe Standard"],
+      unitTypes: resolvedUnitTypes,
+      typeUnits: resolvedUnitTypes.map(u => u.name),
       totalUnits: calculatedTotal,
       unitAvailable: available,
       unitBooking: booking,
       unitSold: sold,
-      priceStart: Number(newProject.priceStart) || 500000000,
+      priceStart: minPrice,
       priceListUrl: "#",
       marketingKitUrl: "#",
       description: newProject.description || "Residensial eksklusif modern.",
@@ -443,19 +488,22 @@ export const ProjectManagementView: React.FC = () => {
     setManagedProjects(prev => [...prev, added]);
     addProject(added);
     addStockLog(added.name, "Pendaftaran Proyek Baru", 0, calculatedTotal);
-    setSuccessToast(`Proyek baru "${added.name}" berhasil didaftarkan dan stok langsung aktif!`);
+    setSuccessToast(`Proyek baru "${added.name}" berhasil didaftarkan dengan ${resolvedUnitTypes.length} tipe unit & harga berbeda!`);
     setTimeout(() => setSuccessToast(null), 4000);
     setShowAddProjectModal(false);
     // Reset State
     setNewProject({
       name: "",
       location: "",
-      typeUnitsStr: "",
+      unitTypes: [
+        { id: "ut-new-1", name: "Tipe 45 (Standard)", price: 550000000, buildingArea: 45, surfaceArea: 72 },
+        { id: "ut-new-2", name: "Tipe 60 (Deluxe)", price: 750000000, buildingArea: 60, surfaceArea: 90 },
+      ],
       totalUnits: 50,
       unitAvailable: 50,
       unitBooking: 0,
       unitSold: 0,
-      priceStart: 500000000,
+      priceStart: 550000000,
       description: "",
     });
   };
@@ -465,7 +513,7 @@ export const ProjectManagementView: React.FC = () => {
     id: string;
     name: string;
     location: string;
-    typeUnitsStr: string;
+    unitTypes: FormUnitType[];
     totalUnits: number;
     unitAvailable: number;
     unitBooking: number;
@@ -477,11 +525,23 @@ export const ProjectManagementView: React.FC = () => {
   } | null>(null);
 
   const handleOpenEditModal = (proj: PropertyProject) => {
+    const resolvedUnitTypes: FormUnitType[] = (proj.unitTypes && proj.unitTypes.length > 0)
+      ? proj.unitTypes.map(u => ({ ...u }))
+      : (proj.typeUnits && proj.typeUnits.length > 0)
+        ? proj.typeUnits.map((t, idx) => ({
+            id: `ut-${proj.id}-${idx + 1}`,
+            name: t,
+            price: proj.priceStart || 500000000,
+            buildingArea: undefined,
+            surfaceArea: undefined,
+          }))
+        : [{ id: `ut-${proj.id}-1`, name: "Unit Standar", price: proj.priceStart || 500000000 }];
+
     setProjectToEdit({
       id: proj.id,
       name: proj.name,
       location: proj.location,
-      typeUnitsStr: (proj.typeUnits || []).join(", "),
+      unitTypes: resolvedUnitTypes,
       totalUnits: proj.totalUnits,
       unitAvailable: proj.unitAvailable,
       unitBooking: proj.unitBooking,
@@ -497,11 +557,6 @@ export const ProjectManagementView: React.FC = () => {
     e.preventDefault();
     if (!projectToEdit) return;
 
-    const parsedTypes = projectToEdit.typeUnitsStr
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
-
     const available = Math.max(0, Number(projectToEdit.unitAvailable) || 0);
     const booking = Math.max(0, Number(projectToEdit.unitBooking) || 0);
     const sold = Math.max(0, Number(projectToEdit.unitSold) || 0);
@@ -509,17 +564,33 @@ export const ProjectManagementView: React.FC = () => {
 
     const existing = managedProjects.find((p) => p.id === projectToEdit.id);
 
+    const validUnitTypes = projectToEdit.unitTypes.filter(u => u.name.trim().length > 0);
+    const resolvedUnitTypes: ProjectUnitType[] = validUnitTypes.length > 0
+      ? validUnitTypes.map(u => ({
+          id: u.id || `ut-${projectToEdit.id}-${Math.random().toString(36).substring(2, 7)}`,
+          name: u.name.trim(),
+          price: Math.max(0, Number(u.price) || 0),
+          buildingArea: u.buildingArea ? Number(u.buildingArea) : undefined,
+          surfaceArea: u.surfaceArea ? Number(u.surfaceArea) : undefined,
+        }))
+      : (existing?.unitTypes || [{ id: `ut-${projectToEdit.id}-1`, name: "Unit Standar", price: projectToEdit.priceStart || 500000000 }]);
+
+    const minPrice = resolvedUnitTypes.length > 0
+      ? Math.min(...resolvedUnitTypes.map(u => u.price || 0))
+      : (Number(projectToEdit.priceStart) || 500000000);
+
     const updated: PropertyProject = {
       ...(existing || {}),
       id: projectToEdit.id,
       name: projectToEdit.name.trim(),
       location: projectToEdit.location.trim(),
-      typeUnits: parsedTypes.length > 0 ? parsedTypes : existing?.typeUnits || ["Unit Standar"],
+      unitTypes: resolvedUnitTypes,
+      typeUnits: resolvedUnitTypes.map(u => u.name),
       totalUnits: calculatedTotal,
       unitAvailable: available,
       unitBooking: booking,
       unitSold: sold,
-      priceStart: Math.max(0, Number(projectToEdit.priceStart) || 0),
+      priceStart: minPrice,
       description: projectToEdit.description.trim(),
       priceListUrl: projectToEdit.priceListUrl || existing?.priceListUrl || "#",
       marketingKitUrl: projectToEdit.marketingKitUrl || existing?.marketingKitUrl || "#",
@@ -548,7 +619,7 @@ export const ProjectManagementView: React.FC = () => {
       }
     }
 
-    setSuccessToast(`Data proyek "${updated.name}" dan rincian stok kaveling berhasil disimpan!`);
+    setSuccessToast(`Data proyek "${updated.name}" dengan ${resolvedUnitTypes.length} tipe unit berhasil disimpan!`);
     setTimeout(() => setSuccessToast(null), 4000);
     setProjectToEdit(null);
   };
@@ -1014,12 +1085,43 @@ export const ProjectManagementView: React.FC = () => {
 
                   </div>
 
-                  {/* Sub-units types list details */}
-                  <div className="p-2.5 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-150 dark:border-slate-800 text-[10.5px]">
-                    <span className="block font-bold text-slate-400 uppercase tracking-widest text-[9px] mb-1 text-left">Pilihan Tipe Unit:</span>
-                    <div className="flex flex-wrap gap-1">
-                      {proj.typeUnits.map((type, i) => (
-                        <span key={i} className="px-2 py-0.5 bg-white dark:bg-slate-900 rounded font-semibold text-slate-600 dark:text-slate-350 shadow-[0_1px_2px_rgba(0,0,0,0.05)] border border-slate-200/40 dark:border-slate-800/40">{type}</span>
+                  {/* Sub-units types list details with individual prices */}
+                  <div className="p-3 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-150 dark:border-slate-800 text-[10.5px] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="block font-bold text-slate-400 uppercase tracking-widest text-[9px] text-left">
+                        Daftar Tipe Unit & Harga:
+                      </span>
+                      <span className="text-[9px] font-bold text-blue-600 dark:text-blue-400 font-mono">
+                        {(proj.unitTypes?.length || proj.typeUnits.length)} Pilihan Tipe
+                      </span>
+                    </div>
+                    
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
+                      {((proj.unitTypes && proj.unitTypes.length > 0) 
+                        ? proj.unitTypes 
+                        : (proj.typeUnits || []).map((t, idx) => ({ id: `t-${idx}`, name: t, price: proj.priceStart, buildingArea: undefined, surfaceArea: undefined }))
+                      ).map((typeItem, i) => (
+                        <div 
+                          key={typeItem.id || i}
+                          className="flex items-center justify-between p-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800 shadow-2xs"
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
+                            <span className="font-bold text-slate-800 dark:text-slate-200 text-xs truncate">
+                              {typeItem.name}
+                            </span>
+                            {(typeItem.buildingArea || typeItem.surfaceArea) && (
+                              <span className="text-[9px] text-slate-400 font-medium shrink-0">
+                                ({typeItem.buildingArea ? `LB ${typeItem.buildingArea}` : ''}{typeItem.buildingArea && typeItem.surfaceArea ? '/' : ''}{typeItem.surfaceArea ? `LT ${typeItem.surfaceArea}` : ''} m²)
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-xs shrink-0 ml-2">
+                            Rp {(typeItem.price >= 1000000000 
+                              ? (typeItem.price / 1000000000).toFixed(2).replace(/\.?0+$/, '') + ' M' 
+                              : (typeItem.price / 1000000).toFixed(0) + ' Jt')}
+                          </span>
+                        </div>
                       ))}
                     </div>
 
@@ -1041,6 +1143,7 @@ export const ProjectManagementView: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setSelectedKprProject(proj);
+                        setSelectedKprUnitType(proj.unitTypes?.[0] || null);
                         setKprDpPercent(10);
                         setKprInterestRate(6.5);
                         setKprTenorYears(15);
@@ -1135,11 +1238,21 @@ export const ProjectManagementView: React.FC = () => {
                         </div>
                       </td>
                       <td className="py-3 px-3">
-                        <div className="flex flex-wrap gap-1 max-w-[200px]">
-                          {proj.typeUnits.map((t, idx) => (
-                            <span key={idx} className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[9.5px] font-semibold text-slate-650 dark:text-slate-350">
-                              {t}
-                            </span>
+                        <div className="flex flex-col gap-1 max-w-[220px]">
+                          {((proj.unitTypes && proj.unitTypes.length > 0)
+                            ? proj.unitTypes
+                            : (proj.typeUnits || []).map((t, idx) => ({ id: `t-${idx}`, name: t, price: proj.priceStart }))
+                          ).map((t, idx) => (
+                            <div key={idx} className="flex items-center justify-between gap-1.5 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px]">
+                              <span className="font-semibold text-slate-700 dark:text-slate-300 truncate">
+                                {t.name}
+                              </span>
+                              <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 shrink-0 text-[10px]">
+                                Rp {(t.price >= 1000000000 
+                                  ? (t.price / 1000000000).toFixed(2).replace(/\.?0+$/, '') + ' M' 
+                                  : (t.price / 1000000).toFixed(0) + ' Jt')}
+                              </span>
+                            </div>
                           ))}
                         </div>
                       </td>
@@ -1375,26 +1488,147 @@ export const ProjectManagementView: React.FC = () => {
                 />
               </div>
 
-              <div>
-                <label className="text-[10px] font-bold uppercase text-slate-550 block mb-1">Tipe Unit (Pisahkan dengan koma)</label>
-                <input
-                  type="text"
-                  placeholder="Contoh: Tipe 45, Tipe 60, Tipe 80 Hook"
-                  value={newProject.typeUnitsStr}
-                  onChange={(e) => setNewProject(prev => ({ ...prev, typeUnitsStr: e.target.value }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-              </div>
+              {/* Builder Multi-Tipe & Harga Satuan */}
+              <div className="p-3 bg-slate-50 dark:bg-slate-950/50 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="text-[10px] font-bold uppercase text-slate-700 dark:text-slate-300 block">
+                      Daftar Tipe Unit & Harga Jual Satuan
+                    </label>
+                    <span className="text-[9px] text-slate-400">
+                      Tentukan harga berbeda untuk tiap tipe (LB/LT opsional)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewProject(prev => ({
+                        ...prev,
+                        unitTypes: [
+                          ...prev.unitTypes,
+                          { id: "ut-new-" + Date.now(), name: "", price: 500000000 }
+                        ]
+                      }));
+                    }}
+                    className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-md text-[10px] font-bold flex items-center gap-1 cursor-pointer shadow-xs"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Tambah Tipe</span>
+                  </button>
+                </div>
 
-              <div>
-                <label className="text-[10px] font-bold uppercase text-slate-550 block mb-1">Mulai Harga Properti (IDR)</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={newProject.priceStart}
-                  onChange={(e) => setNewProject(prev => ({ ...prev, priceStart: Number(e.target.value) }))}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-0.5">
+                  {newProject.unitTypes.map((item, idx) => (
+                    <div key={item.id || idx} className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-slate-250 dark:border-slate-800 shadow-2xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[9px] font-bold font-mono text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0.5 rounded">
+                          Tipe {idx + 1}
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Nama Tipe (Contoh: Tipe 45 / Amaris)"
+                          value={item.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setNewProject(prev => ({
+                              ...prev,
+                              unitTypes: prev.unitTypes.map((u, i) => i === idx ? { ...u, name: val } : u)
+                            }));
+                          }}
+                          className="flex-1 px-2 py-1 text-xs font-bold rounded border border-slate-200 dark:border-slate-750 bg-white dark:bg-slate-950 text-slate-850 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                        {newProject.unitTypes.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNewProject(prev => ({
+                                ...prev,
+                                unitTypes: prev.unitTypes.filter((_, i) => i !== idx)
+                              }));
+                            }}
+                            className="p-1 text-slate-400 hover:text-red-500 transition-colors cursor-pointer"
+                            title="Hapus Tipe"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="text-[8px] font-bold uppercase text-slate-500 block mb-0.5">
+                            Harga Jual (IDR)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            required
+                            value={item.price}
+                            onChange={(e) => {
+                              const val = Math.max(0, Number(e.target.value));
+                              setNewProject(prev => {
+                                const updatedTypes = prev.unitTypes.map((u, i) => i === idx ? { ...u, price: val } : u);
+                                const minPrice = updatedTypes.length > 0 ? Math.min(...updatedTypes.map(u => u.price || 0)) : val;
+                                return {
+                                  ...prev,
+                                  unitTypes: updatedTypes,
+                                  priceStart: minPrice
+                                };
+                              });
+                            }}
+                            className="w-full px-2 py-1 text-xs font-mono font-bold rounded border border-emerald-300 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[8px] font-bold uppercase text-slate-500 block mb-0.5">
+                            Luas Bangunan (LB)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="m²"
+                            value={item.buildingArea || ''}
+                            onChange={(e) => {
+                              const val = e.target.value ? Number(e.target.value) : undefined;
+                              setNewProject(prev => ({
+                                ...prev,
+                                unitTypes: prev.unitTypes.map((u, i) => i === idx ? { ...u, buildingArea: val } : u)
+                              }));
+                            }}
+                            className="w-full px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-750 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[8px] font-bold uppercase text-slate-500 block mb-0.5">
+                            Luas Tanah (LT)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="m²"
+                            value={item.surfaceArea || ''}
+                            onChange={(e) => {
+                              const val = e.target.value ? Number(e.target.value) : undefined;
+                              setNewProject(prev => ({
+                                ...prev,
+                                unitTypes: prev.unitTypes.map((u, i) => i === idx ? { ...u, surfaceArea: val } : u)
+                              }));
+                            }}
+                            className="w-full px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-750 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between pt-1 border-t border-slate-200 dark:border-slate-800 text-[10px]">
+                  <span className="text-slate-500 font-medium">Harga Mulai (Price Start Otomatis):</span>
+                  <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                    Rp {(newProject.unitTypes.length > 0 ? Math.min(...newProject.unitTypes.map(u => u.price || 0)) : newProject.priceStart).toLocaleString("id-ID")}
+                  </span>
+                </div>
               </div>
 
               {/* Rincian Alokasi Stok Kaveling Awal */}
@@ -1553,30 +1787,147 @@ export const ProjectManagementView: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">
-                    Pilihan Tipe Unit (Pisahkan Koma)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: kalista 45, elysium 65"
-                    value={projectToEdit.typeUnitsStr}
-                    onChange={(e) => setProjectToEdit(prev => prev ? ({ ...prev, typeUnitsStr: e.target.value }) : null)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
+              {/* Builder Multi-Tipe & Harga Satuan untuk Edit */}
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-950/50 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="text-[10.5px] font-black uppercase text-slate-800 dark:text-slate-200 tracking-wider block">
+                      Daftar Tipe Unit & Harga Satuan
+                    </label>
+                    <span className="text-[9.5px] text-slate-400">
+                      Ubah atau tambah tipe rumah dan tentukan harga jual masing-masing
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProjectToEdit(prev => prev ? ({
+                        ...prev,
+                        unitTypes: [
+                          ...prev.unitTypes,
+                          { id: "ut-edit-" + Date.now(), name: "", price: 500000000 }
+                        ]
+                      }) : null);
+                    }}
+                    className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer shadow-xs transition-colors"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Tambah Tipe</span>
+                  </button>
                 </div>
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">
-                    Mulai Harga (IDR)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={projectToEdit.priceStart}
-                    onChange={(e) => setProjectToEdit(prev => prev ? ({ ...prev, priceStart: Number(e.target.value) }) : null)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
+
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                  {projectToEdit.unitTypes.map((item, idx) => (
+                    <div key={item.id || idx} className="p-2.5 bg-white dark:bg-slate-900 rounded-lg border border-slate-250 dark:border-slate-800 shadow-2xs space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[9px] font-bold font-mono text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0.5 rounded">
+                          Tipe {idx + 1}
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Nama Tipe (Contoh: Tipe 45 / Amaris)"
+                          value={item.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setProjectToEdit(prev => prev ? ({
+                              ...prev,
+                              unitTypes: prev.unitTypes.map((u, i) => i === idx ? { ...u, name: val } : u)
+                            }) : null);
+                          }}
+                          className="flex-1 px-2.5 py-1 text-xs font-bold rounded border border-slate-200 dark:border-slate-750 bg-white dark:bg-slate-950 text-slate-850 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                        {projectToEdit.unitTypes.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProjectToEdit(prev => prev ? ({
+                                ...prev,
+                                unitTypes: prev.unitTypes.filter((_, i) => i !== idx)
+                              }) : null);
+                            }}
+                            className="p-1 text-slate-400 hover:text-red-500 transition-colors cursor-pointer"
+                            title="Hapus Tipe"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="text-[8.5px] font-bold uppercase text-slate-500 block mb-0.5">
+                            Harga Jual (IDR)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            required
+                            value={item.price}
+                            onChange={(e) => {
+                              const val = Math.max(0, Number(e.target.value));
+                              setProjectToEdit(prev => {
+                                if (!prev) return null;
+                                const updatedTypes = prev.unitTypes.map((u, i) => i === idx ? { ...u, price: val } : u);
+                                const minPrice = updatedTypes.length > 0 ? Math.min(...updatedTypes.map(u => u.price || 0)) : val;
+                                return {
+                                  ...prev,
+                                  unitTypes: updatedTypes,
+                                  priceStart: minPrice
+                                };
+                              });
+                            }}
+                            className="w-full px-2 py-1 text-xs font-mono font-bold rounded border border-emerald-300 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[8.5px] font-bold uppercase text-slate-500 block mb-0.5">
+                            Luas Bangunan (LB)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="m²"
+                            value={item.buildingArea || ''}
+                            onChange={(e) => {
+                              const val = e.target.value ? Number(e.target.value) : undefined;
+                              setProjectToEdit(prev => prev ? ({
+                                ...prev,
+                                unitTypes: prev.unitTypes.map((u, i) => i === idx ? { ...u, buildingArea: val } : u)
+                              }) : null);
+                            }}
+                            className="w-full px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-750 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[8.5px] font-bold uppercase text-slate-500 block mb-0.5">
+                            Luas Tanah (LT)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="m²"
+                            value={item.surfaceArea || ''}
+                            onChange={(e) => {
+                              const val = e.target.value ? Number(e.target.value) : undefined;
+                              setProjectToEdit(prev => prev ? ({
+                                ...prev,
+                                unitTypes: prev.unitTypes.map((u, i) => i === idx ? { ...u, surfaceArea: val } : u)
+                              }) : null);
+                            }}
+                            className="w-full px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-750 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between pt-1 border-t border-slate-200 dark:border-slate-800 text-[10px]">
+                  <span className="text-slate-500 font-medium">Harga Mulai Terendah (Price Start):</span>
+                  <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                    Rp {(projectToEdit.unitTypes.length > 0 ? Math.min(...projectToEdit.unitTypes.map(u => u.price || 0)) : projectToEdit.priceStart).toLocaleString("id-ID")}
+                  </span>
                 </div>
               </div>
 
@@ -2253,12 +2604,48 @@ export const ProjectManagementView: React.FC = () => {
             </div>
 
             <div className="p-5 space-y-4">
-              <div className="p-3.5 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-150 dark:border-slate-800 space-y-1">
-                <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Proyek Acuan & Harga Mulai</span>
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-950/40 rounded-xl border border-slate-150 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Proyek Acuan</span>
+                  {selectedKprUnitType && (
+                    <span className="text-[9.5px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 rounded font-mono">
+                      {selectedKprUnitType.name}
+                    </span>
+                  )}
+                </div>
                 <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">{selectedKprProject.name}</h4>
                 <p className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                  Harga Unit: Rp {(selectedKprProject.priceStart).toLocaleString("id-ID")}
+                  Harga Unit Terpilih: Rp {activeKprPrice.toLocaleString("id-ID")}
                 </p>
+
+                {/* Dropdown pilih tipe unit jika ada lebih dari 1 tipe */}
+                {((selectedKprProject.unitTypes && selectedKprProject.unitTypes.length > 0) || (selectedKprProject.typeUnits && selectedKprProject.typeUnits.length > 1)) && (
+                  <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800/60">
+                    <label className="text-[9px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+                      Pilih Tipe Unit untuk Dihitung:
+                    </label>
+                    <select
+                      value={selectedKprUnitType?.id || selectedKprUnitType?.name || ""}
+                      onChange={(e) => {
+                        const allTypes = (selectedKprProject.unitTypes && selectedKprProject.unitTypes.length > 0)
+                          ? selectedKprProject.unitTypes
+                          : selectedKprProject.typeUnits.map((t, idx) => ({ id: `t-${idx}`, name: t, price: selectedKprProject.priceStart }));
+                        const found = allTypes.find(u => u.id === e.target.value || u.name === e.target.value);
+                        if (found) setSelectedKprUnitType(found);
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    >
+                      {((selectedKprProject.unitTypes && selectedKprProject.unitTypes.length > 0)
+                        ? selectedKprProject.unitTypes
+                        : selectedKprProject.typeUnits.map((t, idx) => ({ id: `t-${idx}`, name: t, price: selectedKprProject.priceStart }))
+                      ).map((u, i) => (
+                        <option key={u.id || i} value={u.id || u.name}>
+                          {u.name} — Rp {u.price.toLocaleString("id-ID")} {u.buildingArea ? `(LB ${u.buildingArea} / LT ${u.surfaceArea || '-'})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2277,7 +2664,7 @@ export const ProjectManagementView: React.FC = () => {
                     className="w-full accent-blue-600 cursor-pointer h-1.5 bg-slate-150 rounded-lg"
                   />
                   <div className="text-[10px] text-slate-450 font-bold">
-                    Nominal DP: <span className="font-mono text-slate-700 dark:text-slate-300 font-bold">Rp {((selectedKprProject.priceStart * kprDpPercent) / 100).toLocaleString("id-ID")}</span>
+                    Nominal DP: <span className="font-mono text-slate-700 dark:text-slate-300 font-bold">Rp {((activeKprPrice * kprDpPercent) / 100).toLocaleString("id-ID")}</span>
                   </div>
                 </div>
 

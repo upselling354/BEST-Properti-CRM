@@ -1863,9 +1863,20 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-250 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
                       >
                         <option value="">-- Pilih Tipe --</option>
-                        {projects.find(p => p.name === newLead.namaProyek)?.typeUnits.map((t, i) => (
-                          <option key={i} value={t}>{t}</option>
-                        )) || <option value="Standar">Standar</option>}
+                        {(() => {
+                          const proj = projects.find(p => p.name === newLead.namaProyek);
+                          if (!proj) return <option value="Standar">Standar</option>;
+                          if (proj.unitTypes && proj.unitTypes.length > 0) {
+                            return proj.unitTypes.map((u, i) => (
+                              <option key={u.id || i} value={u.name}>
+                                {u.name} — Rp {(u.price >= 1000000000 ? (u.price / 1000000000).toFixed(2).replace(/\.?0+$/, '') + ' M' : (u.price / 1000000).toFixed(0) + ' Jt')}
+                              </option>
+                            ));
+                          }
+                          return proj.typeUnits.map((t, i) => (
+                            <option key={i} value={t}>{t}</option>
+                          ));
+                        })()}
                       </select>
                     </div>
 
@@ -2072,9 +2083,20 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:outline-none"
                   >
                     <option value="">-- Pilih Tipe --</option>
-                    {projects.find(p => p.name === leadToEdit.namaProyek)?.typeUnits.map((t, i) => (
-                      <option key={i} value={t}>{t}</option>
-                    )) || <option value="Standard">Standard</option>}
+                    {(() => {
+                      const proj = projects.find(p => p.name === leadToEdit.namaProyek);
+                      if (!proj) return <option value="Standard">Standard</option>;
+                      if (proj.unitTypes && proj.unitTypes.length > 0) {
+                        return proj.unitTypes.map((u, i) => (
+                          <option key={u.id || i} value={u.name}>
+                            {u.name} — Rp {(u.price >= 1000000000 ? (u.price / 1000000000).toFixed(2).replace(/\.?0+$/, '') + ' M' : (u.price / 1000000).toFixed(0) + ' Jt')}
+                          </option>
+                        ));
+                      }
+                      return proj.typeUnits.map((t, i) => (
+                        <option key={i} value={t}>{t}</option>
+                      ));
+                    })()}
                   </select>
                 </div>
 
