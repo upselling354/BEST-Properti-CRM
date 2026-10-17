@@ -1524,8 +1524,36 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateProject = (proj: PropertyProject) => {
+    const existing = projects.find((p) => p.id === proj.id);
+    const oldName = existing?.name;
+
     setProjects((prev) => prev.map((p) => (p.id === proj.id ? proj : p)));
-    setDoc(doc(db, "projects", proj.id), proj).catch(e => console.error(e));
+    setDoc(doc(db, "projects", proj.id), proj).catch((e) => console.error(e));
+
+    // Cascade update leads if project name was changed
+    if (oldName && oldName !== proj.name) {
+      setLeads((prev) =>
+        prev.map((l) => (l.namaProyek === oldName ? { ...l, namaProyek: proj.name } : l))
+      );
+    }
+
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Update Project",
+      `Memperbarui profil proyek dan alokasi stok: ${proj.name}`
+    );
+
+    setNotifications((prev) => [
+      {
+        id: "notif-" + Date.now(),
+        text: `Data & alokasi stok project '${proj.name}' berhasil diperbarui.`,
+        time: "Baru saja",
+        read: false,
+        type: "system",
+      },
+      ...prev,
+    ]);
   };
 
   const addActivity = (actData: Omit<DailyActivity, "id">) => {

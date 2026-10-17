@@ -27,7 +27,10 @@ import {
   SlidersHorizontal,
   ChevronDown,
   Calculator,
-  History
+  History,
+  LayoutGrid,
+  Table,
+  CheckCheck
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { PropertyProject } from "../types";
@@ -55,6 +58,8 @@ export const ProjectManagementView: React.FC = () => {
 
   const [managedProjects, setManagedProjects] = useState<PropertyProject[]>(projects);
   const [showAddProjectModal, setShowAddProjectModal] = useState(false);
+  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [successToast, setSuccessToast] = useState<string | null>(null);
 
   // Search & Filter & Sort state
   const [searchQuery, setSearchQuery] = useState("");
@@ -380,7 +385,8 @@ export const ProjectManagementView: React.FC = () => {
       totalUnits: available + booking + sold // Sync overall sum accurately
     };
     
-    // Dispatch onto global state & immediately adjust modal viewer scope
+    // Dispatch onto global state & immediately adjust modal viewer scope & local state
+    setManagedProjects(prev => prev.map(p => p.id === updatedProj.id ? updatedProj : p));
     updateProject(updatedProj);
     setSelectedSiteplanProject(updatedProj);
 
@@ -414,22 +420,31 @@ export const ProjectManagementView: React.FC = () => {
     e.preventDefault();
     if (!newProject.name || !newProject.location) return;
 
+    const available = Math.max(0, Number(newProject.unitAvailable) || 0);
+    const booking = Math.max(0, Number(newProject.unitBooking) || 0);
+    const sold = Math.max(0, Number(newProject.unitSold) || 0);
+    const calculatedTotal = available + booking + sold > 0 ? available + booking + sold : (Number(newProject.totalUnits) || 50);
+
     const added: PropertyProject = {
       id: "proj-" + Date.now(),
-      name: newProject.name,
-      location: newProject.location,
-      typeUnits: newProject.typeUnitsStr ? newProject.typeUnitsStr.split(",").map(s => s.trim()) : ["Tipe Standard"],
-      totalUnits: Number(newProject.totalUnits) || 50,
-      unitAvailable: Number(newProject.unitAvailable) || 50,
-      unitBooking: Number(newProject.unitBooking) || 0,
-      unitSold: Number(newProject.unitSold) || 0,
+      name: newProject.name.trim(),
+      location: newProject.location.trim(),
+      typeUnits: newProject.typeUnitsStr ? newProject.typeUnitsStr.split(",").map(s => s.trim()).filter(Boolean) : ["Tipe Standard"],
+      totalUnits: calculatedTotal,
+      unitAvailable: available,
+      unitBooking: booking,
+      unitSold: sold,
       priceStart: Number(newProject.priceStart) || 500000000,
       priceListUrl: "#",
       marketingKitUrl: "#",
       description: newProject.description || "Residensial eksklusif modern.",
     };
 
+    setManagedProjects(prev => [...prev, added]);
     addProject(added);
+    addStockLog(added.name, "Pendaftaran Proyek Baru", 0, calculatedTotal);
+    setSuccessToast(`Proyek baru "${added.name}" berhasil didaftarkan dan stok langsung aktif!`);
+    setTimeout(() => setSuccessToast(null), 4000);
     setShowAddProjectModal(false);
     // Reset State
     setNewProject({
@@ -443,6 +458,99 @@ export const ProjectManagementView: React.FC = () => {
       priceStart: 500000000,
       description: "",
     });
+  };
+
+  // Edit Project state & handlers
+  const [projectToEdit, setProjectToEdit] = useState<{
+    id: string;
+    name: string;
+    location: string;
+    typeUnitsStr: string;
+    totalUnits: number;
+    unitAvailable: number;
+    unitBooking: number;
+    unitSold: number;
+    priceStart: number;
+    description: string;
+    priceListUrl: string;
+    marketingKitUrl: string;
+  } | null>(null);
+
+  const handleOpenEditModal = (proj: PropertyProject) => {
+    setProjectToEdit({
+      id: proj.id,
+      name: proj.name,
+      location: proj.location,
+      typeUnitsStr: (proj.typeUnits || []).join(", "),
+      totalUnits: proj.totalUnits,
+      unitAvailable: proj.unitAvailable,
+      unitBooking: proj.unitBooking,
+      unitSold: proj.unitSold,
+      priceStart: proj.priceStart,
+      description: proj.description || "",
+      priceListUrl: proj.priceListUrl || "",
+      marketingKitUrl: proj.marketingKitUrl || "",
+    });
+  };
+
+  const handleUpdateProjectSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!projectToEdit) return;
+
+    const parsedTypes = projectToEdit.typeUnitsStr
+      .split(",")
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    const available = Math.max(0, Number(projectToEdit.unitAvailable) || 0);
+    const booking = Math.max(0, Number(projectToEdit.unitBooking) || 0);
+    const sold = Math.max(0, Number(projectToEdit.unitSold) || 0);
+    const calculatedTotal = available + booking + sold;
+
+    const existing = managedProjects.find((p) => p.id === projectToEdit.id);
+
+    const updated: PropertyProject = {
+      ...(existing || {}),
+      id: projectToEdit.id,
+      name: projectToEdit.name.trim(),
+      location: projectToEdit.location.trim(),
+      typeUnits: parsedTypes.length > 0 ? parsedTypes : existing?.typeUnits || ["Unit Standar"],
+      totalUnits: calculatedTotal,
+      unitAvailable: available,
+      unitBooking: booking,
+      unitSold: sold,
+      priceStart: Math.max(0, Number(projectToEdit.priceStart) || 0),
+      description: projectToEdit.description.trim(),
+      priceListUrl: projectToEdit.priceListUrl || existing?.priceListUrl || "#",
+      marketingKitUrl: projectToEdit.marketingKitUrl || existing?.marketingKitUrl || "#",
+    };
+
+    // Instant optimistic update
+    setManagedProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    updateProject(updated);
+
+    if (existing) {
+      if (existing.unitAvailable !== available) {
+        addStockLog(updated.name, "Stok Tersedia (Diedit Manual)", existing.unitAvailable, available);
+      }
+      if (existing.unitBooking !== booking) {
+        addStockLog(updated.name, "Stok Booking (Diedit Manual)", existing.unitBooking, booking);
+      }
+      if (existing.unitSold !== sold) {
+        addStockLog(updated.name, "Stok Terjual (Diedit Manual)", existing.unitSold, sold);
+      }
+      if (
+        existing.name !== updated.name ||
+        existing.location !== updated.location ||
+        existing.priceStart !== updated.priceStart
+      ) {
+        addStockLog(updated.name, "Data Profil Proyek Diperbarui", existing.priceStart, updated.priceStart);
+      }
+    }
+
+    setSuccessToast(`Data proyek "${updated.name}" dan rincian stok kaveling berhasil disimpan!`);
+    setTimeout(() => setSuccessToast(null), 4000);
+    setProjectToEdit(null);
   };
 
   // Quick interactive Stock Counters
@@ -476,11 +584,41 @@ export const ProjectManagementView: React.FC = () => {
       totalUnits // auto recalculate
     };
 
+    setManagedProjects((prev) => prev.map((p) => (p.id === projId ? finalProj : p)));
     updateProject(finalProj);
 
     // Record stock changes log
     const labelMap = { available: "Tersedia", booking: "Hold/Booking", sold: "Sold/Terjual" };
     addStockLog(updatedProj.name, `Stok ${labelMap[type]} (${dir === 'up' ? 'Bertambah' : 'Berkurang'})`, prevValue, newValue);
+  };
+
+  // Direct numeric input edit for instant stock update
+  const handleDirectStockChange = (projId: string, type: 'available' | 'booking' | 'sold', rawVal: number) => {
+    const updatedProj = managedProjects.find(p => p.id === projId);
+    if (!updatedProj) return;
+
+    const prevValue = type === 'available' ? updatedProj.unitAvailable : type === 'booking' ? updatedProj.unitBooking : updatedProj.unitSold;
+    const newValue = Math.max(0, rawVal || 0);
+    if (prevValue === newValue) return;
+
+    const available = type === 'available' ? newValue : updatedProj.unitAvailable;
+    const booking = type === 'booking' ? newValue : updatedProj.unitBooking;
+    const sold = type === 'sold' ? newValue : updatedProj.unitSold;
+    const totalUnits = available + booking + sold;
+
+    const finalProj: PropertyProject = {
+      ...updatedProj,
+      unitAvailable: available,
+      unitBooking: booking,
+      unitSold: sold,
+      totalUnits
+    };
+
+    setManagedProjects((prev) => prev.map((p) => (p.id === projId ? finalProj : p)));
+    updateProject(finalProj);
+
+    const labelMap = { available: "Tersedia", booking: "Hold/Booking", sold: "Sold/Terjual" };
+    addStockLog(updatedProj.name, `Stok ${labelMap[type]} (Diubah Langsung)`, prevValue, newValue);
   };
 
   // Calculated overall stocks stats
@@ -549,20 +687,50 @@ export const ProjectManagementView: React.FC = () => {
                 Filter & Urutkan Proyek
               </h3>
               <p className="text-[10px] text-slate-450 mt-0.5 font-semibold">
-                Saring berdasarkan lokasi, status persediaan kaveling, dan urutkan harga.
+                Saring lokasi, status persediaan kaveling, dan pilih tampilan kartu atau tabel master.
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 w-full lg:w-auto">
+          <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+            {/* View Mode Toggle */}
+            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
+                  viewMode === "grid"
+                    ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                }`}
+                title="Tampilan Kartu Bento"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Kartu Bento</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("table")}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
+                  viewMode === "table"
+                    ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs"
+                    : "text-slate-500 hover:text-slate-800 dark:text-slate-400"
+                }`}
+                title="Tampilan Tabel Master Persediaan Stok"
+              >
+                <Table className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Tabel Master</span>
+              </button>
+            </div>
+
             {/* Search Input */}
-            <div className="relative">
+            <div className="relative flex-1 sm:w-48 lg:w-56">
               <span className="absolute inset-y-0 left-0 flex items-center pl-2.5 pointer-events-none text-slate-400">
                 <Search className="w-3.5 h-3.5" />
               </span>
               <input
                 type="text"
-                placeholder="Cari nama/lokasi proyek..."
+                placeholder="Cari nama/lokasi..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-8 pr-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-250 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -602,14 +770,32 @@ export const ProjectManagementView: React.FC = () => {
               <option value="none">Urutan Standard</option>
               <option value="price-asc">Harga: Terendah ke Tinggi</option>
               <option value="price-desc">Harga: Tertinggi ke Rendah</option>
-              <option value="sales-rate">Penjualan: Terbanyak / Terjual %</option>
+              <option value="sales-rate">Penjualan: Terbanyak %</option>
               <option value="name-asc">Nama Proyek: A - Z</option>
             </select>
           </div>
         </div>
       </div>
 
-      {/* Bento Project Listing cards */}
+      {/* SUCCESS TOAST BANNER */}
+      {successToast && (
+        <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700/60 rounded-2xl flex items-center justify-between text-emerald-800 dark:text-emerald-200 text-xs font-bold shadow-md animate-fade-in">
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0">
+              <CheckCheck className="w-4 h-4" />
+            </div>
+            <span>{successToast}</span>
+          </div>
+          <button
+            onClick={() => setSuccessToast(null)}
+            className="p-1 text-emerald-600 hover:text-emerald-900 dark:text-emerald-400 dark:hover:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Project Listing: Grid or Table View */}
       {filteredProjects.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-12 rounded-2xl text-center space-y-3">
           <AlertCircle className="w-12 h-12 text-slate-400 mx-auto animate-bounce" />
@@ -617,21 +803,22 @@ export const ProjectManagementView: React.FC = () => {
           <p className="text-xs text-slate-450 max-w-md mx-auto leading-relaxed">Kami tidak dapat menemukan proyek properti yang cocok dengan filter atau kata kunci pencarian Anda. Silakan coba sesuaikan filter Anda.</p>
           <button 
             onClick={() => { setSearchQuery(""); setFilterLocation("All"); setFilterStatus("All"); setSortBy("none"); }}
-            className="px-4 py-1.5 bg-blue-800 hover:bg-blue-900 text-white rounded-lg text-xs font-bold transition-all shadow-xs"
+            className="px-4 py-1.5 bg-blue-800 hover:bg-blue-900 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer"
           >
             Reset Semua Filter
           </button>
         </div>
-      ) : (
+      ) : viewMode === "grid" ? (
+        /* BENTO CARDS VIEW */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredProjects.map((proj) => {
             const pic = projectPhotos[managedProjects.findIndex(p => p.id === proj.id) % projectPhotos.length] || projectPhotos[0];
-            const percentSold = Math.round((proj.unitSold / proj.totalUnits) * 100);
+            const percentSold = proj.totalUnits > 0 ? Math.round((proj.unitSold / proj.totalUnits) * 100) : 0;
 
             return (
               <div 
                 key={proj.id} 
-                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col justify-between"
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
               >
                 {/* Image Frame background */}
                 <div className="h-44 relative overflow-hidden bg-slate-900">
@@ -648,7 +835,7 @@ export const ProjectManagementView: React.FC = () => {
                   </span>
 
                   {/* Status percentage */}
-                  <span className="absolute top-3 right-3 px-2 py-0.5 bg-blue-800 text-white font-mono text-[9px] font-bold rounded">
+                  <span className="absolute top-3 right-3 px-2 py-0.5 bg-blue-800 text-white font-mono text-[9px] font-bold rounded shadow-xs">
                     {percentSold}% Terjual
                   </span>
                 </div>
@@ -656,22 +843,33 @@ export const ProjectManagementView: React.FC = () => {
                 {/* Info Detail block */}
                 <div className="p-4 flex-1 flex flex-col justify-between space-y-4">
                   
-                  {/* Title and descriptions */}
+                  {/* Title and descriptions with CLEAR Prominent Edit Button */}
                   <div className="space-y-1">
-                    <div className="flex items-start justify-between">
+                    <div className="flex items-start justify-between gap-2">
                       <h4 className="font-bold text-slate-900 dark:text-slate-100 text-sm tracking-tight">{proj.name}</h4>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteConfirmation({
-                          isOpen: true,
-                          projectId: proj.id,
-                          projectName: proj.name
-                        })}
-                        className="p-1 text-slate-400 hover:text-red-500 hover:bg-slate-150 dark:hover:bg-slate-800 rounded transition-colors shrink-0"
-                        title="Hapus Project"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditModal(proj)}
+                          className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/80 rounded-lg text-xs font-bold flex items-center gap-1 transition-all cursor-pointer shadow-2xs active:scale-95"
+                          title="Edit Seluruh Data Proyek & Alokasi Stok"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteConfirmation({
+                            isOpen: true,
+                            projectId: proj.id,
+                            projectName: proj.name
+                          })}
+                          className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors shrink-0 cursor-pointer"
+                          title="Hapus Project"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                     <p className="text-[10px] text-slate-400 flex items-center gap-1 font-semibold">
                       <MapPin className="w-3 h-3 text-red-500 shrink-0" />
@@ -685,25 +883,25 @@ export const ProjectManagementView: React.FC = () => {
                   {/* Segmented Stock Distribution bar */}
                   <div className="space-y-1.5 pt-1 text-left">
                     <div className="flex justify-between text-[8px] font-extrabold text-slate-400 uppercase tracking-widest">
-                      <span>Peta Proporsi Stok</span>
+                      <span>Peta Proporsi Stok ({proj.totalUnits} Total Unit)</span>
                       <span className="font-mono text-[9.5px] text-slate-500 font-extrabold">{percentSold}% Terjual</span>
                     </div>
                     <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex shadow-inner">
-                      {proj.unitSold > 0 && (
+                      {proj.unitSold > 0 && proj.totalUnits > 0 && (
                         <div 
                           style={{ width: `${(proj.unitSold / proj.totalUnits) * 100}%` }}
                           className="bg-rose-500 h-full transition-all duration-300 border-r border-white/10"
                           title={`Terjual: ${proj.unitSold} unit`}
                         />
                       )}
-                      {proj.unitBooking > 0 && (
+                      {proj.unitBooking > 0 && proj.totalUnits > 0 && (
                         <div 
                           style={{ width: `${(proj.unitBooking / proj.totalUnits) * 100}%` }}
                           className="bg-amber-500 h-full transition-all duration-300 border-r border-white/10 animate-pulse"
                           title={`Booking Hold: ${proj.unitBooking} unit`}
                         />
                       )}
-                      {proj.unitAvailable > 0 && (
+                      {proj.unitAvailable > 0 && proj.totalUnits > 0 && (
                         <div 
                           style={{ width: `${(proj.unitAvailable / proj.totalUnits) * 100}%` }}
                           className="bg-emerald-500 h-full transition-all duration-300"
@@ -718,23 +916,43 @@ export const ProjectManagementView: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Micro Stock Progress meters with Clickable Triggers */}
+                  {/* Micro Stock Progress meters with Clickable Triggers & DIRECT NUMERIC INPUT */}
                   <div className="space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-                    <h5 className="text-[10px] text-slate-400 uppercase font-extrabold tracking-wider mb-2 block text-left">Manajemen Stock Kaveling</h5>
+                    <div className="flex items-center justify-between">
+                      <h5 className="text-[10px] text-slate-400 uppercase font-extrabold tracking-wider block text-left">Manajemen Stock Kaveling</h5>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditModal(proj)}
+                        className="text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 cursor-pointer"
+                        title="Buka form edit stok kaveling lengkap"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>Form Edit Stok</span>
+                      </button>
+                    </div>
                     
                     {/* Stock counter 1: Available */}
                     <div className="flex items-center justify-between text-xs font-medium">
                       <span className="text-slate-600 dark:text-slate-400">Available Stock</span>
-                      <div className="flex items-center gap-2 font-bold font-mono text-slate-850 dark:text-slate-200">
+                      <div className="flex items-center gap-1.5 font-bold font-mono text-slate-850 dark:text-slate-200">
                         <button 
+                          type="button"
                           onClick={() => adjustStock(proj.id, 'available', 'down')}
-                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 hover:text-blue-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          className="w-7 h-7 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 hover:text-blue-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
                           title="Kurangi Stock"
                         >-</button>
-                        <span className="w-7 text-center">{proj.unitAvailable}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={proj.unitAvailable}
+                          onChange={(e) => handleDirectStockChange(proj.id, 'available', parseInt(e.target.value) || 0)}
+                          className="w-14 text-center py-1 px-1 rounded-lg border border-slate-200 dark:border-slate-750 bg-white dark:bg-slate-950 font-bold font-mono text-xs text-emerald-600 dark:text-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-500 shadow-2xs"
+                          title="Ketik langsung angka stok tersedia di sini"
+                        />
                         <button 
+                          type="button"
                           onClick={() => adjustStock(proj.id, 'available', 'up')}
-                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 hover:text-blue-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          className="w-7 h-7 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-blue-100 hover:text-blue-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
                           title="Tambah Stock"
                         >+</button>
                       </div>
@@ -743,16 +961,25 @@ export const ProjectManagementView: React.FC = () => {
                     {/* Stock counter 2: Booking */}
                     <div className="flex items-center justify-between text-xs font-medium">
                       <span className="text-slate-600 dark:text-slate-400">Booking Hold (UTJ)</span>
-                      <div className="flex items-center gap-2 font-bold font-mono text-slate-850 dark:text-slate-200">
+                      <div className="flex items-center gap-1.5 font-bold font-mono text-slate-850 dark:text-slate-200">
                         <button 
+                          type="button"
                           onClick={() => adjustStock(proj.id, 'booking', 'down')}
-                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-orange-100 hover:text-orange-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          className="w-7 h-7 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-orange-100 hover:text-orange-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
                           title="Kurangi Booking"
                         >-</button>
-                        <span className="w-7 text-center">{proj.unitBooking}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={proj.unitBooking}
+                          onChange={(e) => handleDirectStockChange(proj.id, 'booking', parseInt(e.target.value) || 0)}
+                          className="w-14 text-center py-1 px-1 rounded-lg border border-slate-200 dark:border-slate-750 bg-white dark:bg-slate-950 font-bold font-mono text-xs text-amber-600 dark:text-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-500 shadow-2xs"
+                          title="Ketik langsung angka stok booking di sini"
+                        />
                         <button 
+                          type="button"
                           onClick={() => adjustStock(proj.id, 'booking', 'up')}
-                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-orange-100 hover:text-orange-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          className="w-7 h-7 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-orange-100 hover:text-orange-600 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
                           title="Tambah Booking"
                         >+</button>
                       </div>
@@ -761,16 +988,25 @@ export const ProjectManagementView: React.FC = () => {
                     {/* Stock counter 3: Sold */}
                     <div className="flex items-center justify-between text-xs font-medium">
                       <span className="text-slate-600 dark:text-slate-400">Sold Out (Akad/Lunas)</span>
-                      <div className="flex items-center gap-2 font-bold font-mono text-slate-850 dark:text-slate-200">
+                      <div className="flex items-center gap-1.5 font-bold font-mono text-slate-850 dark:text-slate-200">
                         <button 
+                          type="button"
                           onClick={() => adjustStock(proj.id, 'sold', 'down')}
-                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-green-150 hover:text-green-650 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          className="w-7 h-7 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-green-150 hover:text-green-650 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
                           title="Kurangi Terjual"
                         >-</button>
-                        <span className="w-7 text-center">{proj.unitSold}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={proj.unitSold}
+                          onChange={(e) => handleDirectStockChange(proj.id, 'sold', parseInt(e.target.value) || 0)}
+                          className="w-14 text-center py-1 px-1 rounded-lg border border-slate-200 dark:border-slate-750 bg-white dark:bg-slate-950 font-bold font-mono text-xs text-rose-600 dark:text-rose-400 focus:outline-none focus:ring-1 focus:ring-rose-500 shadow-2xs"
+                          title="Ketik langsung angka stok terjual di sini"
+                        />
                         <button 
+                          type="button"
                           onClick={() => adjustStock(proj.id, 'sold', 'up')}
-                          className="w-8 h-8 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-green-150 hover:text-green-650 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
+                          className="w-7 h-7 text-sm bg-slate-100 dark:bg-slate-800 hover:bg-green-150 hover:text-green-650 rounded-lg flex items-center justify-center font-bold active:scale-90 transition-transform cursor-pointer text-slate-800 dark:text-slate-200"
                           title="Tambah Terjual"
                         >+</button>
                       </div>
@@ -818,30 +1054,217 @@ export const ProjectManagementView: React.FC = () => {
 
                 </div>
 
-                {/* Marketing Kit File Downloads panel */}
+                {/* Card Action footer with Edit Proyek & Stok button */}
                 <div className="p-3 bg-slate-50 dark:bg-slate-950/40 border-t border-slate-100 dark:border-slate-800 flex gap-2 shrink-0">
                   <button
+                    onClick={() => handleOpenEditModal(proj)}
+                    className="flex-1 py-2 px-2.5 bg-blue-600 hover:bg-blue-700 text-white text-[10.5px] font-bold rounded-lg flex items-center justify-center gap-1.5 shadow-xs cursor-pointer transition-transform active:scale-95"
+                    title="Edit Profil & Persediaan Stok Proyek"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit Proyek & Stok</span>
+                  </button>
+                  <button
                     onClick={() => setSelectedPriceListProject(proj)}
-                    className="flex-1 py-2 px-2.5 bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-800 text-[10px] font-bold rounded-lg hover:bg-slate-100 dark:hover:bg-slate-850 text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                    className="py-2 px-2.5 bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-800 text-[10px] font-bold rounded-lg hover:bg-slate-100 dark:hover:bg-slate-850 text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                    title="Price List PDF"
                   >
                     <FileText className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                    <span>Price List PDF</span>
+                    <span>Price List</span>
                   </button>
                   <button
                     onClick={() => {
                       setSelectedMarketingKitProject(proj);
                       setActiveMarketingKitTab("Flyer");
                     }}
-                    className="flex-1 py-2 px-2.5 bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-800 text-[10px] font-bold rounded-lg hover:bg-slate-100 dark:hover:bg-slate-850 text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                    className="py-2 px-2.5 bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-800 text-[10px] font-bold rounded-lg hover:bg-slate-100 dark:hover:bg-slate-850 text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
+                    title="Marketing Kit"
                   >
                     <ImageIcon className="w-3.5 h-3.5 text-orange-500 shrink-0" />
-                    <span>Marketing Kit</span>
+                    <span>Kit</span>
                   </button>
                 </div>
 
               </div>
             );
           })}
+        </div>
+      ) : (
+        /* MASTER TABLE INVENTORY VIEW */
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden text-left">
+          <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Table className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <span>Tabel Master Persediaan Stok Kaveling</span>
+              </h3>
+              <p className="text-[10px] text-slate-450 mt-0.5">
+                Ketik langsung angka persediaan pada kolom stok atau tekan tombol edit untuk mengubah data lengkap proyek.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-mono font-bold self-start sm:self-auto">
+              Total {filteredProjects.length} Proyek
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50/75 dark:bg-slate-950/50 border-b border-slate-200 dark:border-slate-800 text-[10px] text-slate-450 uppercase tracking-widest font-black">
+                  <th className="py-3 px-3.5">Proyek & Lokasi</th>
+                  <th className="py-3 px-3">Tipe Unit</th>
+                  <th className="py-3 px-3">Harga Mulai</th>
+                  <th className="py-3 px-2 text-center text-emerald-600 dark:text-emerald-400">Ready Stock</th>
+                  <th className="py-3 px-2 text-center text-amber-600 dark:text-amber-400">Booking (UTJ)</th>
+                  <th className="py-3 px-2 text-center text-rose-600 dark:text-rose-400">Sold (Terjual)</th>
+                  <th className="py-3 px-2 text-center">Total Kaveling</th>
+                  <th className="py-3 px-3 text-center">% Terjual</th>
+                  <th className="py-3 px-4 text-center">Aksi / Pengelolaan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
+                {filteredProjects.map((proj) => {
+                  const percentSold = proj.totalUnits > 0 ? Math.round((proj.unitSold / proj.totalUnits) * 100) : 0;
+                  return (
+                    <tr key={proj.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-950/40 transition-colors">
+                      <td className="py-3 px-3.5">
+                        <div className="font-bold text-slate-900 dark:text-slate-100 text-xs">{proj.name}</div>
+                        <div className="text-[10px] text-slate-450 flex items-center gap-1 mt-0.5">
+                          <MapPin className="w-3 h-3 text-red-500 shrink-0" />
+                          <span>{proj.location}</span>
+                        </div>
+                      </td>
+                      <td className="py-3 px-3">
+                        <div className="flex flex-wrap gap-1 max-w-[200px]">
+                          {proj.typeUnits.map((t, idx) => (
+                            <span key={idx} className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[9.5px] font-semibold text-slate-650 dark:text-slate-350">
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                        Rp {(proj.priceStart / 1000000).toFixed(0)} Jt
+                      </td>
+                      <td className="py-3 px-2 text-center">
+                        <div className="inline-flex items-center gap-1 font-mono">
+                          <button
+                            type="button"
+                            onClick={() => adjustStock(proj.id, 'available', 'down')}
+                            className="w-5 h-5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer text-xs"
+                          >-</button>
+                          <input
+                            type="number"
+                            min={0}
+                            value={proj.unitAvailable}
+                            onChange={(e) => handleDirectStockChange(proj.id, 'available', parseInt(e.target.value) || 0)}
+                            className="w-12 text-center py-1 px-1 rounded border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-950 text-emerald-700 dark:text-emerald-300 font-bold font-mono text-xs focus:ring-1 focus:ring-emerald-500 outline-none"
+                            title="Ketik langsung untuk ubah stok tersedia"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => adjustStock(proj.id, 'available', 'up')}
+                            className="w-5 h-5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer text-xs"
+                          >+</button>
+                        </div>
+                      </td>
+                      <td className="py-3 px-2 text-center">
+                        <div className="inline-flex items-center gap-1 font-mono">
+                          <button
+                            type="button"
+                            onClick={() => adjustStock(proj.id, 'booking', 'down')}
+                            className="w-5 h-5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer text-xs"
+                          >-</button>
+                          <input
+                            type="number"
+                            min={0}
+                            value={proj.unitBooking}
+                            onChange={(e) => handleDirectStockChange(proj.id, 'booking', parseInt(e.target.value) || 0)}
+                            className="w-12 text-center py-1 px-1 rounded border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-950 text-amber-700 dark:text-amber-300 font-bold font-mono text-xs focus:ring-1 focus:ring-amber-500 outline-none"
+                            title="Ketik langsung untuk ubah stok booking"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => adjustStock(proj.id, 'booking', 'up')}
+                            className="w-5 h-5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer text-xs"
+                          >+</button>
+                        </div>
+                      </td>
+                      <td className="py-3 px-2 text-center">
+                        <div className="inline-flex items-center gap-1 font-mono">
+                          <button
+                            type="button"
+                            onClick={() => adjustStock(proj.id, 'sold', 'down')}
+                            className="w-5 h-5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer text-xs"
+                          >-</button>
+                          <input
+                            type="number"
+                            min={0}
+                            value={proj.unitSold}
+                            onChange={(e) => handleDirectStockChange(proj.id, 'sold', parseInt(e.target.value) || 0)}
+                            className="w-12 text-center py-1 px-1 rounded border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-950 text-rose-700 dark:text-rose-300 font-bold font-mono text-xs focus:ring-1 focus:ring-rose-500 outline-none"
+                            title="Ketik langsung untuk ubah stok terjual"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => adjustStock(proj.id, 'sold', 'up')}
+                            className="w-5 h-5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 font-bold flex items-center justify-center cursor-pointer text-xs"
+                          >+</button>
+                        </div>
+                      </td>
+                      <td className="py-3 px-2 text-center font-mono font-bold text-slate-900 dark:text-slate-100">
+                        {proj.totalUnits}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <div className="flex flex-col items-center gap-1">
+                          <span className="font-mono font-bold text-xs">{percentSold}%</span>
+                          <div className="w-16 h-1.5 bg-slate-150 dark:bg-slate-800 rounded-full overflow-hidden">
+                            <div className="bg-rose-500 h-full" style={{ width: `${percentSold}%` }} />
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditModal(proj)}
+                            className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-all active:scale-95 shadow-2xs"
+                            title="Edit Data Proyek & Persediaan Lengkap"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSiteplanProject(proj);
+                              setSelectedSiteplanLot(null);
+                            }}
+                            className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
+                            title="Lihat Siteplan Peta Kaveling"
+                          >
+                            <Map className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteConfirmation({
+                              isOpen: true,
+                              projectId: proj.id,
+                              projectName: proj.name
+                            })}
+                            className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
+                            title="Hapus Proyek"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -889,25 +1312,29 @@ export const ProjectManagementView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-medium">
-                {stockLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-950/20 transition-colors">
-                    <td className="py-2.5 px-3 font-mono text-[10px] text-slate-450 font-bold">{log.timestamp}</td>
-                    <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200 font-bold">{log.projectName}</td>
-                    <td className="py-2.5 px-3">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400">
-                        {log.action}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-center font-mono text-slate-450 font-bold">{log.prevValue}</td>
-                    <td className="py-2.5 px-3 text-center font-mono text-blue-600 dark:text-blue-400 font-black">{log.newValue}</td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-                      <span className="w-4 h-4 rounded-full bg-slate-250 dark:bg-slate-750 flex items-center justify-center text-[8px] text-slate-700 dark:text-slate-200">
-                        {log.user.charAt(0).toUpperCase()}
-                      </span>
-                      <span>{log.user}</span>
-                    </td>
-                  </tr>
-                ))}
+                {stockLogs.map((log) => {
+                  const userName = log.updatedBy || log.user || "Anda";
+                  const actionLabel = log.changeType || log.action || "Mutasi Stok";
+                  return (
+                    <tr key={log.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-950/20 transition-colors">
+                      <td className="py-2.5 px-3 font-mono text-[10px] text-slate-450 font-bold">{log.timestamp}</td>
+                      <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200 font-bold">{log.projectName}</td>
+                      <td className="py-2.5 px-3">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-rose-50 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400">
+                          {actionLabel}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono text-slate-450 font-bold">{log.prevVal !== undefined ? log.prevVal : log.prevValue}</td>
+                      <td className="py-2.5 px-3 text-center font-mono text-blue-600 dark:text-blue-400 font-black">{log.newVal !== undefined ? log.newVal : log.newValue}</td>
+                      <td className="py-2.5 px-3 font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                        <span className="w-4 h-4 rounded-full bg-slate-250 dark:bg-slate-750 flex items-center justify-center text-[8px] text-slate-700 dark:text-slate-200">
+                          {userName.charAt(0).toUpperCase()}
+                        </span>
+                        <span>{userName}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -959,27 +1386,88 @@ export const ProjectManagementView: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-slate-550 block mb-1">Total Unit</label>
-                  <input
-                    type="number"
-                    value={newProject.totalUnits}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setNewProject(prev => ({ ...prev, totalUnits: val, unitAvailable: val }));
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-550 block mb-1">Mulai Harga Properti (IDR)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newProject.priceStart}
+                  onChange={(e) => setNewProject(prev => ({ ...prev, priceStart: Number(e.target.value) }))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+
+              {/* Rincian Alokasi Stok Kaveling Awal */}
+              <div className="p-3 bg-slate-50 dark:bg-slate-950/50 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase text-slate-700 dark:text-slate-300">
+                    Alokasi Persediaan Stok Kaveling
+                  </span>
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300">
+                    Total: {Number(newProject.unitAvailable || 0) + Number(newProject.unitBooking || 0) + Number(newProject.unitSold || 0)} Unit
+                  </span>
                 </div>
-                <div>
-                  <label className="text-[10px] font-bold uppercase text-slate-550 block mb-1">Mulai Harga (IDR)</label>
-                  <input
-                    type="number"
-                    value={newProject.priceStart}
-                    onChange={(e) => setNewProject(prev => ({ ...prev, priceStart: Number(e.target.value) }))}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="p-2 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/60 dark:border-emerald-800/50 rounded-lg">
+                    <label className="text-[8.5px] font-bold uppercase text-emerald-800 dark:text-emerald-300 block mb-1">
+                      Ready / Tersedia
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={newProject.unitAvailable}
+                      onChange={(e) => {
+                        const val = Math.max(0, Number(e.target.value));
+                        setNewProject(prev => ({
+                          ...prev,
+                          unitAvailable: val,
+                          totalUnits: val + Number(prev.unitBooking || 0) + Number(prev.unitSold || 0)
+                        }));
+                      }}
+                      className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-xs font-mono font-bold text-emerald-700 dark:text-emerald-300 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="p-2 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 rounded-lg">
+                    <label className="text-[8.5px] font-bold uppercase text-amber-800 dark:text-amber-300 block mb-1">
+                      Hold / Booking
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={newProject.unitBooking}
+                      onChange={(e) => {
+                        const val = Math.max(0, Number(e.target.value));
+                        setNewProject(prev => ({
+                          ...prev,
+                          unitBooking: val,
+                          totalUnits: Number(prev.unitAvailable || 0) + val + Number(prev.unitSold || 0)
+                        }));
+                      }}
+                      className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs font-mono font-bold text-amber-700 dark:text-amber-300 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="p-2 bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/60 dark:border-rose-800/50 rounded-lg">
+                    <label className="text-[8.5px] font-bold uppercase text-rose-800 dark:text-rose-300 block mb-1">
+                      Sold / Terjual
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={newProject.unitSold}
+                      onChange={(e) => {
+                        const val = Math.max(0, Number(e.target.value));
+                        setNewProject(prev => ({
+                          ...prev,
+                          unitSold: val,
+                          totalUnits: Number(prev.unitAvailable || 0) + Number(prev.unitBooking || 0) + val
+                        }));
+                      }}
+                      className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-xs font-mono font-bold text-rose-700 dark:text-rose-300 focus:outline-none"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1007,6 +1495,170 @@ export const ProjectManagementView: React.FC = () => {
                   className="px-5 py-2 bg-blue-800 hover:bg-blue-900 text-white font-bold rounded-lg"
                 >
                   Simpan Project
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDIT DATA PROJECT & STOK PROPERTI */}
+      {projectToEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-lg border border-slate-200 dark:border-slate-800 overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800 shrink-0">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 rounded-lg bg-blue-500/20 text-blue-400">
+                  <Edit3 className="w-4 h-4 text-blue-400" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white">Edit Project & Persediaan Stok</h3>
+                  <p className="text-[10px] text-slate-400">Perbarui nama, lokasi, tipe unit, harga, dan alokasi stok kaveling</p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setProjectToEdit(null)} 
+                className="hover:bg-slate-800 p-1.5 rounded-lg text-slate-400 hover:text-white transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            
+            <form onSubmit={handleUpdateProjectSubmit} className="p-5 space-y-4 overflow-y-auto flex-1 text-left">
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+                  Nama Project Properti
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Contoh: Arcadia Townhouse Cimahi"
+                  value={projectToEdit.name}
+                  onChange={(e) => setProjectToEdit(prev => prev ? ({ ...prev, name: e.target.value }) : null)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+                  Lokasi / Alamat Proyek
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Contoh: Jl. Somawinata, Cipageran, Bandung Barat"
+                  value={projectToEdit.location}
+                  onChange={(e) => setProjectToEdit(prev => prev ? ({ ...prev, location: e.target.value }) : null)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+                    Pilihan Tipe Unit (Pisahkan Koma)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: kalista 45, elysium 65"
+                    value={projectToEdit.typeUnitsStr}
+                    onChange={(e) => setProjectToEdit(prev => prev ? ({ ...prev, typeUnitsStr: e.target.value }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+                    Mulai Harga (IDR)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={projectToEdit.priceStart}
+                    onChange={(e) => setProjectToEdit(prev => prev ? ({ ...prev, priceStart: Number(e.target.value) }) : null)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              {/* Rincian Stok Kaveling */}
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-950/50 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10.5px] font-black uppercase text-slate-800 dark:text-slate-200 tracking-wider">
+                    Persediaan Stok Kaveling
+                  </span>
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300">
+                    Total: {(Number(projectToEdit.unitAvailable) || 0) + (Number(projectToEdit.unitBooking) || 0) + (Number(projectToEdit.unitSold) || 0)} Unit
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="p-2 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/60 dark:border-emerald-800/50 rounded-lg">
+                    <label className="text-[8.5px] font-bold uppercase text-emerald-800 dark:text-emerald-300 block mb-1">
+                      Ready / Tersedia
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={projectToEdit.unitAvailable}
+                      onChange={(e) => setProjectToEdit(prev => prev ? ({ ...prev, unitAvailable: Math.max(0, Number(e.target.value)) }) : null)}
+                      className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-xs font-mono font-bold text-emerald-700 dark:text-emerald-300 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="p-2 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/50 rounded-lg">
+                    <label className="text-[8.5px] font-bold uppercase text-amber-800 dark:text-amber-300 block mb-1">
+                      Hold / Booking (UTJ)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={projectToEdit.unitBooking}
+                      onChange={(e) => setProjectToEdit(prev => prev ? ({ ...prev, unitBooking: Math.max(0, Number(e.target.value)) }) : null)}
+                      className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-xs font-mono font-bold text-amber-700 dark:text-amber-300 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="p-2 bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/60 dark:border-rose-800/50 rounded-lg">
+                    <label className="text-[8.5px] font-bold uppercase text-rose-800 dark:text-rose-300 block mb-1">
+                      Sold / Akad Lunas
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={projectToEdit.unitSold}
+                      onChange={(e) => setProjectToEdit(prev => prev ? ({ ...prev, unitSold: Math.max(0, Number(e.target.value)) }) : null)}
+                      className="w-full px-2 py-1.5 rounded bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 text-xs font-mono font-bold text-rose-700 dark:text-rose-300 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 block mb-1">
+                  Deskripsi / Slogan Proyek
+                </label>
+                <textarea
+                  rows={2}
+                  placeholder="Tuliskan keunggulan utama residensial..."
+                  value={projectToEdit.description}
+                  onChange={(e) => setProjectToEdit(prev => prev ? ({ ...prev, description: e.target.value }) : null)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                ></textarea>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setProjectToEdit(null)}
+                  className="px-4 py-2 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold rounded-lg cursor-pointer transition-colors"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 bg-blue-700 hover:bg-blue-800 text-white font-bold rounded-lg shadow-sm cursor-pointer transition-all active:scale-95"
+                >
+                  Simpan Perubahan
                 </button>
               </div>
             </form>
@@ -1050,7 +1702,12 @@ export const ProjectManagementView: React.FC = () => {
                 type="button"
                 onClick={() => {
                   if (deleteConfirmation.projectId) {
-                    deleteProject(deleteConfirmation.projectId);
+                    const idToDelete = deleteConfirmation.projectId;
+                    const nameToDelete = deleteConfirmation.projectName || "Proyek";
+                    setManagedProjects((prev) => prev.filter((p) => p.id !== idToDelete));
+                    deleteProject(idToDelete);
+                    setSuccessToast(`Project "${nameToDelete}" berhasil dihapus dari sistem.`);
+                    setTimeout(() => setSuccessToast(null), 4000);
                   }
                   setDeleteConfirmation({ isOpen: false });
                 }}
