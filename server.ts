@@ -1767,7 +1767,10 @@ async function startServer() {
       const viteModule = "vite";
       const { createServer: createViteServer } = await import(/* @vite-ignore */ viteModule);
       const vite = await createViteServer({
-        server: { middlewareMode: true },
+        server: {
+          middlewareMode: true,
+          hmr: false,
+        },
         appType: "spa",
       });
       app.use(vite.middlewares);
@@ -1794,9 +1797,30 @@ async function startServer() {
   }
 
   if (!isVercel) {
-    app.listen(PORT, "0.0.0.0", () => {
+    const httpServer = app.listen(PORT, "0.0.0.0", () => {
       console.log(`Server running on http://localhost:${PORT}`);
     });
+
+    httpServer.on("error", (err: any) => {
+      if (err.code === "EADDRINUSE") {
+        console.error(`[Server] Port ${PORT} is in use.`);
+      } else {
+        console.error("[Server] Listener error:", err);
+      }
+    });
+
+    const shutdown = () => {
+      if (httpServer) {
+        httpServer.close(() => {
+          process.exit(0);
+        });
+      } else {
+        process.exit(0);
+      }
+    };
+
+    process.on("SIGTERM", shutdown);
+    process.on("SIGINT", shutdown);
   }
 }
 
