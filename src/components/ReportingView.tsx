@@ -41,7 +41,10 @@ import {
   Building2,
   ShieldCheck,
   Search,
-  Info
+  Info,
+  MessageCircle,
+  ExternalLink,
+  Phone
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Lead, TeamMember, DailyActivity, PropertyProject } from "../types";
@@ -6483,14 +6486,62 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
             {/* Modal Consumer List Table */}
             <div className="overflow-y-auto flex-1 p-4">
               {(() => {
+                const resolveSalesPic = (l: Lead) => {
+                  if (l.assignedSalesName && l.assignedSalesName.trim() !== "" && l.assignedSalesName !== "Unassigned") {
+                    return { name: l.assignedSalesName, isAssigned: true };
+                  }
+                  if (l.assignedSalesId) {
+                    const found = masterTeamMembers.find((m) => m.id === l.assignedSalesId);
+                    if (found?.name) {
+                      return { name: found.name, isAssigned: true };
+                    }
+                  }
+                  if (l.inputtedBySalesName && l.inputtedBySalesName.trim() !== "") {
+                    return { name: l.inputtedBySalesName, isAssigned: true };
+                  }
+                  if (l.inputtedBySalesId) {
+                    const found = masterTeamMembers.find((m) => m.id === l.inputtedBySalesId);
+                    if (found?.name) {
+                      return { name: found.name, isAssigned: true };
+                    }
+                  }
+                  return { name: "Belum Ditugaskan", isAssigned: false };
+                };
+
+                const resolveContact = (l: Lead) => {
+                  const raw = l.nomorWa || l.noWhatsapp || (l as any).phone || (l as any).telepon || "";
+                  const digits = raw.replace(/\D/g, "");
+                  if (!digits) {
+                    return { raw: "-", formatted: "-", cleanWaUrl: null };
+                  }
+                  let intlNumber = digits;
+                  if (intlNumber.startsWith("0")) {
+                    intlNumber = "62" + intlNumber.slice(1);
+                  } else if (!intlNumber.startsWith("62")) {
+                    intlNumber = "62" + intlNumber;
+                  }
+                  return {
+                    raw,
+                    formatted: `+${intlNumber}`,
+                    cleanWaUrl: `https://wa.me/${intlNumber}?text=${encodeURIComponent(
+                      `Halo ${l.nama || "Bapak/Ibu"}, kami dari tim marketing properti ${l.namaProyek || "BEST Property"}. Terima kasih telah menghubungi kami.`
+                    )}`
+                  };
+                };
+
                 const filtered = drillDownModal.leadsList.filter(l => {
                   const q = drillDownSearch.toLowerCase();
+                  const contact = resolveContact(l);
+                  const sales = resolveSalesPic(l);
                   return (
                     (l.nama || "").toLowerCase().includes(q) ||
-                    (l.noWhatsapp || "").toLowerCase().includes(q) ||
-                    (l.assignedSalesName || "").toLowerCase().includes(q) ||
+                    (l.id || "").toLowerCase().includes(q) ||
+                    contact.raw.toLowerCase().includes(q) ||
+                    contact.formatted.toLowerCase().includes(q) ||
+                    sales.name.toLowerCase().includes(q) ||
                     (l.sumberLeads || "").toLowerCase().includes(q) ||
-                    (l.namaProyek || "").toLowerCase().includes(q)
+                    (l.namaProyek || "").toLowerCase().includes(q) ||
+                    (l.status || "").toLowerCase().includes(q)
                   );
                 });
 
@@ -6519,6 +6570,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filtered.map((lead) => {
                         const surveyDateStr = getSurveyDate(lead);
+                        const contact = resolveContact(lead);
+                        const sales = resolveSalesPic(lead);
+
                         return (
                           <tr key={lead.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
                             <td className="py-2.5 px-3 font-mono text-[10px] text-slate-400">
@@ -6529,10 +6583,40 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               {lead.nama}
                             </td>
                             <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">
-                              {lead.noWhatsapp || "-"}
+                              {contact.cleanWaUrl ? (
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                    {contact.formatted}
+                                  </span>
+                                  <a
+                                    href={contact.cleanWaUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200/60 dark:border-emerald-800/60 transition-colors inline-flex items-center gap-1 text-[9px] font-bold"
+                                    title="Hubungi / Verifikasi Chat WhatsApp Langsung"
+                                  >
+                                    <MessageCircle className="w-2.5 h-2.5" />
+                                    <span>Chat WA</span>
+                                    <ExternalLink className="w-2 h-2 opacity-60" />
+                                  </a>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400 italic">-</span>
+                              )}
                             </td>
-                            <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 font-bold">
-                              {lead.assignedSalesName || "Unassigned"}
+                            <td className="py-2.5 px-3">
+                              {sales.isAssigned ? (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+                                  <span className="text-slate-800 dark:text-slate-200 font-bold">
+                                    {sales.name}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded text-[9.5px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border border-amber-200/50 dark:border-amber-800/40">
+                                  Belum Ditugaskan
+                                </span>
+                              )}
                             </td>
                             <td className="py-2.5 px-3">
                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200/50 dark:border-blue-800/40">
@@ -6548,6 +6632,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                 lead.status === "Booking" ? "bg-purple-500/20 text-purple-600 dark:text-purple-400" :
                                 lead.status === "Negosiasi" ? "bg-blue-500/20 text-blue-600 dark:text-blue-400" :
                                 lead.status === "Survey" ? "bg-amber-500/20 text-amber-600 dark:text-amber-400" :
+                                /hot/i.test(lead.status) ? "bg-orange-500/20 text-orange-600 dark:text-orange-400" :
+                                /warm/i.test(lead.status) ? "bg-yellow-500/20 text-yellow-600 dark:text-yellow-400" :
                                 "bg-slate-100 dark:bg-slate-800 text-slate-500"
                               }`}>
                                 {lead.status}
