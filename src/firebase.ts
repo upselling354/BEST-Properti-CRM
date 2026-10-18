@@ -1,6 +1,10 @@
 import { initializeApp } from "firebase/app";
-import { getFirestore, doc, getDocFromServer } from "firebase/firestore";
+import { getFirestore, doc, getDocFromServer, setLogLevel } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
+
+try {
+  setLogLevel("error");
+} catch {}
 
 const firebaseConfig = {
   projectId: "citric-zepplin-8tj8l",

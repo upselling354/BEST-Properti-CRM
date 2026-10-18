@@ -8,29 +8,105 @@ export const config = {
   },
 };
 
-export default function handler(req: any, res: any) {
-  try {
-    // Reconstruct rewritten URL subpath from Vercel query parameter or headers
-    if (req.query?.__path) {
-      const subpath = Array.isArray(req.query.__path)
-        ? req.query.__path.join("/")
-        : req.query.__path;
-      delete req.query.__path;
-      req.url = `/api/${subpath}`;
-    } else {
-      const originalPath = (req.headers["x-matched-path"] || req.headers["x-invoke-path"] || req.headers["x-original-url"]) as string;
-      if (originalPath && originalPath.startsWith("/api") && (!req.url || req.url === "/" || req.url === "/api" || req.url.startsWith("/api?"))) {
-        req.url = originalPath.split("?")[0];
-      }
-    }
+export default function handler(req: any, res: any): Promise<void> {
+  return new Promise<void>((resolve) => {
+    try {
+      // Reconstruct rewritten URL subpath from Vercel query parameter, URL string, or headers
+      let targetUrl = req.url || "/api";
 
-    return app(req, res);
-  } catch (err: any) {
-    console.error("[Vercel Serverless Function Crash]:", err);
-    res.setHeader("Content-Type", "application/json");
-    return res.status(500).json({
-      error: "Vercel Serverless Execution Error",
-      message: err?.message || String(err)
-    });
-  }
+      if (req.url && req.url.includes("__path=")) {
+        try {
+          const urlObj = new URL(req.url, "http://localhost");
+          const subpath = urlObj.searchParams.get("__path");
+          if (subpath) {
+            urlObj.searchParams.delete("__path");
+            const rest = urlObj.searchParams.toString();
+            targetUrl = `/api/${subpath.replace(/^\/+/, "")}${rest ? `?${rest}` : ""}`;
+          }
+        } catch {
+          // fallback
+        }
+      } else if (req.query && req.query.__path) {
+        const subpath = Array.isArray(req.query.__path)
+          ? req.query.__path.join("/")
+          : req.query.__path;
+        delete req.query.__path;
+        targetUrl = `/api/${String(subpath).replace(/^\/+/, "")}`;
+      } else {
+        const originalPath = (
+          req.headers["x-matched-path"] ||
+          req.headers["x-invoke-path"] ||
+          req.headers["x-original-url"] ||
+          req.headers["x-forwarded-uri"] ||
+          req.headers["x-vercel-matched-path"]
+        ) as string;
+
+        if (originalPath && originalPath.startsWith("/api") && originalPath !== "/api" && originalPath !== "/api/") {
+          targetUrl = originalPath;
+        }
+      }
+
+      req.url = targetUrl;
+
+      // Ensure the serverless lambda does not terminate before Express finishes the response
+      res.on("finish", () => resolve());
+      res.on("close", () => resolve());
+      res.on("error", (err: any) => {
+        console.error("[Vercel Serverless Response Stream Error]:", err);
+        resolve();
+      });
+
+      app(req, res, (err: any) => {
+        if (err) {
+          console.error("[Vercel Serverless Function Express Error]:", err);
+          if (!res.headersSent) {
+            res.setHeader("Content-Type", "application/json");
+            res.status(500).json({
+              error: "Vercel Serverless Execution Error",
+              message: err?.message || String(err),
+              path: req.url,
+              method: req.method
+            });
+          }
+          resolve();
+        } else {
+          // Express finished middleware stack without sending headers (e.g. 404 unmatched route)
+          if (!res.headersSent) {
+            console.warn(`[Vercel Serverless] Unmatched API Route: ${req.method} ${req.url}`);
+            res.setHeader("Content-Type", "application/json");
+            res.status(404).json({
+              error: "Endpoint Not Found",
+              message: `Endpoint ${req.method} ${req.url} tidak ditemukan di server API.`,
+              path: req.url,
+              method: req.method,
+              availableEndpoints: [
+                "GET  /api/health",
+                "GET  /api/chat/debug-webhook",
+                "GET  /api/webhooks/whatsapp",
+                "POST /api/webhooks/whatsapp",
+                "POST /api/chat/send",
+                "GET  /api/chat/fonnte-config",
+                "POST /api/chat/fonnte-config",
+                "POST /api/chat/test-connection"
+              ]
+            });
+          }
+          resolve();
+        }
+      });
+    } catch (err: any) {
+      console.error("[Vercel Serverless Function Crash]:", err);
+      if (!res.headersSent) {
+        res.setHeader("Content-Type", "application/json");
+        res.status(500).json({
+          error: "Vercel Serverless Execution Error",
+          message: err?.message || String(err),
+          path: req?.url,
+          method: req?.method
+        });
+      }
+      resolve();
+    }
+  });
 }
+

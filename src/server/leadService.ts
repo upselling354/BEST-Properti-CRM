@@ -23,6 +23,7 @@ export interface ProcessInboundLeadOptions {
   campaign?: string;
   adset?: string;
   ad?: string;
+  isSimulation?: boolean;
 }
 
 export interface ProcessInboundLeadResult {
@@ -286,12 +287,13 @@ export class LeadService {
       }
 
       // Determine Lead Source & Meta Ads Attribution for New Lead
-      let detectedSource = "WhatsApp / Fonnte";
+      const isSimulatedLead = !!options.isSimulation || options.deviceId === "test-simulasi-ui";
+      let detectedSource = isSimulatedLead ? "Simulasi Webhook (Uji Diagnostik)" : "WhatsApp / Fonnte";
       const explicitSource = (options.source || "").toLowerCase();
       const explicitCampaign = options.campaign || "";
       const lowerText = text.toLowerCase();
 
-      const isMetaAd = 
+      const isMetaAd = !isSimulatedLead && (
         explicitSource.includes("meta") ||
         explicitSource.includes("facebook") ||
         explicitSource.includes("instagram") ||
@@ -304,7 +306,8 @@ export class LeadService {
         lowerText.includes("meta ads") ||
         lowerText.includes("fb.me") ||
         lowerText.includes("fbclid") ||
-        lowerText.includes("sponsor");
+        lowerText.includes("sponsor")
+      );
 
       if (isMetaAd) {
         if (explicitSource.includes("instagram") || lowerText.includes("instagram") || lowerText.includes("ig ads") || lowerText.includes("ig promo")) {
@@ -312,12 +315,14 @@ export class LeadService {
         } else {
           detectedSource = "Meta Ads Facebook";
         }
-      } else if (options.source && options.source.trim()) {
+      } else if (!isSimulatedLead && options.source && options.source.trim()) {
         detectedSource = options.source.trim();
       }
 
       // Build descriptive notes with campaign details if present
-      let leadNotes = `[Lead Otomatis Masuk via ${detectedSource}]: "${text}"`;
+      let leadNotes = isSimulatedLead
+        ? `[SIMULASI UJI DIAGNOSTIK]: "${text}" (Dibuat otomatis dari tombol uji diagnostik webhook)`
+        : `[Lead Otomatis Masuk via ${detectedSource}]: "${text}"`;
       if (explicitCampaign) {
         leadNotes += ` | Campaign: ${explicitCampaign}`;
       }
@@ -398,6 +403,7 @@ export class LeadService {
         createdAt: nowIso,
         updatedAt: nowIso,
         lastFollowUpDate: nowIso,
+        isSimulation: isSimulatedLead,
         followUpHistory: [
           {
             id: `hist-wa-${Date.now()}-${Math.floor(Math.random() * 1000)}`,

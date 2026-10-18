@@ -79,6 +79,7 @@ export interface Lead {
   assignedSalesName?: string;
   inputtedBySalesId?: string;
   inputtedBySalesName?: string;
+  isSimulation?: boolean;
 }
 
 export interface DailyActivity {

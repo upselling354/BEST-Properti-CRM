@@ -5,7 +5,7 @@ import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import dotenv from "dotenv";
 import fs from "fs";
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where } from "firebase/firestore";
+import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where, setLogLevel } from "firebase/firestore";
 import { WhatsAppProvider } from "./src/lib/whatsappProvider";
 import { LeadService } from "./src/server/leadService";
 import { normalizePhone } from "./src/server/phoneUtils";
@@ -25,17 +25,59 @@ import { saveRoutingConfigToFirestore } from "./src/server/ai/routingPersistence
 
 dotenv.config();
 
+// Suppress verbose Firestore gRPC idle stream disconnection notifications in Node.js runtime
+try {
+  setLogLevel("error");
+} catch {}
+
+const originalConsoleWarn = console.warn;
+console.warn = (...args: any[]) => {
+  const msg = args.map(a => (a ? String(a?.message || a) : "")).join(" ");
+  if (msg.includes("Disconnecting idle stream") || msg.includes("GrpcConnection RPC 'Listen' stream")) {
+    return;
+  }
+  originalConsoleWarn.apply(console, args);
+};
+
+const originalConsoleError = console.error;
+console.error = (...args: any[]) => {
+  const msg = args.map(a => (a ? String(a?.message || a) : "")).join(" ");
+  if (msg.includes("Disconnecting idle stream") || msg.includes("GrpcConnection RPC 'Listen' stream")) {
+    return;
+  }
+  originalConsoleError.apply(console, args);
+};
+
 const app = express();
 
 // Middleware to normalize URL if rewritten by Vercel Serverless Functions
 app.use((req, res, next) => {
-  if (req.query && req.query.__path) {
+  if (req.url && req.url.includes("__path=")) {
+    try {
+      const urlObj = new URL(req.url, "http://localhost");
+      const subpath = urlObj.searchParams.get("__path");
+      if (subpath) {
+        urlObj.searchParams.delete("__path");
+        const rest = urlObj.searchParams.toString();
+        req.url = `/api/${subpath.replace(/^\/+/, "")}${rest ? `?${rest}` : ""}`;
+      }
+    } catch {
+      // fallback
+    }
+  } else if (req.query && req.query.__path) {
     const subpath = Array.isArray(req.query.__path) ? req.query.__path.join("/") : req.query.__path;
-    req.url = `/api/${subpath}`;
+    delete req.query.__path;
+    req.url = `/api/${String(subpath).replace(/^\/+/, "")}`;
   } else {
-    const originalPath = (req.headers["x-matched-path"] || req.headers["x-invoke-path"] || req.headers["x-original-url"]) as string;
-    if (originalPath && originalPath.startsWith("/api") && (!req.url || req.url === "/" || req.url === "/api" || req.url.startsWith("/api?"))) {
-      req.url = originalPath.split("?")[0];
+    const originalPath = (
+      req.headers["x-matched-path"] ||
+      req.headers["x-invoke-path"] ||
+      req.headers["x-original-url"] ||
+      req.headers["x-forwarded-uri"] ||
+      req.headers["x-vercel-matched-path"]
+    ) as string;
+    if (originalPath && originalPath.startsWith("/api") && originalPath !== "/api" && originalPath !== "/api/") {
+      req.url = originalPath;
     }
   }
   next();
@@ -78,6 +120,7 @@ let lastWebhookDebugLog: {
   messageId: string;
   device: string;
   status: string;
+  isSimulation?: boolean;
   error?: string;
   parsedPayload?: any;
 } | null = null;
@@ -258,13 +301,68 @@ export const recentWhatsAppMessages: Array<{
   assignedSalesName: string;
 }> = [];
 
-// Endpoint to check latest webhook debug info
-app.get("/api/chat/debug-webhook", (req, res) => {
-  res.json({
-    webhookReceived: lastWebhookDebugLog ? "YES" : "NO",
-    lastWebhookLog: lastWebhookDebugLog || "Belum ada webhook yang masuk",
-    recentMessagesCount: recentWhatsAppMessages.length,
-    recentMessages: recentWhatsAppMessages.slice(0, 10)
+// Endpoint to check latest webhook debug info with Firestore fallback
+app.get("/api/chat/debug-webhook", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Content-Type", "application/json");
+
+  let persistentLog = lastWebhookDebugLog;
+  let persistentRecentMessages = [...recentWhatsAppMessages];
+
+  try {
+    // 1. If memory has no webhook log (e.g. server restart or serverless cold-start), read from Firestore
+    if (!persistentLog) {
+      const snap = await getDoc(doc(db, "settings", "fonnte_webhook_log"));
+      if (snap.exists()) {
+        persistentLog = snap.data() as any;
+      }
+    }
+  } catch (e: any) {
+    console.warn("[DebugWebhook] Firestore log fetch error:", e?.message || e);
+  }
+
+  try {
+    // 2. If memory messages list is empty, fetch real recent inbound messages from Firestore chat_messages
+    if (persistentRecentMessages.length === 0) {
+      const q = query(
+        collection(db, "chat_messages"),
+        where("direction", "==", "inbound")
+      );
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        persistentRecentMessages = snap.docs
+          .map(d => {
+            const data = d.data();
+            return {
+              id: data.id || d.id,
+              phone: data.phone || data.conversationId?.replace("conv-", "") || "WhatsApp",
+              customerName: data.senderName || "Konsumen",
+              text: data.text || "",
+              timestamp: data.createdAt || new Date().toISOString(),
+              leadId: (data.leadId as string) || "",
+              leadAction: "stored_in_firestore",
+              assignedSalesName: (data.assignedSalesName as string) || "Tim Sales"
+            };
+          })
+          .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+          .slice(0, 10);
+      }
+    }
+  } catch (msgErr: any) {
+    console.warn("[DebugWebhook] Firestore chat_messages fetch warning:", msgErr?.message || msgErr);
+  }
+
+  const isReal = !!(persistentLog && persistentLog.isSimulation !== true && persistentLog.device !== "test-simulasi-ui");
+
+  return res.json({
+    success: true,
+    serverStatus: "online",
+    time: new Date().toISOString(),
+    webhookReceived: persistentLog ? (isReal ? "YES" : "SIMULATION_ONLY") : "NO",
+    realWebhookReceived: isReal,
+    lastWebhookLog: persistentLog || null,
+    recentMessagesCount: persistentRecentMessages.length,
+    recentMessages: persistentRecentMessages.slice(0, 10)
   });
 });
 
@@ -343,6 +441,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
 
     // Record safe debug log (excluding secret tokens)
     const rawKeys = rawPayload && typeof rawPayload === "object" ? Object.keys(rawPayload) : [];
+    const isSimulated = req.headers["x-simulation-test"] === "true" || rawPayload?.device === "test-simulasi-ui";
     lastWebhookDebugLog = {
       timestamp: new Date().toISOString(),
       contentType,
@@ -352,15 +451,28 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       message: rawPayload?.message || rawPayload?.text || rawPayload?.pesan || "none",
       messageId: rawPayload?.id || rawPayload?.id_message || "none",
       device: rawPayload?.device || "none",
-      status: "received"
+      status: "received",
+      isSimulation: isSimulated
     };
 
     console.log(`[WEBHOOK INBOUND] Received WhatsApp webhook: Content-Type=${contentType}, Provider=${lastWebhookDebugLog.provider}, Fields=[${rawKeys.join(", ")}]`);
+
+    const persistWebhookLogToFirestore = async (logData: any) => {
+      try {
+        await setDoc(doc(db, "settings", "fonnte_webhook_log"), {
+          ...logData,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      } catch (persistErr: any) {
+        console.warn("[Webhook] Firestore webhook log persistence notice:", persistErr?.message || persistErr);
+      }
+    };
 
     const normalized = WhatsAppProvider.normalizeWebhook(rawPayload);
     if (!normalized) {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "ignored_invalid_payload";
+        await persistWebhookLogToFirestore(lastWebhookDebugLog);
       }
       return res.status(400).json({ success: false, error: "Invalid webhook payload. Parameter 'sender' atau nomor telepon WhatsApp diperlukan." });
     }
@@ -377,6 +489,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
     if (providerMessageId && processedMessageIds.has(providerMessageId)) {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "ignored_duplicate";
+        await persistWebhookLogToFirestore(lastWebhookDebugLog);
       }
       return res.status(200).json({ success: true, duplicate: true, message: "Pesan duplikat telah diproses sebelumnya." });
     }
@@ -400,12 +513,14 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       source,
       campaign,
       adset,
-      ad
+      ad,
+      isSimulation: isSimulated
     });
 
     if (result.duplicate) {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "ignored_duplicate";
+        await persistWebhookLogToFirestore(lastWebhookDebugLog);
       }
       return res.status(200).json({ success: true, duplicate: true, message: "Pesan duplikat telah dicatat di database." });
     }
@@ -413,6 +528,8 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
     if (!result.success) {
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = "error";
+        lastWebhookDebugLog.error = result.error;
+        await persistWebhookLogToFirestore(lastWebhookDebugLog);
       }
       return res.status(422).json({ success: false, error: result.error || "Gagal memproses data lead prospek" });
     }
@@ -433,6 +550,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
 
     if (lastWebhookDebugLog) {
       lastWebhookDebugLog.status = "processed_success";
+      await persistWebhookLogToFirestore(lastWebhookDebugLog);
     }
 
     return res.status(200).json({
@@ -448,7 +566,13 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
     console.error("Error handling WhatsApp webhook:", err);
     if (lastWebhookDebugLog) {
       lastWebhookDebugLog.status = "error";
-      lastWebhookDebugLog.error = err.message;
+      lastWebhookDebugLog.error = err?.message || String(err);
+      try {
+        await setDoc(doc(db, "settings", "fonnte_webhook_log"), {
+          ...lastWebhookDebugLog,
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+      } catch (logErr) {}
     }
     res.status(500).json({ success: false, error: "Gagal memproses webhook (Internal Server Error)", details: err?.message || String(err) });
   }
@@ -1746,6 +1870,41 @@ app.post("/api/webhooks/berdu", async (req, res) => {
       success: false,
       error: "Internal Server Error",
       details: error.message
+    });
+  }
+});
+
+// Explicit API 404 fallback: ensure any unmatched /api route returns clean JSON 404 instead of hanging or returning HTML
+app.all("/api/*", (req, res) => {
+  res.setHeader("Content-Type", "application/json");
+  res.status(404).json({
+    error: "API Endpoint Not Found",
+    message: `API endpoint ${req.method} ${req.originalUrl || req.url} tidak ditemukan di server ini.`,
+    path: req.originalUrl || req.url,
+    method: req.method,
+    availableEndpoints: [
+      "GET  /api/health",
+      "GET  /api/chat/debug-webhook",
+      "GET  /api/webhooks/whatsapp",
+      "POST /api/webhooks/whatsapp",
+      "POST /api/chat/send",
+      "GET  /api/chat/fonnte-config",
+      "POST /api/chat/fonnte-config",
+      "POST /api/chat/test-connection"
+    ]
+  });
+});
+
+// Global API error handler
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  console.error("[Global Server API Error]:", err);
+  if (!res.headersSent) {
+    res.setHeader("Content-Type", "application/json");
+    res.status(500).json({
+      error: "Internal Server Error",
+      message: err?.message || "Terjadi kesalahan pada server backend.",
+      path: req.originalUrl || req.url,
+      method: req.method
     });
   }
 });

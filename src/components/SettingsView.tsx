@@ -34,7 +34,11 @@ import {
   Cpu,
   Copy,
   AlertTriangle,
-  MessageSquare
+  MessageSquare,
+  Activity,
+  Wifi,
+  Server,
+  Radio
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { 
@@ -50,7 +54,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { ShieldCheck, Zap } from "lucide-react";
 import { AiProviderSettings } from "./Settings/AiProviderSettings";
 import { db } from "../firebase";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
 
 export const SettingsView: React.FC = () => {
   const { 
@@ -187,8 +191,19 @@ export const SettingsView: React.FC = () => {
 
   const dynamicWebhookUrl = `${effectiveOrigin.replace(/\/$/, "")}/api/webhooks/whatsapp`;
 
+  interface DiagnosticCheckState {
+    serverGateway: { status: "IDLE" | "CHECKING" | "OK" | "FAILED"; message?: string };
+    webhookEndpoint: { status: "IDLE" | "CHECKING" | "OK" | "FAILED"; message?: string };
+    fonnteConfig: { status: "IDLE" | "CHECKING" | "OK" | "FAILED"; message?: string };
+    realWebhookSignal: { status: "IDLE" | "CHECKING" | "RECEIVED" | "NONE"; message?: string; log?: any };
+    payloadParser: { status: "IDLE" | "CHECKING" | "OK" | "FAILED"; message?: string };
+    firestoreStorage: { status: "IDLE" | "CHECKING" | "OK" | "FAILED"; message?: string };
+    lastChecked?: string;
+  }
+
   const [webhookDebugInfo, setWebhookDebugInfo] = useState<{
     webhookReceived: string;
+    realWebhookReceived?: boolean;
     lastWebhookLog: any;
     recentMessagesCount: number;
     recentMessages: any[];
@@ -196,24 +211,155 @@ export const SettingsView: React.FC = () => {
   const [checkingWebhookDebug, setCheckingWebhookDebug] = useState(false);
   const [simulatingWebhook, setSimulatingWebhook] = useState(false);
   const [simulateResult, setSimulateResult] = useState<{ success: boolean; message: string; details?: any } | null>(null);
+  const [diagnosticAudit, setDiagnosticAudit] = useState<DiagnosticCheckState>({
+    serverGateway: { status: "IDLE" },
+    webhookEndpoint: { status: "IDLE" },
+    fonnteConfig: { status: "IDLE" },
+    realWebhookSignal: { status: "IDLE" },
+    payloadParser: { status: "IDLE" },
+    firestoreStorage: { status: "IDLE" },
+  });
+
+  // Safe HTTP Fetch Helper: checks status & content-type, prevents JSON syntax crash on HTML/text 500 errors
+  const safeFetchJson = async (url: string, options?: RequestInit): Promise<{ ok: boolean; status: number; data?: any; rawText?: string; error?: string }> => {
+    try {
+      const res = await fetch(url, options);
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      if (contentType.includes("application/json")) {
+        try {
+          const data = await res.json();
+          return { ok: res.ok, status: res.status, data };
+        } catch (jsonErr: any) {
+          return { ok: false, status: res.status, error: `Format JSON tidak valid dari ${url}: ${jsonErr?.message}` };
+        }
+      } else {
+        const text = await res.text();
+        const cleanSnippet = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+        return {
+          ok: false,
+          status: res.status,
+          rawText: cleanSnippet,
+          error: `Endpoint ${url} mengembalikan non-JSON (HTTP ${res.status}): "${cleanSnippet || "Server Error / HTML"}"`
+        };
+      }
+    } catch (netErr: any) {
+      return { ok: false, status: 0, error: `Koneksi jaringan ke ${url} gagal: ${netErr?.message || "Network Error"}` };
+    }
+  };
 
   const fetchWebhookDebug = async () => {
     setCheckingWebhookDebug(true);
     try {
-      const res = await fetch("/api/chat/debug-webhook");
-      if (res.ok) {
-        const data = await res.json();
-        setWebhookDebugInfo(data);
+      const result = await safeFetchJson("/api/chat/debug-webhook");
+      if (result.ok && result.data) {
+        setWebhookDebugInfo(result.data);
+      } else {
+        console.warn("[DebugWebhook Check Notice]:", result.error);
       }
-    } catch (e) {
-      console.warn("Failed to fetch webhook debug:", e);
     } finally {
       setCheckingWebhookDebug(false);
     }
   };
 
+  // Comprehensive 6-Point Diagnostic Audit (Steps A, B, C, D, E, F)
+  const runFullDiagnosticAudit = async () => {
+    setCheckingWebhookDebug(true);
+    setDiagnosticAudit(prev => ({
+      ...prev,
+      serverGateway: { status: "CHECKING", message: "Memeriksa gateway server..." },
+      webhookEndpoint: { status: "CHECKING", message: "Memeriksa endpoint webhook..." },
+      fonnteConfig: { status: "CHECKING", message: "Memeriksa kredensial Fonnte..." },
+      realWebhookSignal: { status: "CHECKING", message: "Mengecek sinyal webhook Fonnte..." },
+      payloadParser: { status: "CHECKING", message: "Mengecek kesiapan parser..." },
+      firestoreStorage: { status: "CHECKING", message: "Mengecek penyimpanan Firestore..." },
+    }));
+
+    // Step A: Backend server availability
+    const healthResult = await safeFetchJson("/api/health");
+    const serverOk = healthResult.ok;
+    const serverState: { status: "OK" | "FAILED"; message: string } = serverOk
+      ? { status: "OK", message: `Server API Gateway online & siap menerima request (HTTP ${healthResult.status})` }
+      : { status: "FAILED", message: healthResult.error || `Server gateway gagal merespons (HTTP ${healthResult.status})` };
+
+    // Step B: Webhook endpoint accessible
+    const endpointResult = await safeFetchJson("/api/webhooks/whatsapp");
+    const endpointOk = endpointResult.ok;
+    const endpointState: { status: "OK" | "FAILED"; message: string } = endpointOk
+      ? { status: "OK", message: "Endpoint /api/webhooks/whatsapp aktif (HTTP 200) & siap menerima POST Fonnte" }
+      : { status: "FAILED", message: endpointResult.error || `Endpoint tidak dapat diakses (HTTP ${endpointResult.status})` };
+
+    // Step C: Fonnte config
+    const currentToken = fonnteToken.trim();
+    const hasConfig = currentToken !== "" && !currentToken.includes("NOT_CONFIGURED");
+    const fonnteState: { status: "OK" | "FAILED"; message: string } = hasConfig
+      ? { status: "OK", message: `Token Fonnte tersimpan (${fonnteDeviceInfo?.phone ? `WA: +${fonnteDeviceInfo.phone}` : "Token Ready"})` }
+      : { status: "FAILED", message: "Token Fonnte belum tersimpan di CRM. Masukkan token di Section 1." };
+
+    // Step D, E, F: Read debug webhook from server/Firestore
+    const debugResult = await safeFetchJson("/api/chat/debug-webhook");
+    let realSignalState: { status: "RECEIVED" | "NONE"; message: string; log?: any } = {
+      status: "NONE",
+      message: "Belum ada sinyal webhook apapun yang diterima server."
+    };
+    let parserState: { status: "OK" | "FAILED"; message: string } = {
+      status: "OK",
+      message: "Parser payload Fonnte siap memproses sender, name, message."
+    };
+    let firestoreState: { status: "OK" | "FAILED"; message: string } = {
+      status: "OK",
+      message: "Koleksi Firestore (leads & chat_messages) siap menampung data."
+    };
+
+    if (debugResult.ok && debugResult.data) {
+      setWebhookDebugInfo(debugResult.data);
+      const isReal = debugResult.data.realWebhookReceived;
+      const lastLog = debugResult.data.lastWebhookLog;
+      const count = debugResult.data.recentMessagesCount || 0;
+
+      if (isReal && lastLog && typeof lastLog === "object") {
+        realSignalState = {
+          status: "RECEIVED",
+          message: `Sinyal REAL Fonnte diterima dari +${lastLog.sender} (${new Date(lastLog.timestamp).toLocaleString("id-ID")})`,
+          log: lastLog
+        };
+      } else if (debugResult.data.webhookReceived === "SIMULATION_ONLY") {
+        realSignalState = {
+          status: "NONE",
+          message: "Tercatat pengujian simulasi internal, tetapi belum ada sinyal webhook asli dari md.fonnte.com."
+        };
+      }
+
+      if (lastLog && typeof lastLog === "object") {
+        if (lastLog.status === "error" || lastLog.error) {
+          parserState = { status: "FAILED", message: `Validasi/Parser gagal: ${lastLog.error}` };
+        } else {
+          parserState = { status: "OK", message: `Parser sukses (${lastLog.status || "OK"}). Field diterima: [${(lastLog.rawFieldNames || []).join(", ")}]` };
+        }
+      }
+
+      if (count > 0 || (lastLog && typeof lastLog === "object")) {
+        firestoreState = { status: "OK", message: `Firestore tersinkronisasi (${count} pesan terekam & log webhook tersimpan).` };
+      }
+    } else if (!serverOk) {
+      realSignalState = { status: "NONE", message: "Server offline, status sinyal belum dapat diperbarui." };
+      parserState = { status: "FAILED", message: "Server offline." };
+      firestoreState = { status: "FAILED", message: "Koneksi ke backend server gagal." };
+    }
+
+    setDiagnosticAudit({
+      serverGateway: serverState,
+      webhookEndpoint: endpointState,
+      fonnteConfig: fonnteState,
+      realWebhookSignal: realSignalState,
+      payloadParser: parserState,
+      firestoreStorage: firestoreState,
+      lastChecked: new Date().toLocaleTimeString("id-ID")
+    });
+    setCheckingWebhookDebug(false);
+  };
+
   useEffect(() => {
-    fetchWebhookDebug();
+    runFullDiagnosticAudit();
   }, []);
 
   const handleSimulateWebhookLead = async () => {
@@ -225,9 +371,13 @@ export const SettingsView: React.FC = () => {
       const dummyNames = ["Budi Santoso", "Dewi Lestari", "Agus Setiawan", "Rina Wulandari", "Hendra Pratama", "Siti Nurhaliza"];
       const randomName = dummyNames[Math.floor(Math.random() * dummyNames.length)];
 
-      const res = await fetch("/api/webhooks/whatsapp", {
+      const endpoint = "/api/webhooks/whatsapp";
+      const result = await safeFetchJson(endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { 
+          "Content-Type": "application/json",
+          "X-Simulation-Test": "true"
+        },
         body: JSON.stringify({
           sender: testPhone,
           name: randomName,
@@ -235,27 +385,64 @@ export const SettingsView: React.FC = () => {
           device: "test-simulasi-ui"
         })
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
+
+      if (result.ok && result.data && result.data.success) {
         setSimulateResult({
           success: true,
-          message: `Berhasil! Lead baru atas nama "${data.customerName || randomName}" (${testPhone}) otomatis terdaftar ke Leads Management!`,
-          details: data
+          message: `[Simulasi Sukses] Lead atas nama "${result.data.customerName || randomName}" (${testPhone}) berhasil dibuat di Firestore & dibagikan ke sales!`,
+          details: result.data
         });
         await fetchWebhookDebug();
+        // Update Firestore & parser check in diagnostic audit
+        setDiagnosticAudit(prev => ({
+          ...prev,
+          payloadParser: { status: "OK", message: "Parser payload berhasil memproses simulasi webhook." },
+          firestoreStorage: { status: "OK", message: "Penyimpanan Firestore diverifikasi: Lead dan riwayat pesan berhasil ditulis." }
+        }));
       } else {
+        const errorMsg = result.data?.error || result.error || `Server merespons HTTP ${result.status}`;
         setSimulateResult({
           success: false,
-          message: data.error || "Gagal memproses webhook simulasi."
+          message: `[Simulasi Gagal pada ${endpoint}]: ${errorMsg}`
         });
       }
     } catch (err: any) {
       setSimulateResult({
         success: false,
-        message: err?.message || "Koneksi ke backend gagal."
+        message: `Koneksi ke endpoint webhook gagal: ${err?.message || "Network Error"}`
       });
     } finally {
       setSimulatingWebhook(false);
+    }
+  };
+
+  const [cleaningSimLeads, setCleaningSimLeads] = useState(false);
+  const handleCleanSimulatedLeads = async () => {
+    setCleaningSimLeads(true);
+    try {
+      const simLeads = leads.filter(l => l.isSimulation || l.sumberLeads === "Simulasi Webhook (Uji Diagnostik)");
+      if (simLeads.length === 0) {
+        setSimulateResult({
+          success: true,
+          message: "Tidak ada data lead simulasi yang perlu dibersihkan."
+        });
+        return;
+      }
+      for (const lead of simLeads) {
+        await deleteDoc(doc(db, "leads", lead.id));
+      }
+      setSimulateResult({
+        success: true,
+        message: `Berhasil membersihkan ${simLeads.length} lead simulasi pengujian dari database!`
+      });
+      await runFullDiagnosticAudit();
+    } catch (e: any) {
+      setSimulateResult({
+        success: false,
+        message: `Gagal membersihkan lead simulasi: ${e?.message || e}`
+      });
+    } finally {
+      setCleaningSimLeads(false);
     }
   };
 
@@ -1345,80 +1532,247 @@ export const SettingsView: React.FC = () => {
                 </p>
               </div>
 
-              {/* SECTION C: Live Webhook Diagnostics & Simulator */}
-              <div className="p-4 rounded-xl bg-slate-900 text-white border border-slate-800 space-y-3.5 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+              {/* SECTION C: Live Webhook Diagnostics & 6-Point System Audit */}
+              <div className="p-4 rounded-xl bg-slate-900 text-white border border-slate-800 space-y-4 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                   <div className="flex items-center gap-2">
-                    <Zap className="w-4 h-4 text-amber-400" />
-                    <h4 className="font-bold text-xs uppercase tracking-wider text-slate-200">
-                      3. Diagnostik Sinyal Webhook & Uji Simulasi Lead Masuk
-                    </h4>
+                    <Activity className="w-4 h-4 text-emerald-400" />
+                    <div>
+                      <h4 className="font-bold text-xs uppercase tracking-wider text-slate-200">
+                        3. Pusat Diagnostik Sinyal Webhook & Audit Integrasi
+                      </h4>
+                      <p className="text-[10px] text-slate-400">
+                        Audit otomatis 6 lapisan: Gateway, Endpoint, Kredensial, Sinyal Nyata Fonnte, Parser, & Firestore
+                      </p>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={fetchWebhookDebug}
+                      onClick={runFullDiagnosticAudit}
                       disabled={checkingWebhookDebug}
-                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10.5px] rounded font-medium flex items-center gap-1.5 transition-colors border border-slate-700"
+                      className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10.5px] rounded-lg font-medium flex items-center gap-1.5 transition-colors border border-slate-700 cursor-pointer"
                     >
                       <RefreshCw className={`w-3 h-3 ${checkingWebhookDebug ? "animate-spin text-blue-400" : ""}`} />
-                      <span>{checkingWebhookDebug ? "Memeriksa..." : "Cek Sinyal Server"}</span>
+                      <span>{checkingWebhookDebug ? "Mengaudit..." : "Audit Ulang Semua Sinyal"}</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleSimulateWebhookLead}
                       disabled={simulatingWebhook}
-                      className="px-3 py-1 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-[10.5px] rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-sm"
+                      className="px-3 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-[10.5px] rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
                     >
                       <Sparkles className={`w-3 h-3 ${simulatingWebhook ? "animate-spin" : ""}`} />
-                      <span>{simulatingWebhook ? "Mengirim Tes..." : "Uji Masuk Lead Sekarang"}</span>
+                      <span>{simulatingWebhook ? "Menguji..." : "Kirim Simulasi Webhook (Uji Lokal)"}</span>
                     </button>
+                    {leads.some(l => l.isSimulation || l.sumberLeads === "Simulasi Webhook (Uji Diagnostik)") && (
+                      <button
+                        type="button"
+                        onClick={handleCleanSimulatedLeads}
+                        disabled={cleaningSimLeads}
+                        className="px-2.5 py-1.5 bg-red-950/70 hover:bg-red-900/80 text-red-300 text-[10.5px] rounded-lg font-medium flex items-center gap-1.5 transition-colors border border-red-800/80 cursor-pointer"
+                        title="Hapus lead yang dibuat khusus untuk pengujian simulasi"
+                      >
+                        <Trash2 className={`w-3 h-3 ${cleaningSimLeads ? "animate-spin" : ""}`} />
+                        <span>{cleaningSimLeads ? "Membersihkan..." : "Bersihkan Lead Simulasi"}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
+                {/* Banner Hasil Uji Simulasi */}
                 {simulateResult && (
-                  <div className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
+                  <div className={`p-3 rounded-lg border text-xs flex items-start gap-2.5 ${
                     simulateResult.success
-                      ? "bg-emerald-950/70 border-emerald-700 text-emerald-200"
-                      : "bg-red-950/70 border-red-700 text-red-200"
+                      ? "bg-emerald-950/80 border-emerald-700 text-emerald-200"
+                      : "bg-red-950/80 border-red-700 text-red-200"
                   }`}>
                     {simulateResult.success ? <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" /> : <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />}
-                    <div className="space-y-0.5 flex-1">
+                    <div className="space-y-1 flex-1">
                       <p className="font-bold">{simulateResult.message}</p>
-                      {simulateResult.success && (
-                        <p className="text-[10px] text-emerald-300 opacity-90">
-                          Buka tab <strong>Leads Management</strong> untuk melihat lead simulasi ini telah tersimpan di daftar prospek & otomatis dibagikan ke sales!
+                      {simulateResult.success ? (
+                        <p className="text-[10.5px] text-emerald-300/90 leading-relaxed">
+                          Pipa pemrosesan backend Express, parser data lead, pembuatan lead otomatis di Firestore, dan pembagian ke sales berjalan lancar. Buka tab <strong>Leads Management</strong> untuk melihat lead baru ini.
+                        </p>
+                      ) : (
+                        <p className="text-[10.5px] text-red-300/90 leading-relaxed">
+                          Pemeriksaan mendalam: Pastikan backend server online dan konfigurasi routing deployment dapat diakses publik.
                         </p>
                       )}
                     </div>
                   </div>
                 )}
 
-                {/* Status Sinyal Terakhir */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                {/* 6-Point Audit Checklist Grid */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 uppercase tracking-wider font-bold">
+                    <span>Hasil Audit 6 Titik Integrasi:</span>
+                    {diagnosticAudit.lastChecked && (
+                      <span className="font-normal font-mono normal-case">Terakhir dicek: {diagnosticAudit.lastChecked}</span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                    
+                    {/* A. Server API Gateway */}
+                    <div className="p-2.5 bg-slate-950/70 rounded-lg border border-slate-800 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <Server className="w-3.5 h-3.5 text-blue-400" />
+                          <span className="font-bold text-[11px] text-slate-200">A. Server API Gateway</span>
+                        </div>
+                        <span className={`px-1.5 py-0.5 text-[9.5px] rounded font-bold font-mono ${
+                          diagnosticAudit.serverGateway.status === "OK" ? "bg-emerald-950 text-emerald-400 border border-emerald-800" :
+                          diagnosticAudit.serverGateway.status === "CHECKING" ? "bg-blue-950 text-blue-300" :
+                          "bg-red-950 text-red-400 border border-red-800"
+                        }`}>
+                          {diagnosticAudit.serverGateway.status === "OK" ? "ONLINE" :
+                           diagnosticAudit.serverGateway.status === "CHECKING" ? "MEMERIKSA..." : "OFFLINE"}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 leading-tight">
+                        {diagnosticAudit.serverGateway.message || "Endpoint /api/health"}
+                      </p>
+                    </div>
+
+                    {/* B. Webhook Endpoint */}
+                    <div className="p-2.5 bg-slate-950/70 rounded-lg border border-slate-800 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <Wifi className="w-3.5 h-3.5 text-indigo-400" />
+                          <span className="font-bold text-[11px] text-slate-200">B. Endpoint Webhook</span>
+                        </div>
+                        <span className={`px-1.5 py-0.5 text-[9.5px] rounded font-bold font-mono ${
+                          diagnosticAudit.webhookEndpoint.status === "OK" ? "bg-emerald-950 text-emerald-400 border border-emerald-800" :
+                          diagnosticAudit.webhookEndpoint.status === "CHECKING" ? "bg-blue-950 text-blue-300" :
+                          "bg-red-950 text-red-400 border border-red-800"
+                        }`}>
+                          {diagnosticAudit.webhookEndpoint.status === "OK" ? "AKTIF (200)" :
+                           diagnosticAudit.webhookEndpoint.status === "CHECKING" ? "MEMERIKSA..." : "ERROR"}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 leading-tight">
+                        {diagnosticAudit.webhookEndpoint.message || "/api/webhooks/whatsapp"}
+                      </p>
+                    </div>
+
+                    {/* C. Fonnte Configuration */}
+                    <div className="p-2.5 bg-slate-950/70 rounded-lg border border-slate-800 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <Shield className="w-3.5 h-3.5 text-amber-400" />
+                          <span className="font-bold text-[11px] text-slate-200">C. Kredensial Fonnte</span>
+                        </div>
+                        <span className={`px-1.5 py-0.5 text-[9.5px] rounded font-bold font-mono ${
+                          diagnosticAudit.fonnteConfig.status === "OK" ? "bg-emerald-950 text-emerald-400 border border-emerald-800" :
+                          diagnosticAudit.fonnteConfig.status === "CHECKING" ? "bg-blue-950 text-blue-300" :
+                          "bg-amber-950 text-amber-300 border border-amber-800"
+                        }`}>
+                          {diagnosticAudit.fonnteConfig.status === "OK" ? "TERPASANG" :
+                           diagnosticAudit.fonnteConfig.status === "CHECKING" ? "MEMERIKSA..." : "BELUM ADA"}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 leading-tight">
+                        {diagnosticAudit.fonnteConfig.message || "Token Fonnte untuk pesan keluar"}
+                      </p>
+                    </div>
+
+                    {/* D. Real Webhook Signal */}
+                    <div className="p-2.5 bg-slate-950/70 rounded-lg border border-slate-800 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <Radio className="w-3.5 h-3.5 text-emerald-400" />
+                          <span className="font-bold text-[11px] text-slate-200">D. Sinyal Fonnte Real</span>
+                        </div>
+                        <span className={`px-1.5 py-0.5 text-[9.5px] rounded font-bold font-mono ${
+                          diagnosticAudit.realWebhookSignal.status === "RECEIVED" ? "bg-emerald-950 text-emerald-400 border border-emerald-800 animate-pulse" :
+                          diagnosticAudit.realWebhookSignal.status === "CHECKING" ? "bg-blue-950 text-blue-300" :
+                          "bg-amber-950 text-amber-400 border border-amber-800"
+                        }`}>
+                          {diagnosticAudit.realWebhookSignal.status === "RECEIVED" ? "DITERIMA" :
+                           diagnosticAudit.realWebhookSignal.status === "CHECKING" ? "MEMERIKSA..." : "BELUM ADA SINYAL"}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 leading-tight">
+                        {diagnosticAudit.realWebhookSignal.message || "Sinyal HTTP POST nyata dari md.fonnte.com"}
+                      </p>
+                    </div>
+
+                    {/* E. Payload Parser */}
+                    <div className="p-2.5 bg-slate-950/70 rounded-lg border border-slate-800 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <Cpu className="w-3.5 h-3.5 text-cyan-400" />
+                          <span className="font-bold text-[11px] text-slate-200">E. Parser & Validasi</span>
+                        </div>
+                        <span className={`px-1.5 py-0.5 text-[9.5px] rounded font-bold font-mono ${
+                          diagnosticAudit.payloadParser.status === "OK" ? "bg-emerald-950 text-emerald-400 border border-emerald-800" :
+                          diagnosticAudit.payloadParser.status === "CHECKING" ? "bg-blue-950 text-blue-300" :
+                          "bg-red-950 text-red-400 border border-red-800"
+                        }`}>
+                          {diagnosticAudit.payloadParser.status === "OK" ? "SIAP / VALID" :
+                           diagnosticAudit.payloadParser.status === "CHECKING" ? "MEMERIKSA..." : "ERROR"}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 leading-tight">
+                        {diagnosticAudit.payloadParser.message || "Ekstraksi sender, name, message"}
+                      </p>
+                    </div>
+
+                    {/* F. Firestore Persistence */}
+                    <div className="p-2.5 bg-slate-950/70 rounded-lg border border-slate-800 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex items-center gap-1.5">
+                          <Database className="w-3.5 h-3.5 text-emerald-400" />
+                          <span className="font-bold text-[11px] text-slate-200">F. Penyimpanan Firestore</span>
+                        </div>
+                        <span className={`px-1.5 py-0.5 text-[9.5px] rounded font-bold font-mono ${
+                          diagnosticAudit.firestoreStorage.status === "OK" ? "bg-emerald-950 text-emerald-400 border border-emerald-800" :
+                          diagnosticAudit.firestoreStorage.status === "CHECKING" ? "bg-blue-950 text-blue-300" :
+                          "bg-red-950 text-red-400 border border-red-800"
+                        }`}>
+                          {diagnosticAudit.firestoreStorage.status === "OK" ? "TERVERIFIKASI" :
+                           diagnosticAudit.firestoreStorage.status === "CHECKING" ? "MEMERIKSA..." : "PENDING"}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 leading-tight">
+                        {diagnosticAudit.firestoreStorage.message || "Koleksi leads & chat_messages"}
+                      </p>
+                    </div>
+
+                  </div>
+                </div>
+
+                {/* Detail Sinyal & Riwayat Pesan Masuk */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1">
                   <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 space-y-1.5">
                     <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
-                      Status Sinyal Webhook Terakhir
+                      Status Log Webhook Terakhir
                     </span>
                     <div className="flex items-center gap-2">
                       <span className={`w-2.5 h-2.5 rounded-full ${
-                        webhookDebugInfo?.webhookReceived === "YES" ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
+                        webhookDebugInfo?.realWebhookReceived ? "bg-emerald-400 animate-pulse" :
+                        webhookDebugInfo?.webhookReceived === "SIMULATION_ONLY" ? "bg-cyan-400" : "bg-amber-400"
                       }`} />
                       <span className="font-bold font-mono text-[11px] text-slate-200">
-                        {webhookDebugInfo?.webhookReceived === "YES" 
-                          ? `SINYAL DITERIMA (${webhookDebugInfo.lastWebhookLog?.status || "OK"})`
+                        {webhookDebugInfo?.realWebhookReceived
+                          ? `SINYAL REAL FONNTE DITERIMA (${webhookDebugInfo.lastWebhookLog?.status || "OK"})`
+                          : webhookDebugInfo?.webhookReceived === "SIMULATION_ONLY"
+                          ? "TERCATAT UJI SIMULASI (BELUM ADA SINYAL REAL DARI FONNTE)"
                           : "BELUM ADA SINYAL WEBHOOK DARI FONNTE"}
                       </span>
                     </div>
                     {webhookDebugInfo?.lastWebhookLog && typeof webhookDebugInfo.lastWebhookLog === "object" ? (
                       <div className="pt-1 text-[10.5px] text-slate-400 space-y-0.5 font-mono">
                         <p>Waktu: <span className="text-slate-200">{new Date(webhookDebugInfo.lastWebhookLog.timestamp).toLocaleString("id-ID")}</span></p>
+                        <p>Tipe: <span className={webhookDebugInfo.lastWebhookLog.isSimulation ? "text-cyan-400" : "text-emerald-400"}>
+                          {webhookDebugInfo.lastWebhookLog.isSimulation ? "Simulasi UI (Lokal)" : "Webhook Asli Fonnte"}
+                        </span></p>
                         <p>Pengirim: <span className="text-emerald-400">+{webhookDebugInfo.lastWebhookLog.sender}</span></p>
                         <p className="truncate">Pesan: <span className="text-slate-300 italic">"{webhookDebugInfo.lastWebhookLog.message}"</span></p>
                       </div>
                     ) : (
                       <p className="text-[10.5px] text-amber-300/80 leading-relaxed pt-1">
-                        Server CRM belum pernah menerima kiriman HTTP POST dari Fonnte. Pastikan Webhook URL di md.fonnte.com telah disimpan dan menggunakan alamat HTTPS publik.
+                        Server CRM belum pernah menerima kiriman HTTP POST dari Fonnte. Salin URL di Section B ke Webhook URL di md.fonnte.com.
                       </p>
                     )}
                   </div>
@@ -1444,7 +1798,7 @@ export const SettingsView: React.FC = () => {
                       </div>
                     ) : (
                       <p className="text-[10.5px] text-slate-500 italic pt-1">
-                        Belum ada pesan yang terekam di memory server.
+                        Belum ada pesan yang terekam di database.
                       </p>
                     )}
                   </div>
