@@ -169,7 +169,95 @@ export const SettingsView: React.FC = () => {
   const [fonnteTesting, setFonnteTesting] = useState(false);
   const [fonnteSaving, setFonnteSaving] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
-  const dynamicWebhookUrl = typeof window !== "undefined" ? `${window.location.origin}/api/webhooks/whatsapp` : "https://.../api/webhooks/whatsapp";
+  const [customPublicDomain, setCustomPublicDomain] = useState(() => {
+    return localStorage.getItem("best_crm_custom_webhook_domain") || "";
+  });
+  const [isEditingCustomDomain, setIsEditingCustomDomain] = useState(false);
+
+  const isLocalOrInternal = typeof window !== "undefined" && (
+    window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1" ||
+    window.location.hostname.includes("run.app") ||
+    window.location.hostname.includes("googleusercontent.com")
+  );
+
+  const effectiveOrigin = (customPublicDomain && customPublicDomain.trim())
+    ? (customPublicDomain.startsWith("http") ? customPublicDomain.trim() : `https://${customPublicDomain.trim()}`)
+    : (typeof window !== "undefined" ? window.location.origin : "https://domain-anda.com");
+
+  const dynamicWebhookUrl = `${effectiveOrigin.replace(/\/$/, "")}/api/webhooks/whatsapp`;
+
+  const [webhookDebugInfo, setWebhookDebugInfo] = useState<{
+    webhookReceived: string;
+    lastWebhookLog: any;
+    recentMessagesCount: number;
+    recentMessages: any[];
+  } | null>(null);
+  const [checkingWebhookDebug, setCheckingWebhookDebug] = useState(false);
+  const [simulatingWebhook, setSimulatingWebhook] = useState(false);
+  const [simulateResult, setSimulateResult] = useState<{ success: boolean; message: string; details?: any } | null>(null);
+
+  const fetchWebhookDebug = async () => {
+    setCheckingWebhookDebug(true);
+    try {
+      const res = await fetch("/api/chat/debug-webhook");
+      if (res.ok) {
+        const data = await res.json();
+        setWebhookDebugInfo(data);
+      }
+    } catch (e) {
+      console.warn("Failed to fetch webhook debug:", e);
+    } finally {
+      setCheckingWebhookDebug(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchWebhookDebug();
+  }, []);
+
+  const handleSimulateWebhookLead = async () => {
+    setSimulatingWebhook(true);
+    setSimulateResult(null);
+    try {
+      const randomDigits = Math.floor(10000000 + Math.random() * 90000000);
+      const testPhone = `62812${randomDigits}`;
+      const dummyNames = ["Budi Santoso", "Dewi Lestari", "Agus Setiawan", "Rina Wulandari", "Hendra Pratama", "Siti Nurhaliza"];
+      const randomName = dummyNames[Math.floor(Math.random() * dummyNames.length)];
+
+      const res = await fetch("/api/webhooks/whatsapp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sender: testPhone,
+          name: randomName,
+          message: "Halo admin, saya tertarik dengan informasi promo rumah dan simulasi KPR.",
+          device: "test-simulasi-ui"
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setSimulateResult({
+          success: true,
+          message: `Berhasil! Lead baru atas nama "${data.customerName || randomName}" (${testPhone}) otomatis terdaftar ke Leads Management!`,
+          details: data
+        });
+        await fetchWebhookDebug();
+      } else {
+        setSimulateResult({
+          success: false,
+          message: data.error || "Gagal memproses webhook simulasi."
+        });
+      }
+    } catch (err: any) {
+      setSimulateResult({
+        success: false,
+        message: err?.message || "Koneksi ke backend gagal."
+      });
+    } finally {
+      setSimulatingWebhook(false);
+    }
+  };
 
   const fetchFonnteConfig = async () => {
     try {
@@ -1173,10 +1261,58 @@ export const SettingsView: React.FC = () => {
 
               {/* SECTION B: Webhook URL untuk di-Copas ke Fonnte */}
               <div className="p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 rounded-xl space-y-3">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Globe className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  <span>2. Target Webhook URL BEST CRM (Salin & Tempel ke Fonnte)</span>
-                </label>
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>2. Target Webhook URL BEST CRM (Salin & Tempel ke Fonnte)</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingCustomDomain(!isEditingCustomDomain)}
+                    className="text-[10.5px] font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
+                  >
+                    <span>{isEditingCustomDomain ? "Tutup Domain Kustom" : "Ganti Domain Publik (ngrok/Vercel)"}</span>
+                  </button>
+                </div>
+
+                {isEditingCustomDomain && (
+                  <div className="p-3 bg-blue-50/70 dark:bg-blue-950/40 rounded-lg border border-blue-200 dark:border-blue-900/60 space-y-2 text-xs">
+                    <p className="text-[11px] text-blue-900 dark:text-blue-200">
+                      Jika Anda menggunakan <strong>ngrok</strong> (contoh: <code className="bg-white/80 dark:bg-slate-900 px-1 py-0.5 rounded text-[10px]">https://xxx.ngrok-free.app</code>) atau domain production Vercel/VPS, masukkan domain tersebut di bawah agar Webhook URL yang disalin otomatis mengarah ke sana:
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={customPublicDomain}
+                        onChange={(e) => setCustomPublicDomain(e.target.value)}
+                        placeholder="Contoh: https://my-crm.vercel.app atau https://xxx.ngrok-free.app"
+                        className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          localStorage.setItem("best_crm_custom_webhook_domain", customPublicDomain.trim());
+                          setIsEditingCustomDomain(false);
+                        }}
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs"
+                      >
+                        Terapkan
+                      </button>
+                      {customPublicDomain && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomPublicDomain("");
+                            localStorage.removeItem("best_crm_custom_webhook_domain");
+                          }}
+                          className="px-2.5 py-1.5 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-bold rounded-lg text-xs"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-2">
                   <input
@@ -1195,12 +1331,127 @@ export const SettingsView: React.FC = () => {
                   </button>
                 </div>
 
-                <p className="text-[10px] text-slate-400">
-                  Tempelkan (Paste) URL Webhook di atas ke menu <strong>Device &gt; Webhook URL</strong> pada dashboard Fonnte Anda.
+                {isLocalOrInternal && !customPublicDomain && (
+                  <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60 rounded-lg flex items-start gap-2 text-[11px] text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <p className="leading-relaxed">
+                      <strong>Perhatian Jaringan (Localhost / Sandbox):</strong> Server Fonnte berada di cloud publik (<code className="font-mono text-[10px]">api.fonnte.com</code>) dan <strong>tidak dapat menjangkau alamat localhost atau preview privat</strong>. Agar Fonnte dapat mengirimkan pesan masuk secara live ke komputer ini, gunakan <strong>ngrok</strong> (<code className="font-mono text-[10px]">ngrok http 3000</code>) atau pasang Webhook URL dari domain produksi yang telah dideploy publik.
+                    </p>
+                  </div>
+                )}
+
+                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                  Tempelkan (Paste) URL Webhook di atas ke menu <strong>Device &gt; Webhook URL</strong> pada dashboard Fonnte Anda di <a href="https://md.fonnte.com" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 font-semibold underline">md.fonnte.com</a>.
                 </p>
               </div>
 
-              {/* SECTION C: Panduan Langkah Demi Langkah */}
+              {/* SECTION C: Live Webhook Diagnostics & Simulator */}
+              <div className="p-4 rounded-xl bg-slate-900 text-white border border-slate-800 space-y-3.5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-amber-400" />
+                    <h4 className="font-bold text-xs uppercase tracking-wider text-slate-200">
+                      3. Diagnostik Sinyal Webhook & Uji Simulasi Lead Masuk
+                    </h4>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={fetchWebhookDebug}
+                      disabled={checkingWebhookDebug}
+                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10.5px] rounded font-medium flex items-center gap-1.5 transition-colors border border-slate-700"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${checkingWebhookDebug ? "animate-spin text-blue-400" : ""}`} />
+                      <span>{checkingWebhookDebug ? "Memeriksa..." : "Cek Sinyal Server"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSimulateWebhookLead}
+                      disabled={simulatingWebhook}
+                      className="px-3 py-1 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-[10.5px] rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-sm"
+                    >
+                      <Sparkles className={`w-3 h-3 ${simulatingWebhook ? "animate-spin" : ""}`} />
+                      <span>{simulatingWebhook ? "Mengirim Tes..." : "Uji Masuk Lead Sekarang"}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {simulateResult && (
+                  <div className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
+                    simulateResult.success
+                      ? "bg-emerald-950/70 border-emerald-700 text-emerald-200"
+                      : "bg-red-950/70 border-red-700 text-red-200"
+                  }`}>
+                    {simulateResult.success ? <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" /> : <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />}
+                    <div className="space-y-0.5 flex-1">
+                      <p className="font-bold">{simulateResult.message}</p>
+                      {simulateResult.success && (
+                        <p className="text-[10px] text-emerald-300 opacity-90">
+                          Buka tab <strong>Leads Management</strong> untuk melihat lead simulasi ini telah tersimpan di daftar prospek & otomatis dibagikan ke sales!
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Status Sinyal Terakhir */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 space-y-1.5">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+                      Status Sinyal Webhook Terakhir
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-full ${
+                        webhookDebugInfo?.webhookReceived === "YES" ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
+                      }`} />
+                      <span className="font-bold font-mono text-[11px] text-slate-200">
+                        {webhookDebugInfo?.webhookReceived === "YES" 
+                          ? `SINYAL DITERIMA (${webhookDebugInfo.lastWebhookLog?.status || "OK"})`
+                          : "BELUM ADA SINYAL WEBHOOK DARI FONNTE"}
+                      </span>
+                    </div>
+                    {webhookDebugInfo?.lastWebhookLog && typeof webhookDebugInfo.lastWebhookLog === "object" ? (
+                      <div className="pt-1 text-[10.5px] text-slate-400 space-y-0.5 font-mono">
+                        <p>Waktu: <span className="text-slate-200">{new Date(webhookDebugInfo.lastWebhookLog.timestamp).toLocaleString("id-ID")}</span></p>
+                        <p>Pengirim: <span className="text-emerald-400">+{webhookDebugInfo.lastWebhookLog.sender}</span></p>
+                        <p className="truncate">Pesan: <span className="text-slate-300 italic">"{webhookDebugInfo.lastWebhookLog.message}"</span></p>
+                      </div>
+                    ) : (
+                      <p className="text-[10.5px] text-amber-300/80 leading-relaxed pt-1">
+                        Server CRM belum pernah menerima kiriman HTTP POST dari Fonnte. Pastikan Webhook URL di md.fonnte.com telah disimpan dan menggunakan alamat HTTPS publik.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="p-3 bg-slate-950/60 rounded-lg border border-slate-800 space-y-1.5">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
+                      Riwayat Pesan Masuk Terakhir ({webhookDebugInfo?.recentMessagesCount || 0} pesan)
+                    </span>
+                    {webhookDebugInfo?.recentMessages && webhookDebugInfo.recentMessages.length > 0 ? (
+                      <div className="space-y-1.5 max-h-24 overflow-y-auto pr-1">
+                        {webhookDebugInfo.recentMessages.slice(0, 3).map((msg: any, i: number) => (
+                          <div key={i} className="text-[10px] p-1.5 bg-slate-900 rounded border border-slate-800 flex items-center justify-between gap-2">
+                            <div className="truncate flex-1">
+                              <span className="font-bold text-slate-200">{msg.customerName}</span>
+                              <span className="text-slate-400 ml-1">({msg.phone})</span>
+                              <p className="text-slate-400 italic truncate">"{msg.text}"</p>
+                            </div>
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 font-mono text-[9px] shrink-0">
+                              {msg.leadAction === "created" ? "Lead Baru" : "Update"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[10.5px] text-slate-500 italic pt-1">
+                        Belum ada pesan yang terekam di memory server.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION D: Panduan Langkah Demi Langkah */}
               <div className="p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/60 space-y-2.5 text-xs">
                 <h4 className="font-bold text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
                   <Info className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -1231,7 +1482,7 @@ export const SettingsView: React.FC = () => {
                 </ol>
               </div>
 
-              {/* SECTION D: Auto Rotation Setting */}
+              {/* SECTION E: Auto Rotation Setting */}
               <div className="p-3.5 bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-slate-800 rounded-xl text-xs space-y-2">
                 <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
                   <FileCheck2 className="w-4 h-4 text-orange-500" />
