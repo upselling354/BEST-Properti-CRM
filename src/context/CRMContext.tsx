@@ -950,11 +950,18 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const handleSyncError = (tag: string, error: any) => {
         const errStr = String(error?.message || error || "");
-        if (errStr.includes("Quota limit exceeded") || errStr.includes("Quota exceeded") || error?.code === "resource-exhausted") {
+        if (
+          errStr.includes("Quota limit exceeded") || 
+          errStr.includes("Quota exceeded") || 
+          error?.code === "resource-exhausted" ||
+          errStr.includes("CANCELLED") ||
+          errStr.includes("idle stream") ||
+          errStr.includes("daily read units")
+        ) {
           setIsQuotaExceeded(true);
-          console.warn(`[Offline Mode] Firestore quota limit reached for ${tag}. App continues running on local storage.`);
+          console.warn(`[Offline Mode] Firestore notice for ${tag}. App continues running on local cache & memory.`);
         } else {
-          console.error(`Gagal sinkronisasi ${tag} dari Firebase:`, error);
+          console.warn(`[Sync Notice] Sinkronisasi ${tag} tertunda:`, error?.message || error);
         }
       };
 

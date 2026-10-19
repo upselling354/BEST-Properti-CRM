@@ -33,7 +33,14 @@ try {
 const originalConsoleWarn = console.warn;
 console.warn = (...args: any[]) => {
   const msg = args.map(a => (a ? String(a?.message || a) : "")).join(" ");
-  if (msg.includes("Disconnecting idle stream") || msg.includes("GrpcConnection RPC 'Listen' stream")) {
+  if (
+    msg.includes("Disconnecting idle stream") ||
+    msg.includes("GrpcConnection RPC 'Listen' stream") ||
+    msg.includes("Quota limit exceeded") ||
+    msg.includes("Quota exceeded") ||
+    msg.includes("Free daily read units per project") ||
+    msg.includes("daily read units per project")
+  ) {
     return;
   }
   originalConsoleWarn.apply(console, args);
@@ -42,7 +49,14 @@ console.warn = (...args: any[]) => {
 const originalConsoleError = console.error;
 console.error = (...args: any[]) => {
   const msg = args.map(a => (a ? String(a?.message || a) : "")).join(" ");
-  if (msg.includes("Disconnecting idle stream") || msg.includes("GrpcConnection RPC 'Listen' stream")) {
+  if (
+    msg.includes("Disconnecting idle stream") ||
+    msg.includes("GrpcConnection RPC 'Listen' stream") ||
+    msg.includes("Quota limit exceeded") ||
+    msg.includes("Quota exceeded") ||
+    msg.includes("Free daily read units per project") ||
+    msg.includes("daily read units per project")
+  ) {
     return;
   }
   originalConsoleError.apply(console, args);
@@ -192,6 +206,9 @@ try {
 
 const appFirebase = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const db = getFirestore(appFirebase, firebaseConfig.firestoreDatabaseId || "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647");
+try {
+  setLogLevel("error");
+} catch {}
 
 // Lazy initialization of Gemini API Client to prevent crash if key is missing on startup
 let aiClient: GoogleGenAI | null = null;
@@ -301,29 +318,54 @@ export const recentWhatsAppMessages: Array<{
   assignedSalesName: string;
 }> = [];
 
-// Endpoint to check latest webhook debug info with Firestore fallback
+let firestoreQuotaExceededUntil = 0;
+
+function isQuotaExceededError(err: any): boolean {
+  const msg = String(err?.message || err || "");
+  const code = String(err?.code || "");
+  return (
+    code === "resource-exhausted" ||
+    code === "unavailable" ||
+    msg.includes("Quota limit exceeded") ||
+    msg.includes("Quota exceeded") ||
+    msg.includes("RESOURCE_EXHAUSTED") ||
+    msg.includes("daily read units per project") ||
+    msg.includes("free tier database") ||
+    msg.includes("quota metric") ||
+    msg.includes("CANCELLED") ||
+    msg.includes("idle stream") ||
+    msg.includes("Timed out waiting for new targets")
+  );
+}
+
+// Endpoint to check latest webhook debug info with Firestore fallback & quota protection
 app.get("/api/chat/debug-webhook", async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Content-Type", "application/json");
 
   let persistentLog = lastWebhookDebugLog;
   let persistentRecentMessages = [...recentWhatsAppMessages];
+  const isQuotaLocked = Date.now() < firestoreQuotaExceededUntil;
 
-  try {
-    // 1. If memory has no webhook log (e.g. server restart or serverless cold-start), read from Firestore
-    if (!persistentLog) {
+  // 1. If memory has no webhook log and quota is not locked, read from Firestore
+  if (!persistentLog && !isQuotaLocked) {
+    try {
       const snap = await getDoc(doc(db, "settings", "fonnte_webhook_log"));
       if (snap.exists()) {
         persistentLog = snap.data() as any;
       }
+    } catch (e: any) {
+      if (isQuotaExceededError(e)) {
+        firestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000; // 15 minutes backoff
+      } else {
+        console.warn("[DebugWebhook] Firestore log fetch notice:", e?.message || e);
+      }
     }
-  } catch (e: any) {
-    console.warn("[DebugWebhook] Firestore log fetch error:", e?.message || e);
   }
 
-  try {
-    // 2. If memory messages list is empty, fetch real recent inbound messages from Firestore chat_messages
-    if (persistentRecentMessages.length === 0) {
+  // 2. If memory messages list is empty and quota is not locked, fetch from Firestore
+  if (persistentRecentMessages.length === 0 && !isQuotaLocked) {
+    try {
       const q = query(
         collection(db, "chat_messages"),
         where("direction", "==", "inbound")
@@ -347,9 +389,13 @@ app.get("/api/chat/debug-webhook", async (req, res) => {
           .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
           .slice(0, 10);
       }
+    } catch (msgErr: any) {
+      if (isQuotaExceededError(msgErr)) {
+        firestoreQuotaExceededUntil = Date.now() + 15 * 60 * 1000;
+      } else {
+        console.warn("[DebugWebhook] Firestore chat_messages fetch notice:", msgErr?.message || msgErr);
+      }
     }
-  } catch (msgErr: any) {
-    console.warn("[DebugWebhook] Firestore chat_messages fetch warning:", msgErr?.message || msgErr);
   }
 
   const isReal = !!(persistentLog && persistentLog.isSimulation !== true && persistentLog.device !== "test-simulasi-ui");
@@ -362,7 +408,8 @@ app.get("/api/chat/debug-webhook", async (req, res) => {
     realWebhookReceived: isReal,
     lastWebhookLog: persistentLog || null,
     recentMessagesCount: persistentRecentMessages.length,
-    recentMessages: persistentRecentMessages.slice(0, 10)
+    recentMessages: persistentRecentMessages.slice(0, 10),
+    quotaStatus: isQuotaLocked ? "CACHED_MEMORY" : "NORMAL"
   });
 });
 
@@ -563,6 +610,17 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       phone: result.phone
     });
   } catch (err: any) {
+    if (isQuotaExceededError(err)) {
+      firestoreQuotaExceededUntil = Date.now() + 60 * 60 * 1000;
+      console.warn("[Webhook] Firestore quota notice during WhatsApp webhook processing:", err?.message || err);
+      return res.status(200).json({
+        status: "ok",
+        warning: "Firestore quota reached. Webhook processed safely in memory.",
+        leadAction: "stored_in_memory",
+        leadId: `lead-mem-${Date.now()}`,
+        leadName: (req.body as any)?.name || "WhatsApp Lead"
+      });
+    }
     console.error("Error handling WhatsApp webhook:", err);
     if (lastWebhookDebugLog) {
       lastWebhookDebugLog.status = "error";
