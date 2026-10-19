@@ -624,13 +624,23 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    localStorage.setItem("best_crm_team_members", JSON.stringify(teamMembers));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_team_members", JSON.stringify(teamMembers));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [teamMembers]);
 
   const [userActivityLogs, setUserActivityLogs] = useState<UserActivityLog[]>([]);
 
   useEffect(() => {
-    localStorage.setItem("best_crm_user_activity_logs", JSON.stringify(userActivityLogs));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_user_activity_logs", JSON.stringify(userActivityLogs));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [userActivityLogs]);
 
   const [currentUser, setCurrentUser] = useState<TeamMember | null>(() => {
@@ -712,45 +722,42 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  // Deduplicate leads to prevent React duplicate key errors (e.g. lead-7)
-  useEffect(() => {
-    const seen = new Set<string>();
-    let hasDuplicate = false;
-    for (const l of leads) {
-      if (!l || !l.id || seen.has(l.id)) {
-        hasDuplicate = true;
-        break;
-      }
-      seen.add(l.id);
-    }
-    if (hasDuplicate) {
-      const cleaned: Lead[] = [];
-      const seenClean = new Set<string>();
-      for (const l of leads) {
-        if (l && l.id && !seenClean.has(l.id)) {
-          cleaned.push(l);
-          seenClean.add(l.id);
-        }
-      }
-      setLeads(cleaned);
-    }
-  }, [leads]);
 
-  // Persists state updates to LocalStorage to fulfill durable persistence requirements
+  // Persists state updates to LocalStorage debounced to prevent UI lag
   useEffect(() => {
-    localStorage.setItem("best_crm_leads", JSON.stringify(leads));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_leads", JSON.stringify(leads));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [leads]);
 
   useEffect(() => {
-    localStorage.setItem("best_crm_activities", JSON.stringify(activities));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_activities", JSON.stringify(activities));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [activities]);
 
   useEffect(() => {
-    localStorage.setItem("best_crm_projects", JSON.stringify(projects));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_projects", JSON.stringify(projects));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [projects]);
 
   useEffect(() => {
-    localStorage.setItem("best_crm_current_user", JSON.stringify(currentUser));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_current_user", JSON.stringify(currentUser));
+      } catch {}
+    }, 200);
+    return () => clearTimeout(timer);
   }, [currentUser]);
 
   useEffect(() => {
@@ -766,32 +773,29 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     let isSubscribed = true;
 
-    // References for unsubscribers
+    // References for active real-time unsubscribers
     let unsubLeads: (() => void) | undefined;
     let unsubActivities: (() => void) | undefined;
     let unsubProjects: (() => void) | undefined;
     let unsubTeam: (() => void) | undefined;
     let unsubLogs: (() => void) | undefined;
     let unsubAttendance: (() => void) | undefined;
-    let unsubTargets: (() => void) | undefined;
-    let unsubWeights: (() => void) | undefined;
-    let unsubAttendanceConfig: (() => void) | undefined;
     let unsubAdMetrics: (() => void) | undefined;
-    let unsubAdKpi: (() => void) | undefined;
     let unsubContentProductions: (() => void) | undefined;
-    let unsubContentKpis: (() => void) | undefined;
     let unsubKPRs: (() => void) | undefined;
 
     const initializeAndSubscribe = async () => {
-      try {
-        const initDocRef = doc(db, "system_config", "init_state");
-        const initDocSnap = await getDoc(initDocRef);
-        
-        if (!initDocSnap.exists()) {
-          console.log("Database baru terdeteksi. Memulai auto-seeding data awal...");
+      // Only check auto-seeding once per client to save initial Firestore read quota
+      if (localStorage.getItem("best_crm_initialized") !== "true") {
+        try {
+          const initDocRef = doc(db, "system_config", "init_state");
+          const initDocSnap = await getDoc(initDocRef);
           
-          // Seed Leads if empty
-          const leadsSnap = await getDocs(collection(db, "leads"));
+          if (!initDocSnap.exists()) {
+            console.log("Database baru terdeteksi. Memulai auto-seeding data awal...");
+            
+            // Seed Leads if empty
+            const leadsSnap = await getDocs(collection(db, "leads"));
           if (leadsSnap.empty) {
             for (const item of initialLeads) {
               await setDoc(doc(db, "leads", item.id), item);
@@ -942,11 +946,27 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
           // Mark as seeded
           await setDoc(initDocRef, { seeded: true, createdAt: new Date().toISOString() });
+          localStorage.setItem("best_crm_initialized", "true");
           console.log("Database initialized successfully.");
+        } else {
+          localStorage.setItem("best_crm_initialized", "true");
         }
       } catch (err) {
         console.warn("Auto-seeding skipped or errored:", err);
       }
+    }
+
+      const cleanupListeners = () => {
+        if (unsubLeads) { unsubLeads(); unsubLeads = undefined; }
+        if (unsubActivities) { unsubActivities(); unsubActivities = undefined; }
+        if (unsubProjects) { unsubProjects(); unsubProjects = undefined; }
+        if (unsubTeam) { unsubTeam(); unsubTeam = undefined; }
+        if (unsubLogs) { unsubLogs(); unsubLogs = undefined; }
+        if (unsubAttendance) { unsubAttendance(); unsubAttendance = undefined; }
+        if (unsubAdMetrics) { unsubAdMetrics(); unsubAdMetrics = undefined; }
+        if (unsubContentProductions) { unsubContentProductions(); unsubContentProductions = undefined; }
+        if (unsubKPRs) { unsubKPRs(); unsubKPRs = undefined; }
+      };
 
       const handleSyncError = (tag: string, error: any) => {
         const errStr = String(error?.message || error || "");
@@ -959,7 +979,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           errStr.includes("daily read units")
         ) {
           setIsQuotaExceeded(true);
-          console.warn(`[Offline Mode] Firestore notice for ${tag}. App continues running on local cache & memory.`);
+          console.warn(`[Offline Mode] Firestore notice for ${tag}. Detaching listeners to prevent UI lag.`);
+          cleanupListeners();
         } else {
           console.warn(`[Sync Notice] Sinkronisasi ${tag} tertunda:`, error?.message || error);
         }
@@ -967,10 +988,17 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (!isSubscribed) return;
 
-      // Set up listeners. We just map the loaded documents. No auto-seeding here!
-      // This ensures that if they are cleared later, they stay empty.
+      // Set up listeners for active data collections with duplicate protection
       unsubLeads = onSnapshot(collection(db, "leads"), (snapshot) => {
-        const loadedLeads = snapshot.docs.map(d => d.data() as Lead);
+        const seen = new Set<string>();
+        const loadedLeads: Lead[] = [];
+        for (const d of snapshot.docs) {
+          const l = d.data() as Lead;
+          if (l && l.id && !seen.has(l.id)) {
+            seen.add(l.id);
+            loadedLeads.push(l);
+          }
+        }
         setLeads(loadedLeads);
       }, (error) => handleSyncError("data leads", error));
 
@@ -1000,75 +1028,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAttendances(loadedAtts);
       }, (error) => handleSyncError("data attendances", error));
 
-      unsubTargets = onSnapshot(doc(db, "settings", "daily_targets"), async (snapshot) => {
-        if (snapshot.exists()) {
-          setDailyTargets(snapshot.data());
-        } else {
-          const defaultTargets = {
-            waBlast: 100,
-            hunterIg: 15,
-            hunterTiktok: 10,
-            fuDatabaseLama: 20,
-            kontenHarian: 1,
-            postingSosmed: 2,
-            listingAktif: 10,
-            affiliateAgen: 3,
-            referral: 1,
-            liveTiktok: 1,
-          };
-          await setDoc(doc(db, "settings", "daily_targets"), defaultTargets).catch((e) => handleSyncError("daily_targets setDoc", e));
-          setDailyTargets(defaultTargets);
-        }
-      }, (error) => handleSyncError("settings daily_targets", error));
-
-      unsubWeights = onSnapshot(doc(db, "settings", "kpi_weights"), async (snapshot) => {
-        if (snapshot.exists()) {
-          setKpiWeights(snapshot.data());
-        } else {
-          const defaultWeights = {
-            waBlast: 0.1,
-            postingSosmed: 5,
-            liveTiktok: 15,
-            calls: 2,
-            fuDatabaseLama: 1,
-          };
-          await setDoc(doc(db, "settings", "kpi_weights"), defaultWeights).catch((e) => handleSyncError("kpi_weights setDoc", e));
-          setKpiWeights(defaultWeights);
-        }
-      }, (error) => handleSyncError("settings kpi_weights", error));
-
-      unsubAttendanceConfig = onSnapshot(doc(db, "settings", "attendance_config"), async (snapshot) => {
-        if (snapshot.exists()) {
-          setAttendanceSettings(snapshot.data() as { lateThreshold: string });
-        } else {
-          const defaultConfig = { lateThreshold: "08:30" };
-          await setDoc(doc(db, "settings", "attendance_config"), defaultConfig).catch((e) => handleSyncError("attendance_config setDoc", e));
-          setAttendanceSettings(defaultConfig);
-        }
-      }, (error) => handleSyncError("settings attendance_config", error));
-
       unsubAdMetrics = onSnapshot(collection(db, "ad_metrics"), (snapshot) => {
         const loaded = snapshot.docs.map(d => d.data() as AdMetric);
         loaded.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setAdMetrics(loaded);
       }, (error) => handleSyncError("data ad_metrics", error));
-
-      unsubAdKpi = onSnapshot(doc(db, "settings", "ad_kpi_targets"), async (snapshot) => {
-        if (snapshot.exists()) {
-          setAdKpiTargets(snapshot.data() as AdKpiTargets);
-        } else {
-          const defaultKpis: AdKpiTargets = {
-            ctr: 1.5,
-            cpc: 3000,
-            cpl: 45000,
-            cpm: 50000,
-            cps: 300000,
-            cpa: 500000
-          };
-          await setDoc(doc(db, "settings", "ad_kpi_targets"), defaultKpis).catch((e) => handleSyncError("ad_kpi_targets setDoc", e));
-          setAdKpiTargets(defaultKpis);
-        }
-      }, (error) => handleSyncError("settings ad_kpi_targets", error));
 
       unsubContentProductions = onSnapshot(collection(db, "content_productions"), (snapshot) => {
         const loaded = snapshot.docs.map(d => d.data() as ContentProduction);
@@ -1076,24 +1040,29 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setContentProductions(loaded);
       }, (error) => handleSyncError("data content_productions", error));
 
-      unsubContentKpis = onSnapshot(doc(db, "settings", "content_kpi_targets"), async (snapshot) => {
-        if (snapshot.exists()) {
-          setContentKpiTargets(snapshot.data() as ContentKpiTargets);
-        } else {
-          const defaultKpis: ContentKpiTargets = {
-            weeklyReelsTarget: 4,
-            weeklyAdsTarget: 3
-          };
-          await setDoc(doc(db, "settings", "content_kpi_targets"), defaultKpis).catch((e) => handleSyncError("content_kpi_targets setDoc", e));
-          setContentKpiTargets(defaultKpis);
-        }
-      }, (error) => handleSyncError("settings content_kpi_targets", error));
-
       unsubKPRs = onSnapshot(collection(db, "kpr_monitorings"), (snapshot) => {
         const loaded = snapshot.docs.map(d => d.data() as KPRMonitoring);
         loaded.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
         setKprs(loaded);
       }, (error) => handleSyncError("data kpr_monitorings", error));
+
+      // One-time load for static settings to eliminate 5 unnecessary live gRPC streaming connections
+      try {
+        const [targetsSnap, weightsSnap, attConfigSnap, adKpiSnap, contentKpiSnap] = await Promise.all([
+          getDoc(doc(db, "settings", "daily_targets")),
+          getDoc(doc(db, "settings", "kpi_weights")),
+          getDoc(doc(db, "settings", "attendance_config")),
+          getDoc(doc(db, "settings", "ad_kpi_targets")),
+          getDoc(doc(db, "settings", "content_kpi_targets"))
+        ]);
+        if (targetsSnap.exists()) setDailyTargets(targetsSnap.data());
+        if (weightsSnap.exists()) setKpiWeights(weightsSnap.data());
+        if (attConfigSnap.exists()) setAttendanceSettings(attConfigSnap.data() as { lateThreshold: string });
+        if (adKpiSnap.exists()) setAdKpiTargets(adKpiSnap.data() as AdKpiTargets);
+        if (contentKpiSnap.exists()) setContentKpiTargets(contentKpiSnap.data() as ContentKpiTargets);
+      } catch (settingsErr) {
+        // Settings fall back to defaults and localStorage without issue
+      }
     };
 
     initializeAndSubscribe();
@@ -1106,13 +1075,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (unsubTeam) unsubTeam();
       if (unsubLogs) unsubLogs();
       if (unsubAttendance) unsubAttendance();
-      if (unsubTargets) unsubTargets();
-      if (unsubWeights) unsubWeights();
-      if (unsubAttendanceConfig) unsubAttendanceConfig();
       if (unsubAdMetrics) unsubAdMetrics();
-      if (unsubAdKpi) unsubAdKpi();
       if (unsubContentProductions) unsubContentProductions();
-      if (unsubContentKpis) unsubContentKpis();
       if (unsubKPRs) unsubKPRs();
     };
   }, []);
@@ -2359,11 +2323,21 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    localStorage.setItem("best_crm_ad_metrics", JSON.stringify(adMetrics));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_ad_metrics", JSON.stringify(adMetrics));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [adMetrics]);
 
   useEffect(() => {
-    localStorage.setItem("best_crm_ad_kpi_targets", JSON.stringify(adKpiTargets));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_ad_kpi_targets", JSON.stringify(adKpiTargets));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [adKpiTargets]);
 
   const addAdMetric = (newMetric: Omit<AdMetric, "id">) => {
@@ -2439,11 +2413,21 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    localStorage.setItem("best_crm_content_productions", JSON.stringify(contentProductions));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_content_productions", JSON.stringify(contentProductions));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [contentProductions]);
 
   useEffect(() => {
-    localStorage.setItem("best_crm_content_kpi_targets", JSON.stringify(contentKpiTargets));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_content_kpi_targets", JSON.stringify(contentKpiTargets));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [contentKpiTargets]);
 
   const addContentProduction = (newContent: Omit<ContentProduction, "id">) => {
@@ -2511,7 +2495,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    localStorage.setItem("best_crm_kprs", JSON.stringify(kprs));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_kprs", JSON.stringify(kprs));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [kprs]);
 
   const addKPR = (newKPR: Omit<KPRMonitoring, "id">) => {
@@ -2603,7 +2592,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    localStorage.setItem("best_crm_attendances", JSON.stringify(attendances));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem("best_crm_attendances", JSON.stringify(attendances));
+      } catch {}
+    }, 400);
+    return () => clearTimeout(timer);
   }, [attendances]);
 
   const checkIn = (

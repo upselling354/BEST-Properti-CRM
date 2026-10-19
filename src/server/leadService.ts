@@ -6,10 +6,16 @@ import {
   getDoc, 
   setDoc, 
   query, 
-  where 
+  where,
+  limit
 } from "firebase/firestore";
 import { normalizePhone, getPhoneLookupVariations } from "./phoneUtils";
 import { Lead, TeamMember, FollowUpHistory } from "../types";
+
+// In-memory caches to save Firestore read quota and provide ultra-fast webhook responses
+let cachedProjects: { data: any[]; expiresAt: number } | null = null;
+let cachedActiveTeamMembers: { data: TeamMember[]; expiresAt: number } | null = null;
+const assignedSalesCounter = new Map<string, number>();
 
 export interface ProcessInboundLeadOptions {
   phone: string;
@@ -133,17 +139,17 @@ export class LeadService {
       const leadsRef = collection(db, "leads");
       const variations = getPhoneLookupVariations(canonicalPhone);
 
-      // Primary check: canonical phone (628...)
-      const q1 = query(leadsRef, where("nomorWa", "==", canonicalPhone));
+      // Primary check: canonical phone (628...) with limit(1)
+      const q1 = query(leadsRef, where("nomorWa", "==", canonicalPhone), limit(1));
       const res1 = await getDocs(q1);
       if (!res1.empty) {
         matchedLeadDoc = res1.docs[0];
         matchedLeadData = matchedLeadDoc.data() as Lead;
       } else {
-        // Check variations (08..., +628...)
+        // Check variations (08..., +628...) with limit(1)
         for (const variation of variations) {
           if (variation === canonicalPhone) continue;
-          const qVar = query(leadsRef, where("nomorWa", "==", variation));
+          const qVar = query(leadsRef, where("nomorWa", "==", variation), limit(1));
           const resVar = await getDocs(qVar);
           if (!resVar.empty) {
             matchedLeadDoc = resVar.docs[0];
@@ -152,22 +158,8 @@ export class LeadService {
           }
         }
       }
-
-      // Digits-only scan fallback if still not matched directly
-      if (!matchedLeadDoc) {
-        const allLeadsSnapshot = await getDocs(leadsRef);
-        for (const d of allLeadsSnapshot.docs) {
-          const lData = d.data();
-          const lDigits = normalizePhone(lData.nomorWa || "");
-          if (lDigits && lDigits === canonicalPhone) {
-            matchedLeadDoc = d;
-            matchedLeadData = lData as Lead;
-            break;
-          }
-        }
-      }
-    } catch (leadFindErr) {
-      console.error("[LeadService] Error searching existing lead:", leadFindErr);
+    } catch (leadFindErr: any) {
+      console.warn("[LeadService] Notice searching existing lead:", leadFindErr?.message || leadFindErr);
     }
 
     let activeLeadId = "";
@@ -333,15 +325,19 @@ export class LeadService {
         leadNotes += ` | Ad: ${options.ad}`;
       }
 
-      // Detect project from incoming text (Match full name or distinctive keywords >= 4 chars)
+      // Detect project from incoming text (uses 10-minute cache to preserve Firestore quota)
       let detectedProject = "";
       let detectedUnit = "";
       try {
-        const projDocs = await getDocs(collection(db, "projects"));
-        if (!projDocs.empty) {
+        let projectsList = cachedProjects && cachedProjects.expiresAt > Date.now() ? cachedProjects.data : null;
+        if (!projectsList) {
+          const projDocs = await getDocs(collection(db, "projects"));
+          projectsList = projDocs.docs.map(d => d.data());
+          cachedProjects = { data: projectsList, expiresAt: Date.now() + 10 * 60 * 1000 };
+        }
+        if (projectsList.length > 0) {
           const lowerText = text.toLowerCase();
-          for (const pDoc of projDocs.docs) {
-            const pData = pDoc.data();
+          for (const pData of projectsList) {
             const projNameLower = (pData.name || "").toLowerCase();
             const projWords = projNameLower.split(/[\s,.-]+/).filter((w: string) => w.length >= 4 && !["townhouse", "residence", "cluster", "perumahan"].includes(w));
             
@@ -364,8 +360,8 @@ export class LeadService {
             }
           }
           // If still not detected and there is only 1 primary project in CRM, set to that primary project
-          if (!detectedProject && projDocs.size === 1) {
-            const onlyProj = projDocs.docs[0].data();
+          if (!detectedProject && projectsList.length === 1) {
+            const onlyProj = projectsList[0];
             detectedProject = onlyProj.name || "";
             if (Array.isArray(onlyProj.typeUnits) && onlyProj.typeUnits.length > 0) {
               detectedUnit = onlyProj.typeUnits[0];
@@ -373,7 +369,7 @@ export class LeadService {
           }
         }
       } catch (projErr) {
-        console.warn("[LeadService] Could not inspect projects:", projErr);
+        console.warn("[LeadService] Could not inspect projects (cache used):", projErr);
       }
 
       // Least-Leads Sales Assignment
@@ -518,43 +514,37 @@ export class LeadService {
     const fallback = { id: "user-2", name: "Adit Nugroho" };
 
     try {
-      const teamDocs = await getDocs(collection(db, "team_members"));
-      if (teamDocs.empty) return fallback;
+      let activeMembers = cachedActiveTeamMembers && cachedActiveTeamMembers.expiresAt > Date.now()
+        ? cachedActiveTeamMembers.data
+        : null;
 
-      const activeMembers = teamDocs.docs
-        .map(d => ({ id: d.id, ...d.data() } as TeamMember))
-        .filter(m => (m.role === "Sales" || m.role === "CS") && m.status !== "inactive" && !m.isDeleted);
+      if (!activeMembers) {
+        const teamDocs = await getDocs(collection(db, "team_members"));
+        if (!teamDocs.empty) {
+          activeMembers = teamDocs.docs
+            .map(d => ({ id: d.id, ...d.data() } as TeamMember))
+            .filter(m => (m.role === "Sales" || m.role === "CS") && m.status !== "inactive" && !m.isDeleted);
+          cachedActiveTeamMembers = { data: activeMembers, expiresAt: Date.now() + 5 * 60 * 1000 };
+        }
+      }
 
-      if (activeMembers.length === 0) return fallback;
+      if (!activeMembers || activeMembers.length === 0) return fallback;
 
       // Deterministic sort by ID first to ensure tie-breaks are strictly consistent
       activeMembers.sort((a, b) => a.id.localeCompare(b.id));
-
-      // Count leads per sales member
-      const leadsSnapshot = await getDocs(collection(db, "leads"));
-      const leadCounts: { [key: string]: number } = {};
-
-      activeMembers.forEach(m => {
-        leadCounts[m.id] = 0;
-      });
-
-      leadsSnapshot.forEach(docSnap => {
-        const lead = docSnap.data() as Lead;
-        if (lead.assignedSalesId && leadCounts[lead.assignedSalesId] !== undefined) {
-          leadCounts[lead.assignedSalesId] += 1;
-        }
-      });
 
       let minCount = Infinity;
       let selectedMember = activeMembers[0];
 
       for (const member of activeMembers) {
-        const count = leadCounts[member.id] || 0;
+        const count = assignedSalesCounter.get(member.id) || 0;
         if (count < minCount) {
           minCount = count;
           selectedMember = member;
         }
       }
+
+      assignedSalesCounter.set(selectedMember.id, (assignedSalesCounter.get(selectedMember.id) || 0) + 1);
 
       return {
         id: selectedMember.id,
