@@ -181,7 +181,7 @@ app.use((req, res, next) => {
   next();
 });
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 // Initialize Firebase SDK on the server using local config with safe fallback for Vercel / serverless runtime
 let firebaseConfig: any = {
@@ -1970,16 +1970,14 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 // ======================== STATIC FILE SERVING & VITE ========================
 
 async function startServer() {
-  // Initialize AI routing from Firestore persistence (cold-start recovery)
-  try {
-    await aiRouter.initFromPersistence();
-  } catch (initErr: any) {
-    console.warn("[Server] Initializing AI routing from persistence failed, using env defaults:", initErr?.message || initErr);
-  }
-
   const isVercel = !!(process.env.VERCEL || process.env.NOW_REGION || process.env.VERCEL_ENV);
+  if (isVercel) return;
 
-  if (process.env.NODE_ENV !== "production" && !isVercel) {
+  const distPath = path.join(process.cwd(), "dist");
+  const distIndexPath = path.join(distPath, "index.html");
+  const hasDist = fs.existsSync(distIndexPath);
+
+  if (process.env.NODE_ENV !== "production" || !hasDist) {
     try {
       const viteModule = "vite";
       const { createServer: createViteServer } = await import(/* @vite-ignore */ viteModule);
@@ -1994,8 +1992,7 @@ async function startServer() {
     } catch (viteErr: any) {
       console.warn("[Server] Vite middleware initialization notice:", viteErr?.message || viteErr);
     }
-  } else if (!isVercel) {
-    const distPath = path.join(process.cwd(), "dist");
+  } else {
     app.use(express.static(distPath, {
       maxAge: "7d",
       etag: true,
@@ -2009,36 +2006,39 @@ async function startServer() {
     }));
     app.get("*", (req, res) => {
       res.setHeader("Cache-Control", "no-cache");
-      res.sendFile(path.join(distPath, "index.html"));
+      res.sendFile(distIndexPath);
     });
   }
 
-  if (!isVercel) {
-    const httpServer = app.listen(PORT, "0.0.0.0", () => {
-      console.log(`Server running on http://localhost:${PORT}`);
-    });
+  const httpServer = app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
 
-    httpServer.on("error", (err: any) => {
-      if (err.code === "EADDRINUSE") {
-        console.error(`[Server] Port ${PORT} is in use.`);
-      } else {
-        console.error("[Server] Listener error:", err);
-      }
-    });
+  httpServer.on("error", (err: any) => {
+    if (err.code === "EADDRINUSE") {
+      console.error(`[Server] Port ${PORT} is in use.`);
+    } else {
+      console.error("[Server] Listener error:", err);
+    }
+  });
 
-    const shutdown = () => {
-      if (httpServer) {
-        httpServer.close(() => {
-          process.exit(0);
-        });
-      } else {
+  const shutdown = () => {
+    if (httpServer) {
+      httpServer.close(() => {
         process.exit(0);
-      }
-    };
+      });
+    } else {
+      process.exit(0);
+    }
+  };
 
-    process.on("SIGTERM", shutdown);
-    process.on("SIGINT", shutdown);
-  }
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+
+  // Initialize AI routing from Firestore persistence asynchronously in background
+  aiRouter.initFromPersistence().catch((initErr: any) => {
+    console.warn("[Server] Initializing AI routing from persistence notice:", initErr?.message || initErr);
+  });
 }
 
 const isVercelServerless = !!(process.env.VERCEL || process.env.NOW_REGION || process.env.VERCEL_ENV);

@@ -2079,8 +2079,36 @@ export const SettingsView: React.FC = () => {
               </button>
             </div>
 
+            {/* Penyelarasan Data Cloud (PC & HP) */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
+              <div className="flex items-center gap-1.5 border-b border-slate-100 dark:border-slate-800 pb-2 text-blue-600 dark:text-blue-400">
+                <RefreshCw className="w-4.5 h-4.5" />
+                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Penyelarasan Data Cloud (PC & HP)</h3>
+              </div>
+              
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Gunakan tombol ini jika data di Handphone atau PC Anda berbeda dengan rekan tim. Fitur ini akan membersihkan cache lokal pada perangkat ini dan mengambil data terbaru yang tersimpan di cloud database.
+              </p>
+
+              <button
+                onClick={() => {
+                  localStorage.removeItem("best_crm_leads");
+                  localStorage.removeItem("best_crm_activities");
+                  localStorage.removeItem("best_crm_projects");
+                  localStorage.removeItem("best_crm_attendances");
+                  localStorage.removeItem("best_crm_user_activity_logs");
+                  localStorage.removeItem("best_crm_initialized");
+                  window.location.reload();
+                }}
+                className="w-full py-2 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 text-xs font-bold rounded-xl border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer flex items-center justify-center gap-2"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Bersihkan Cache & Tarik Data Terbaru Cloud
+              </button>
+            </div>
+
             {/* Wipe / Factory Reset Tool */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-808 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3.5">
               <div className="flex items-center gap-1.5 border-b border-slate-100 dark:border-slate-800 pb-2 text-red-500">
                 <ShieldAlert className="w-4.5 h-4.5" />
                 <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Database Purge & Reset</h3>

@@ -8,7 +8,8 @@ import {
   Briefcase, 
   ShieldCheck, 
   X,
-  MessageSquare
+  MessageSquare,
+  RotateCw
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { UserRole } from "../types";
@@ -31,11 +32,20 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
     notifications,
     readNotification,
     clearNotifications,
-    leads
+    leads,
+    isQuotaExceeded
   } = useCRM();
 
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
   const [showNotifPopover, setShowNotifPopover] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+
+  const handleManualSync = () => {
+    setIsSyncing(true);
+    setTimeout(() => {
+      window.location.reload();
+    }, 350);
+  };
 
   const rolesList: UserRole[] = ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"];
 
@@ -56,16 +66,17 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
           <Menu className="w-5 h-5" />
         </button>
 
-        {/* Global Project Filter - updates metrics dynamically */}
-        <div className="hidden sm:flex items-center gap-2 bg-slate-100 dark:bg-slate-800 pl-3 pr-2 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 text-sm font-medium border border-slate-200 dark:border-slate-700">
-          <Briefcase className="w-4 h-4 text-orange-500" />
-          <span className="text-xs text-slate-400 dark:text-slate-400">Proyek:</span>
+        {/* Global Project Filter - visible on both mobile and desktop */}
+        <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-100 dark:bg-slate-800 pl-2.5 sm:pl-3 pr-2 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 text-xs sm:text-sm font-medium border border-slate-200 dark:border-slate-700 max-w-[160px] sm:max-w-none">
+          <Briefcase className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-orange-500 shrink-0" />
+          <span className="hidden md:inline text-xs text-slate-400 dark:text-slate-400">Proyek:</span>
           <select
             value={currentFilterProject}
             onChange={(e) => setFilterProject(e.target.value)}
-            className="bg-transparent border-none font-semibold text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-0 cursor-pointer pr-4"
+            className="bg-transparent border-none font-semibold text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-0 cursor-pointer pr-2 truncate max-w-[110px] sm:max-w-none"
+            title="Filter Proyek Aktif"
           >
-            <option value="All">Semua Proyek Properti</option>
+            <option value="All">Semua Proyek</option>
             {projects.map((p) => (
               <option key={p.id} value={p.name}>
                 {p.name}
@@ -76,13 +87,28 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
       </div>
 
       {/* Right side controls */}
-      <div className="flex items-center gap-2.5 sm:gap-4">
+      <div className="flex items-center gap-2 sm:gap-3">
         
+        {/* Manual Cloud Sync Refresh Button */}
+        <button
+          onClick={handleManualSync}
+          disabled={isSyncing}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+            isQuotaExceeded
+              ? "bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300"
+              : "bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+          }`}
+          title={isQuotaExceeded ? "Mode Cache Lokal (Batas Kuota Cloud Tercapai). Klik untuk mencoba sinkronisasi ulang." : "Sinkronisasi Cloud Aktif. Klik untuk menyegarkan data."}
+        >
+          <RotateCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin text-orange-500" : ""}`} />
+          <span className="hidden lg:inline">{isQuotaExceeded ? "Mode Lokal" : "Sync Cloud"}</span>
+        </button>
+
         {/* Secure Verified Role Badge */}
         {currentUser && (
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/50 text-xs font-bold shadow-sm">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-450" />
-            <span className="hidden md:inline">Akses Terotorisasi:</span>
+          <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900/50 text-xs font-bold shadow-sm">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-450 shrink-0" />
+            <span className="hidden md:inline">Akses:</span>
             <span className="capitalize">{currentUser.role === 'Admin' ? 'Super Admin' : currentUser.role}</span>
           </div>
         )}
