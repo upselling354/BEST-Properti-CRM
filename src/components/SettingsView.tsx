@@ -2087,17 +2087,17 @@ export const SettingsView: React.FC = () => {
               </div>
               
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Gunakan tombol ini jika data di Handphone atau PC Anda berbeda dengan rekan tim. Fitur ini akan membersihkan cache lokal pada perangkat ini dan mengambil data terbaru yang tersimpan di cloud database.
+                Gunakan tombol ini jika data di Handphone atau PC Anda berbeda dengan rekan tim. Fitur ini hanya menyelaraskan cache memori lokal browser di perangkat ini dan menarik data terbaru dari Cloud Firestore (Database cloud Anda tetap aman 100% dan tidak pernah terhapus).
               </p>
 
               <button
                 onClick={() => {
+                  localStorage.removeItem("best_crm_initialized");
                   localStorage.removeItem("best_crm_leads");
                   localStorage.removeItem("best_crm_activities");
                   localStorage.removeItem("best_crm_projects");
                   localStorage.removeItem("best_crm_attendances");
                   localStorage.removeItem("best_crm_user_activity_logs");
-                  localStorage.removeItem("best_crm_initialized");
                   window.location.reload();
                 }}
                 className="w-full py-2 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 text-xs font-bold rounded-xl border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer flex items-center justify-center gap-2"

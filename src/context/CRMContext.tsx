@@ -988,7 +988,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (!isSubscribed) return;
 
-      // Set up listeners for active data collections with duplicate protection
+      // Set up listeners for active data collections with duplicate protection & safe fallback
       unsubLeads = onSnapshot(collection(db, "leads"), (snapshot) => {
         const seen = new Set<string>();
         const loadedLeads: Lead[] = [];
@@ -999,22 +999,38 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             loadedLeads.push(l);
           }
         }
-        setLeads(loadedLeads);
+        if (loadedLeads.length > 0) {
+          setLeads(loadedLeads);
+        } else {
+          setLeads(prev => prev.length > 0 ? prev : [...octoberSeedLeads, ...initialLeads]);
+        }
       }, (error) => handleSyncError("data leads", error));
 
       unsubActivities = onSnapshot(collection(db, "activities"), (snapshot) => {
         const loadedActivities = snapshot.docs.map(d => d.data() as DailyActivity);
-        setActivities(loadedActivities);
+        if (loadedActivities.length > 0) {
+          setActivities(loadedActivities);
+        } else {
+          setActivities(prev => prev.length > 0 ? prev : initialActivities);
+        }
       }, (error) => handleSyncError("data activities", error));
 
       unsubProjects = onSnapshot(collection(db, "projects"), (snapshot) => {
         const loadedProjects = snapshot.docs.map(d => d.data() as PropertyProject);
-        setProjects(loadedProjects);
+        if (loadedProjects.length > 0) {
+          setProjects(loadedProjects);
+        } else {
+          setProjects(prev => prev.length > 0 ? prev : initialProjects);
+        }
       }, (error) => handleSyncError("data projects", error));
 
       unsubTeam = onSnapshot(collection(db, "team_members"), (snapshot) => {
         const loadedTeam = snapshot.docs.map(d => d.data() as TeamMember);
-        setTeamMembers(loadedTeam);
+        if (loadedTeam.length > 0) {
+          setTeamMembers(loadedTeam);
+        } else {
+          setTeamMembers(prev => prev.length > 0 ? prev : initialTeamMembers);
+        }
       }, (error) => handleSyncError("data team_members", error));
 
       unsubLogs = onSnapshot(collection(db, "user_activity_logs"), (snapshot) => {
