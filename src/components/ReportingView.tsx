@@ -273,6 +273,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [lqEndDate, setLqEndDate] = useState<string>(() => new Date().toISOString().split("T")[0]);
   const [lqSelectedProject, setLqSelectedProject] = useState<string>("All");
   const [lqSelectedSales, setLqSelectedSales] = useState<string>("All");
+  const [lqSelectedSource, setLqSelectedSource] = useState<string>("All");
 
   const toggleCampaignOverride = (campaignName: string) => {
     setCampaignOverrides(prev => {
@@ -411,6 +412,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
     if (lqSelectedSales !== "All") {
       baseLeads = baseLeads.filter(l => isSalesMatched(l, lqSelectedSales, teamMembers));
+    }
+
+    if (lqSelectedSource !== "All") {
+      baseLeads = baseLeads.filter(l => {
+        const src = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "Lain-lain").trim();
+        return src.toLowerCase() === lqSelectedSource.toLowerCase();
+      });
     }
 
     // 2. Filter by date range (Weekly or Monthly)
@@ -565,6 +573,57 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       });
     }
 
+    // Lead Sources breakdown for the filtered period
+    const sourceMap: { [key: string]: { count: number; leads: Lead[]; surveyCount: number; closingCount: number; hotCount: number; warmCount: number; coldCount: number } } = {};
+
+    periodLeads.forEach(lead => {
+      const src = (lead.sumberLeads || (lead as any).sumberLead || (lead as any).sumber || "Lain-lain").trim();
+      if (!sourceMap[src]) {
+        sourceMap[src] = { count: 0, leads: [], surveyCount: 0, closingCount: 0, hotCount: 0, warmCount: 0, coldCount: 0 };
+      }
+      sourceMap[src].count++;
+      sourceMap[src].leads.push(lead);
+
+      const st = (lead.status || "").toLowerCase();
+      if (st.includes("survei") || st.includes("survey")) {
+        sourceMap[src].surveyCount++;
+      }
+      if (st.includes("closing") || st.includes("akad")) {
+        sourceMap[src].closingCount++;
+      }
+      if (st === "hot leads" || st === "hot") {
+        sourceMap[src].hotCount++;
+      } else if (st === "warm leads" || st === "warm") {
+        sourceMap[src].warmCount++;
+      } else if (st === "cold leads" || st === "cold") {
+        sourceMap[src].coldCount++;
+      }
+    });
+
+    const sourceColors = [
+      "#3B82F6", "#8B5CF6", "#EC4899", "#F97316", "#EAB308", "#10B981", "#06B6D4", "#6366F1", "#14B8A6", "#64748B"
+    ];
+
+    const sourceBreakdown = Object.entries(sourceMap)
+      .map(([source, data], idx) => {
+        const pct = totalCount > 0 ? ((data.count / totalCount) * 100).toFixed(1) : "0.0";
+        const surveyConvRate = data.count > 0 ? ((data.surveyCount / data.count) * 100).toFixed(1) : "0.0";
+        return {
+          source,
+          count: data.count,
+          percentage: parseFloat(pct),
+          surveyCount: data.surveyCount,
+          surveyConvRate: parseFloat(surveyConvRate),
+          closingCount: data.closingCount,
+          hotCount: data.hotCount,
+          warmCount: data.warmCount,
+          coldCount: data.coldCount,
+          leads: data.leads,
+          color: sourceColors[idx % sourceColors.length]
+        };
+      })
+      .sort((a, b) => b.count - a.count);
+
     return {
       periodLeads,
       totalCount,
@@ -575,9 +634,20 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       surveyPct,
       surveyCount,
       monthlyTrends,
-      weeklyTrends
+      weeklyTrends,
+      sourceBreakdown
     };
-  }, [leads, currentFilterProject, lqPeriodType, lqSelectedMonth, lqSelectedWeek, lqStartDate, lqEndDate, lqSelectedProject, lqSelectedSales, teamMembers]);
+  }, [leads, currentFilterProject, lqPeriodType, lqSelectedMonth, lqSelectedWeek, lqStartDate, lqEndDate, lqSelectedProject, lqSelectedSales, lqSelectedSource, teamMembers]);
+
+  // Unique list of Lead Sources across entire dataset for filter dropdown
+  const allAvailableSources = useMemo(() => {
+    const set = new Set<string>();
+    leads.forEach(l => {
+      const src = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "").trim();
+      if (src) set.add(src);
+    });
+    return Array.from(set).sort();
+  }, [leads]);
 
   // ==========================================
   // REWARD SYSTEM STATES & MEMO CALCULATIONS
@@ -4820,6 +4890,21 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     ))}
                   </select>
 
+                  {/* Sumber Leads Selector */}
+                  <select
+                    value={lqSelectedSource}
+                    onChange={(e) => setLqSelectedSource(e.target.value)}
+                    className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-slate-100 shadow-2xs focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-[140px]"
+                    title="Filter Berdasarkan Sumber / Saluran Leads"
+                  >
+                    <option value="All" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Semua Sumber Leads</option>
+                    {allAvailableSources.map((sourceName) => (
+                      <option key={sourceName} value={sourceName} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">
+                        {sourceName}
+                      </option>
+                    ))}
+                  </select>
+
                   {/* Export CSV Button */}
                   <button
                     type="button"
@@ -4828,6 +4913,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         "Status Leads": b.label,
                         "Jumlah Prospek": b.count,
                         "Persentase (%)": `${b.percentage}%`,
+                        "Filter Proyek": lqSelectedProject,
+                        "Filter Sales": lqSelectedSales,
+                        "Filter Sumber Leads": lqSelectedSource,
                         "Keterangan Filter": lqPeriodType === "monthly" 
                           ? `Bulan ${lqSelectedMonth}` 
                           : lqPeriodType === "weekly" 
@@ -4844,6 +4932,40 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     <span>Export CSV</span>
                   </button>
 
+                  {/* Export CSV Sumber Leads */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const exportSourceData = leadQualityAnalysis.sourceBreakdown.map(s => ({
+                        "Sumber Leads": s.source,
+                        "Total Prospek Masuk": s.count,
+                        "Pangsa Pasar (%)": `${s.percentage}%`,
+                        "Survei Berhasil": s.surveyCount,
+                        "Rasio Konversi Survei (%)": `${s.surveyConvRate}%`,
+                        "Closing / Akad": s.closingCount,
+                        "Cold Leads": s.coldCount,
+                        "Warm Leads": s.warmCount,
+                        "Hot Leads": s.hotCount,
+                        "Filter Proyek": lqSelectedProject,
+                        "Filter Sales": lqSelectedSales,
+                        "Filter Sumber": lqSelectedSource,
+                        "Keterangan Filter": lqPeriodType === "monthly" 
+                          ? `Bulan ${lqSelectedMonth}` 
+                          : lqPeriodType === "weekly" 
+                          ? lqSelectedWeek 
+                          : lqPeriodType === "custom" 
+                          ? `Kustom ${lqStartDate} s/d ${lqEndDate}` 
+                          : "Semua"
+                      }));
+                      handleExportToCSV(exportSourceData, `analisis-sumber-leads-${lqPeriodType}`);
+                    }}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
+                    title="Export Rekap Sumber Leads ke CSV"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>CSV Sumber Leads</span>
+                  </button>
+
                   {/* Print Sales Performance & Quality Report */}
                   <button
                     type="button"
@@ -4858,7 +4980,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               </div>
 
               {/* Summary Metrics Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
                 {/* Total Leads */}
                 <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl">
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Leads In Period</span>
@@ -4983,7 +5105,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       });
                     }
                   }}
-                  className="bg-emerald-500/5 border border-emerald-500/20 p-3.5 rounded-xl cursor-pointer hover:border-emerald-500/50 transition-all group col-span-2 sm:col-span-1"
+                  className="bg-emerald-500/5 border border-emerald-500/20 p-3.5 rounded-xl cursor-pointer hover:border-emerald-500/50 transition-all group"
                 >
                   <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 text-[10px] uppercase font-bold tracking-wider">
                     <span>Leads Survei</span>
@@ -4996,6 +5118,37 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   </div>
                   <div className="text-[9.5px] text-emerald-500 mt-1 font-bold flex items-center justify-between">
                     <span>Klik Drill-down</span>
+                    <span className="group-hover:translate-x-1 transition-transform">→</span>
+                  </div>
+                </div>
+
+                {/* Top Sumber Leads Card */}
+                <div 
+                  onClick={() => {
+                    if (leadQualityAnalysis.sourceBreakdown.length > 0) {
+                      const topSrc = leadQualityAnalysis.sourceBreakdown[0];
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Daftar Leads: ${topSrc.source} (${topSrc.percentage}%)`,
+                        subtitle: `Menampilkan seluruh ${topSrc.count} prospek dari saluran ${topSrc.source} di periode terfilter`,
+                        metricType: "leads",
+                        leadsList: topSrc.leads
+                      });
+                    }
+                  }}
+                  className="bg-purple-500/5 border border-purple-500/20 p-3.5 rounded-xl cursor-pointer hover:border-purple-500/50 transition-all group"
+                >
+                  <div className="flex items-center justify-between text-purple-600 dark:text-purple-400 text-[10px] uppercase font-bold tracking-wider">
+                    <span>Top Sumber</span>
+                    <span className="text-xs font-black bg-purple-500/10 px-1.5 py-0.5 rounded">
+                      {leadQualityAnalysis.sourceBreakdown[0]?.percentage || 0}%
+                    </span>
+                  </div>
+                  <div className="text-lg font-black text-purple-600 dark:text-purple-400 mt-1 font-mono truncate" title={leadQualityAnalysis.sourceBreakdown[0]?.source || "-"}>
+                    {leadQualityAnalysis.sourceBreakdown[0]?.source || "Belum Ada"}
+                  </div>
+                  <div className="text-[9.5px] text-purple-500 mt-1 font-bold flex items-center justify-between">
+                    <span>{leadQualityAnalysis.sourceBreakdown[0]?.count || 0} prospek masuk</span>
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
                   </div>
                 </div>
@@ -5175,6 +5328,258 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                           </td>
                         </tr>
                       ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            {/* ANALISIS DISTRIBUSI & EFEKTIVITAS SUMBER LEADS MINGGUAN & BULANAN */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-6">
+              {/* Header & Title Bar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-500">
+                      <Share2 className="w-4 h-4" />
+                    </span>
+                    <h4 className="text-xs font-black uppercase text-slate-800 dark:text-slate-100 tracking-wider">
+                      Distribusi & Efektivitas Sumber Leads (Channel Acquisition)
+                    </h4>
+                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                      Channel Audit
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-450 mt-1">
+                    Pemetaan asal saluran prospek (Meta Ads, TikTok, Organik, WhatsApp, Walk-in, dll.) beserta rasio konversi menjadi survei unit.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] text-slate-500 font-mono font-bold bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-lg">
+                    {leadQualityAnalysis.sourceBreakdown.length} Saluran Terdeteksi
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const exportSourceData = leadQualityAnalysis.sourceBreakdown.map(s => ({
+                        "Sumber Leads": s.source,
+                        "Total Prospek Masuk": s.count,
+                        "Pangsa Pasar (%)": `${s.percentage}%`,
+                        "Survei Berhasil": s.surveyCount,
+                        "Rasio Konversi Survei (%)": `${s.surveyConvRate}%`,
+                        "Closing / Akad": s.closingCount,
+                        "Cold Leads": s.coldCount,
+                        "Warm Leads": s.warmCount,
+                        "Hot Leads": s.hotCount,
+                        "Filter Periode": lqPeriodType === "monthly" 
+                          ? `Bulan ${lqSelectedMonth}` 
+                          : lqPeriodType === "weekly" 
+                          ? lqSelectedWeek 
+                          : lqPeriodType === "custom" 
+                          ? `${lqStartDate} s/d ${lqEndDate}` 
+                          : "Semua",
+                        "Filter Proyek": lqSelectedProject,
+                        "Filter Sales": lqSelectedSales,
+                        "Filter Sumber": lqSelectedSource
+                      }));
+                      handleExportToCSV(exportSourceData, `analisis-sumber-leads-${lqPeriodType}`);
+                    }}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Export Sumber Leads (CSV)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Visual Grid: Donut Breakdown + Horizontal Channel Comparison */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* Donut Chart: Pangsa Sumber Leads */}
+                <div className="lg:col-span-5 bg-slate-50 dark:bg-slate-950/30 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+                  <div className="flex items-center justify-between mb-2">
+                    <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider">
+                      Komposisi Saluran Masuk Leads
+                    </h5>
+                    <span className="text-[9px] font-bold px-2 py-0.5 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-full border border-indigo-500/20">
+                      Total: {leadQualityAnalysis.totalCount} Prospek
+                    </span>
+                  </div>
+                  <div className="h-60 relative flex items-center justify-center">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={leadQualityAnalysis.sourceBreakdown.filter(s => s.count > 0)}
+                          dataKey="count"
+                          nameKey="source"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={55}
+                          outerRadius={85}
+                          paddingAngle={3}
+                        >
+                          {leadQualityAnalysis.sourceBreakdown.filter(s => s.count > 0).map((entry, index) => (
+                            <Cell key={`source-pie-cell-${index}`} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip 
+                          formatter={(value: any, name: any, props: any) => [
+                            `${value} prospek (${props.payload.percentage}%)`,
+                            name
+                          ]}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                    {leadQualityAnalysis.sourceBreakdown.length === 0 && (
+                      <div className="absolute inset-0 flex items-center justify-center text-xs text-slate-400 italic">
+                        Belum ada data sumber leads di periode ini
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 justify-center pt-2 text-[9.5px] font-bold max-h-24 overflow-y-auto">
+                    {leadQualityAnalysis.sourceBreakdown.map((s) => (
+                      <div 
+                        key={s.source} 
+                        className="flex items-center gap-1 px-2 py-0.5 rounded-md border bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-2xs text-slate-700 dark:text-slate-300"
+                      >
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }}></span>
+                        <span className="truncate max-w-[110px]">{s.source}:</span>
+                        <span className="font-mono font-black text-slate-900 dark:text-white">{s.count} ({s.percentage}%)</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Progress / Conversion Rate to Survey Bar by Channel */}
+                <div className="lg:col-span-7 bg-slate-50 dark:bg-slate-950/30 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-col justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                      <h5 className="text-[10px] font-black uppercase text-slate-400 tracking-wider">
+                        Rasio Konversi Survei per Saluran
+                      </h5>
+                      <span className="text-[9px] font-mono text-slate-400">Tingkat efektivitas mendatangkan kunjungan survei fisik</span>
+                    </div>
+                    <span className="text-[9px] font-bold px-2 py-0.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-full border border-emerald-500/20">
+                      Tolak Ukur Kualitas Channel
+                    </span>
+                  </div>
+
+                  <div className="space-y-3 max-h-64 overflow-y-auto pr-1">
+                    {leadQualityAnalysis.sourceBreakdown.length === 0 ? (
+                      <div className="text-center py-10 text-xs text-slate-400 italic">
+                        Belum ada data prospek pada filter ini
+                      </div>
+                    ) : (
+                      leadQualityAnalysis.sourceBreakdown.map((src) => (
+                        <div key={src.source} className="space-y-1">
+                          <div className="flex items-center justify-between text-xs font-bold">
+                            <span className="text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: src.color }}></span>
+                              {src.source}
+                            </span>
+                            <span className="font-mono text-emerald-600 dark:text-emerald-400 font-extrabold text-[11px]">
+                              {src.surveyCount} survei ({src.surveyConvRate}%)
+                            </span>
+                          </div>
+                          <div className="w-full bg-slate-200 dark:bg-slate-800 h-2 rounded-full overflow-hidden flex">
+                            <div 
+                              className="h-full bg-emerald-500 transition-all duration-500 rounded-full"
+                              style={{ width: `${Math.min(src.surveyConvRate, 100)}%` }}
+                              title={`Konversi Survei: ${src.surveyConvRate}%`}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-[9px] text-slate-400 font-mono">
+                            <span>Total masuk: {src.count} leads ({src.percentage}% pangsa)</span>
+                            <span>Cold: {src.coldCount} • Warm: {src.warmCount} • Hot: {src.hotCount} • Closing: {src.closingCount}</span>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Rincian Tabel Sumber Leads */}
+              <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-2xs">
+                <div className="p-3.5 bg-slate-50 dark:bg-slate-950/40 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <span className="text-xs font-extrabold uppercase text-slate-800 dark:text-slate-200 tracking-wider">
+                    Tabel Rekapitulasi Efektivitas Sumber Leads
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    {leadQualityAnalysis.sourceBreakdown.length} Saluran Terdaftar
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] text-slate-400 font-bold uppercase tracking-widest bg-slate-50/50 dark:bg-slate-950/20">
+                        <th className="py-2.5 px-4">Saluran Promosi / Sumber</th>
+                        <th className="py-2.5 px-4 text-center">Total Prospek</th>
+                        <th className="py-2.5 px-4 text-center">Pangsa (%)</th>
+                        <th className="py-2.5 px-4 text-center">Survei Lokasi</th>
+                        <th className="py-2.5 px-4 text-center">Closing Akad</th>
+                        <th className="py-2.5 px-4">Komposisi Prospek</th>
+                        <th className="py-2.5 px-4 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {leadQualityAnalysis.sourceBreakdown.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-6 text-center text-xs text-slate-400 italic">
+                            Tidak ada data sumber leads di periode terfilter.
+                          </td>
+                        </tr>
+                      ) : (
+                        leadQualityAnalysis.sourceBreakdown.map((row) => (
+                          <tr key={row.source} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
+                            <td className="py-3 px-4 font-bold text-slate-900 dark:text-slate-100">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-250 dark:border-slate-700">
+                                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: row.color }}></span>
+                                <span>{row.source}</span>
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-center font-mono font-bold text-slate-800 dark:text-slate-200 text-sm">
+                              {row.count}
+                            </td>
+                            <td className="py-3 px-4 text-center font-mono font-extrabold text-slate-900 dark:text-slate-100 text-sm">
+                              {row.percentage}%
+                            </td>
+                            <td className="py-3 px-4 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400 text-sm">
+                              {row.surveyCount} <span className="text-[10px] font-normal text-slate-400 font-sans">({row.surveyConvRate}%)</span>
+                            </td>
+                            <td className="py-3 px-4 text-center font-mono font-bold text-indigo-600 dark:text-indigo-400 text-sm">
+                              {row.closingCount}
+                            </td>
+                            <td className="py-3 px-4 w-44">
+                              <div className="flex items-center gap-1 text-[9px] font-mono">
+                                <span className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold" title="Cold">C: {row.coldCount}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 font-bold" title="Warm">W: {row.warmCount}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold" title="Hot">H: {row.hotCount}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold" title="Survei">S: {row.surveyCount}</span>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDrillDownModal({
+                                    isOpen: true,
+                                    title: `Daftar Leads: ${row.source} (${row.percentage}%)`,
+                                    subtitle: `Menampilkan seluruh ${row.count} prospek dari sumber ${row.source} di periode terfilter`,
+                                    metricType: "leads",
+                                    leadsList: row.leads
+                                  });
+                                }}
+                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg text-[10px] font-bold transition-colors cursor-pointer"
+                              >
+                                Detail ({row.count})
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -6687,12 +7092,17 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       <PrintableSalesReportModal
         isOpen={showSalesPerformancePrintModal}
         onClose={() => setShowSalesPerformancePrintModal(false)}
-        leads={filteredLeads}
-        currentSalesName={currentUser?.name}
+        leads={leadQualityAnalysis.periodLeads}
+        currentSalesName={lqSelectedSales !== "All" ? lqSelectedSales : currentUser?.name}
         startDate={lqPeriodType === "custom" ? lqStartDate : undefined}
         endDate={lqPeriodType === "custom" ? lqEndDate : undefined}
         teamMembers={teamMembers}
         projects={projects}
+        activeFilterSummary={{
+          status: "Semua",
+          source: lqSelectedSource !== "All" ? lqSelectedSource : undefined,
+          category: lqSelectedProject !== "All" ? lqSelectedProject : undefined,
+        }}
       />
 
     </div>

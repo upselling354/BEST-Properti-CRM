@@ -62,13 +62,23 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
   activeFilterSummary,
 }) => {
   const [selectedAgentFilter, setSelectedAgentFilter] = useState<string>(currentSalesName || "ALL");
+  const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>(activeFilterSummary?.source || "ALL");
   const [maxRowsToPrint, setMaxRowsToPrint] = useState<number>(20); // 20 fits perfectly on 1 A4 page
   const [statusFilterLocal, setStatusFilterLocal] = useState<string>("ALL");
   const [sortMode, setSortMode] = useState<"priority" | "date">("priority");
   const [isCustomNote, setIsCustomNote] = useState<boolean>(false);
   const [evaluationNote, setEvaluationNote] = useState<string>("");
 
-  // Base filter by sales agent & status
+  const availableSources = useMemo(() => {
+    const s = new Set<string>();
+    leads.forEach((l) => {
+      const src = l.sumberLeads || (l as any).sumberLead || (l as any).sumber;
+      if (src && typeof src === "string" && src.trim()) s.add(src.trim());
+    });
+    return Array.from(s).sort();
+  }, [leads]);
+
+  // Base filter by sales agent, status & source
   const filteredForPrint = useMemo(() => {
     return leads.filter((l) => {
       if (selectedAgentFilter !== "ALL") {
@@ -81,9 +91,15 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
       if (!matchesStatusFilter(l.status, statusFilterLocal)) {
         return false;
       }
+      if (selectedSourceFilter !== "ALL") {
+        const leadSrc = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "Lain-lain").trim();
+        if (leadSrc.toLowerCase() !== selectedSourceFilter.toLowerCase()) {
+          return false;
+        }
+      }
       return true;
     });
-  }, [leads, selectedAgentFilter, statusFilterLocal, teamMembers]);
+  }, [leads, selectedAgentFilter, statusFilterLocal, selectedSourceFilter, teamMembers]);
 
   // Compute metrics
   const totalLeads = filteredForPrint.length;
@@ -366,6 +382,23 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                 ).map((name) => (
                   <option key={name} value={name} className="bg-slate-900 text-white">
                     {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Sumber Leads Selector */}
+            <div className="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-lg text-xs">
+              <span className="text-[10px] text-slate-400">Sumber:</span>
+              <select
+                value={selectedSourceFilter}
+                onChange={(e) => setSelectedSourceFilter(e.target.value)}
+                className="bg-transparent text-white text-xs font-semibold focus:outline-none cursor-pointer"
+              >
+                <option value="ALL" className="bg-slate-900 text-white">Semua Sumber</option>
+                {availableSources.map((src) => (
+                  <option key={src} value={src} className="bg-slate-900 text-white">
+                    {src}
                   </option>
                 ))}
               </select>
@@ -656,9 +689,16 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                               </td>
                               <td className="py-1 px-2 text-slate-800">
                                 <span className="font-semibold block">{lead.typeMinat || "Unit Standar"}</span>
-                                <span className="text-[7.5px] font-mono text-slate-500 font-bold uppercase">
-                                  {lead.pembayaran || "KPR"}
-                                </span>
+                                <div className="flex items-center gap-1 mt-0.5">
+                                  <span className="text-[7px] font-mono text-slate-500 font-bold uppercase">
+                                    {lead.pembayaran || "KPR"}
+                                  </span>
+                                  {lead.sumberLeads && (
+                                    <span className="text-[7px] font-mono bg-slate-100 text-slate-600 px-1 rounded border border-slate-200 truncate max-w-[85px]" title={lead.sumberLeads}>
+                                      {lead.sumberLeads}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-1 px-1.5 text-center">
                                 <span className={`px-1.5 py-0.5 rounded text-[7.5px] uppercase tracking-wider block ${getStatusBadge(lead.status)}`}>
