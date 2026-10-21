@@ -1,5 +1,13 @@
 import { initializeApp } from "firebase/app";
-import { getFirestore, doc, getDocFromServer, setLogLevel } from "firebase/firestore";
+import { 
+  getFirestore, 
+  initializeFirestore, 
+  persistentLocalCache, 
+  persistentMultipleTabManager, 
+  doc, 
+  getDocFromServer, 
+  setLogLevel 
+} from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 
 try {
@@ -18,27 +26,45 @@ const firebaseConfig = {
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
 
-// Use custom firestoreDatabaseId if provided, otherwise default
+// Use custom firestoreDatabaseId with high-performance IndexedDB multi-tab offline persistence
 const databaseId = "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647";
-export const db = databaseId 
-  ? getFirestore(app, databaseId) 
-  : getFirestore(app);
+
+function createFirestoreInstance() {
+  if (typeof window !== "undefined") {
+    try {
+      return initializeFirestore(app, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager()
+        })
+      }, databaseId);
+    } catch {
+      // Fallback if already initialized in HMR or environment
+      return getFirestore(app, databaseId);
+    }
+  }
+  return getFirestore(app, databaseId);
+}
+
+export const db = createFirestoreInstance();
 
 // Initialize Firebase Authentication
 export const auth = getAuth(app);
 
-// Connectivity validation
-async function testConnection() {
+// Lightweight connectivity validation: runs only once per browser session to save read units
+async function testConnectionOnce() {
+  if (typeof window === "undefined") return;
   try {
+    const alreadyTested = sessionStorage.getItem("best_crm_conn_checked");
+    if (alreadyTested === "true") return;
+
     await getDocFromServer(doc(db, 'test', 'connection'));
-    console.log("Firebase Firestore connected successfully!");
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error("Please check your Firebase configuration or network status.");
-    } else {
-      console.log("Firestore connection test completed:", (error as Error).message);
+    sessionStorage.setItem("best_crm_conn_checked", "true");
+  } catch (error: any) {
+    sessionStorage.setItem("best_crm_conn_checked", "true");
+    if (error?.message && error.message.includes('the client is offline')) {
+      console.warn("[Firestore] Offline mode active.");
     }
   }
 }
 
-testConnection();
+testConnectionOnce();

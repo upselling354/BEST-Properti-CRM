@@ -27,7 +27,7 @@ import {
   UserCheck,
   Zap
 } from "lucide-react";
-import { collection, onSnapshot, query, orderBy, doc, setDoc, getDoc, where } from "firebase/firestore";
+import { collection, onSnapshot, query, orderBy, doc, setDoc, getDoc, where, limit } from "firebase/firestore";
 import { db } from "../firebase";
 import { useCRM } from "../context/CRMContext";
 import { ChatConversation, ChatMessage } from "../types";
@@ -264,7 +264,7 @@ export const ChatCrmView: React.FC = () => {
   // 1. Realtime listener for Chat Conversations
   useEffect(() => {
     const convRef = collection(db, "chat_conversations");
-    const q = query(convRef, orderBy("updatedAt", "desc"));
+    const q = query(convRef, orderBy("updatedAt", "desc"), limit(50));
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const convList: ChatConversation[] = [];
@@ -274,8 +274,9 @@ export const ChatCrmView: React.FC = () => {
 
       setConversations(convList);
 
-      // Auto seed default initial conversations if collection is empty
-      if (convList.length === 0) {
+      // Auto seed default initial conversations if collection is empty once
+      if (convList.length === 0 && localStorage.getItem("best_crm_chat_seeded") !== "true") {
+        localStorage.setItem("best_crm_chat_seeded", "true");
         seedInitialConversations();
       }
     }, (err) => {
@@ -362,7 +363,7 @@ export const ChatCrmView: React.FC = () => {
     }
 
     const msgRef = collection(db, "chat_messages");
-    const q = query(msgRef, where("conversationId", "==", selectedConversation.id), orderBy("createdAt", "asc"));
+    const q = query(msgRef, where("conversationId", "==", selectedConversation.id), orderBy("createdAt", "asc"), limit(100));
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const msgList: ChatMessage[] = [];

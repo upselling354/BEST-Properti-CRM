@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance, AdMetric, AdKpiTargets, ContentProduction, ContentKpiTargets, KPRMonitoring } from "../types";
 import { initialLeads, initialActivities, initialProjects, initialTeamMembers } from "../dummyData";
-import { collection, doc, getDocs, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
+import { collection, doc, getDocs, getDoc, setDoc, deleteDoc, onSnapshot, query, where, limit } from "firebase/firestore";
 import { db, auth } from "../firebase";
 import { 
   signInWithEmailAndPassword, 
@@ -10,9 +10,26 @@ import {
   onAuthStateChanged 
 } from "firebase/auth";
 import { standardizeSumberLeads } from "../utils/leadStandardizer";
+import { 
+  getPendingMutations, 
+  enqueuePendingMutation, 
+  removePendingMutation, 
+  flushPendingMutations, 
+  isQuotaError, 
+  isOfflineError, 
+  isPermissionError,
+  updateMutationStatus,
+  SyncStatus 
+} from "../utils/syncManager";
+
+export type { SyncStatus };
 
 interface CRMContextType {
   isQuotaExceeded: boolean;
+  syncStatus: SyncStatus;
+  pendingMutationsCount: number;
+  syncNow: () => Promise<void>;
+  lastSyncTime: string;
   leads: Lead[];
   activities: DailyActivity[];
   projects: PropertyProject[];
@@ -649,7 +666,46 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [currentFilterProject, setFilterProject] = useState("All");
-  const [isQuotaExceeded, setIsQuotaExceeded] = useState<boolean>(false);
+  const [isQuotaExceeded, setIsQuotaExceeded] = useState<boolean>(() => {
+    return typeof sessionStorage !== "undefined" && sessionStorage.getItem("best_crm_quota_exceeded") === "true";
+  });
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
+    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("best_crm_quota_exceeded") === "true") {
+      return "QUOTA_EXCEEDED";
+    }
+    const pending = getPendingMutations();
+    return pending.length > 0 ? "PENDING_MUTATIONS" : "ONLINE_SYNCED";
+  });
+  const [pendingMutationsCount, setPendingMutationsCount] = useState<number>(() => {
+    return getPendingMutations().length;
+  });
+  const [lastSyncTime, setLastSyncTime] = useState<string>(() => {
+    return new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+  });
+
+  useEffect(() => {
+    sessionStorage.setItem("best_crm_quota_exceeded", String(isQuotaExceeded));
+  }, [isQuotaExceeded]);
+
+  // Robust network listeners for online/offline events
+  useEffect(() => {
+    const handleOnline = () => {
+      console.log("[Network] Online event detected. Checking pending mutations...");
+      if (!isQuotaExceeded) {
+        syncNow();
+      }
+    };
+    const handleOffline = () => {
+      console.warn("[Network] Offline event detected. Entering offline mode.");
+      setSyncStatus("OFFLINE");
+    };
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [isQuotaExceeded]);
 
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     const saved = localStorage.getItem("best_crm_dark_mode");
@@ -682,6 +738,87 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       leadId: "lead-6",
     },
   ]);
+
+  // Safe mutation handler with deduplicated queue, offline caching, and quota protection
+  const persistMutation = async (
+    collectionName: string,
+    docId: string,
+    action: "set" | "delete",
+    payload?: any
+  ) => {
+    // 1. Immediately enqueue locally with deduplication so data is guaranteed safe
+    const mutation = enqueuePendingMutation(collectionName, docId, action, payload);
+    const count = getPendingMutations().length;
+    setPendingMutationsCount(count);
+
+    // 2. If quota is already exceeded, keep in local queue to prevent quota drain
+    if (isQuotaExceeded) {
+      setSyncStatus("QUOTA_EXCEEDED");
+      return;
+    }
+
+    // 3. Attempt immediate Firestore write
+    try {
+      const docRef = doc(db, collectionName, docId);
+      if (action === "delete") {
+        await deleteDoc(docRef);
+      } else {
+        await setDoc(docRef, cleanUndefined(payload), { merge: true });
+      }
+      // Write succeeded: remove from pending queue
+      removePendingMutation(mutation.id);
+      const remaining = getPendingMutations().length;
+      setPendingMutationsCount(remaining);
+      setSyncStatus(remaining > 0 ? "PENDING_MUTATIONS" : "ONLINE_SYNCED");
+      setLastSyncTime(new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }));
+    } catch (err: any) {
+      if (isQuotaError(err)) {
+        setIsQuotaExceeded(true);
+        setSyncStatus("QUOTA_EXCEEDED");
+        console.warn(`[Firestore Quota] Limit kuota harian tercapai saat menyimpan ${collectionName}/${docId}. Data disimpan aman secara lokal.`);
+      } else if (isOfflineError(err)) {
+        setSyncStatus("OFFLINE");
+        console.warn(`[Offline] Disimpan ke antrean lokal (${collectionName}/${docId}).`);
+      } else if (isPermissionError(err)) {
+        setSyncStatus("SYNC_ERROR");
+        updateMutationStatus(mutation.id, "failed", err?.message || "Permission denied");
+        console.error(`[Firestore Permission] Izin ditolak saat menyimpan ${collectionName}/${docId}. Mutasi dikarantina.`);
+      } else {
+        setSyncStatus("PENDING_MUTATIONS");
+        console.warn(`[Sync Pending] Operasi tertunda di antrean lokal:`, err?.message || err);
+      }
+    }
+  };
+
+  // Controlled manual or automated sync trigger
+  const syncNow = async () => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setSyncStatus("OFFLINE");
+      return;
+    }
+
+    const res = await flushPendingMutations(db, () => {
+      setIsQuotaExceeded(true);
+      setSyncStatus("QUOTA_EXCEEDED");
+    });
+
+    setPendingMutationsCount(getPendingMutations().length);
+
+    if (res.quotaExceeded) {
+      setIsQuotaExceeded(true);
+      setSyncStatus("QUOTA_EXCEEDED");
+      return;
+    }
+
+    if (isQuotaExceeded) {
+      setIsQuotaExceeded(false);
+      sessionStorage.removeItem("best_crm_quota_exceeded");
+    }
+
+    const remaining = getPendingMutations().length;
+    setSyncStatus(remaining > 0 ? "PENDING_MUTATIONS" : "ONLINE_SYNCED");
+    setLastSyncTime(new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }));
+  };
 
   // Ensure "Roni Wijaya" is present in leads to keep the system fully integrated and aligned
   useEffect(() => {
@@ -718,10 +855,9 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ],
       };
       setLeads((prev) => [roniLead, ...prev]);
-      setDoc(doc(db, "leads", "lead-7"), roniLead).catch((e) => console.error(e));
+      persistMutation("leads", "lead-7", "set", roniLead);
     }
   }, []);
-
 
   // Persists state updates to LocalStorage debounced to prevent UI lag
   useEffect(() => {
@@ -769,8 +905,16 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [isDarkMode]);
 
-  // Sync state data with Firebase Firestore in real-time on mount using onSnapshot listeners
+  // Sync state data with Firebase Firestore:
+  // - Only attaches listeners when currentUser is authenticated (0 reads on login page)
+  // - Uses role-scoped queries (Sales only reads assigned leads)
+  // - Applies strict limits to prevent reading entire historical collections
+  // - Distinguishes actual quota errors from transient stream timeouts
   useEffect(() => {
+    if (!currentUser) {
+      return;
+    }
+
     let isSubscribed = true;
 
     // References for active real-time unsubscribers
@@ -784,286 +928,180 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let unsubContentProductions: (() => void) | undefined;
     let unsubKPRs: (() => void) | undefined;
 
+    const cleanupListeners = () => {
+      if (unsubLeads) { unsubLeads(); unsubLeads = undefined; }
+      if (unsubActivities) { unsubActivities(); unsubActivities = undefined; }
+      if (unsubProjects) { unsubProjects(); unsubProjects = undefined; }
+      if (unsubTeam) { unsubTeam(); unsubTeam = undefined; }
+      if (unsubLogs) { unsubLogs(); unsubLogs = undefined; }
+      if (unsubAttendance) { unsubAttendance(); unsubAttendance = undefined; }
+      if (unsubAdMetrics) { unsubAdMetrics(); unsubAdMetrics = undefined; }
+      if (unsubContentProductions) { unsubContentProductions(); unsubContentProductions = undefined; }
+      if (unsubKPRs) { unsubKPRs(); unsubKPRs = undefined; }
+    };
+
+    const handleSyncError = (tag: string, error: any) => {
+      if (isQuotaError(error)) {
+        setIsQuotaExceeded(true);
+        setSyncStatus("QUOTA_EXCEEDED");
+        console.warn(`[Firestore Quota] Limit kuota harian tercapai untuk ${tag}. Beralih ke Mode Penyimpanan Lokal aman.`);
+        cleanupListeners();
+      } else if (isOfflineError(error)) {
+        setSyncStatus("OFFLINE");
+        console.warn(`[Firestore Offline] Koneksi jaringan terputus untuk ${tag}. Menggunakan cache lokal.`);
+      } else {
+        // Normal transient stream disconnection / sleep recovery: do NOT mark quota exceeded
+        console.log(`[Firestore Notice] Info koneksi ${tag}:`, error?.message || error);
+      }
+    };
+
     const initializeAndSubscribe = async () => {
-      // Only check auto-seeding once per client to save initial Firestore read quota
+      // 1. Efficient initial auto-seed check (uses single doc get or limit(1) to avoid reading whole collections)
       if (localStorage.getItem("best_crm_initialized") !== "true") {
         try {
           const initDocRef = doc(db, "system_config", "init_state");
           const initDocSnap = await getDoc(initDocRef);
           
           if (!initDocSnap.exists()) {
-            console.log("Database baru terdeteksi. Memulai auto-seeding data awal...");
+            console.log("Database baru terdeteksi. Memeriksa auto-seeding data awal secara hemat...");
             
-            // Seed Leads if empty
-            const leadsSnap = await getDocs(collection(db, "leads"));
-          if (leadsSnap.empty) {
-            for (const item of initialLeads) {
-              await setDoc(doc(db, "leads", item.id), item);
-            }
-          }
-          
-          // Seed Activities if empty
-          const activitiesSnap = await getDocs(collection(db, "activities"));
-          if (activitiesSnap.empty) {
-            for (const item of initialActivities) {
-              await setDoc(doc(db, "activities", item.id), item);
-            }
-          }
-
-          // Seed Projects if empty
-          const projectsSnap = await getDocs(collection(db, "projects"));
-          if (projectsSnap.empty) {
-            for (const item of initialProjects) {
-              await setDoc(doc(db, "projects", item.id), item);
-            }
-          }
-
-          // Seed Team Members if empty
-          const teamSnap = await getDocs(collection(db, "team_members"));
-          if (teamSnap.empty) {
-            for (const item of initialTeamMembers) {
-              await setDoc(doc(db, "team_members", item.id), item);
-            }
-          }
-
-          // Seed System logs if empty
-          const logsSnap = await getDocs(collection(db, "user_activity_logs"));
-          if (logsSnap.empty) {
-            const defaultLogs: UserActivityLog[] = [
-              {
-                id: "log-1",
-                userId: "user-4",
-                userName: "Bambang Sudiro",
-                action: "Login",
-                timestamp: "2026-06-21T08:00:22Z",
-                details: "Melakukan login sistem via Desktop Web"
-              },
-              {
-                id: "log-2",
-                userId: "user-1",
-                userName: "Dhelia Amanda",
-                action: "Perubahan Status Lead",
-                timestamp: "2026-06-21T09:12:00Z",
-                details: "Mengubah status lead Roni Wijaya menjadi Warm Leads"
-              },
-              {
-                id: "log-3",
-                userId: "user-2",
-                userName: "Adit Nugroho",
-                action: "Tambah Aktivitas",
-                timestamp: "2026-06-21T10:15:22Z",
-                details: "Melaporkan kunjungan survei unit perumahan Arcadia Townhouse"
+            const leadsSnap = await getDocs(query(collection(db, "leads"), limit(1)));
+            if (leadsSnap.empty) {
+              for (const item of initialLeads) {
+                await setDoc(doc(db, "leads", item.id), item);
               }
-            ];
-            for (const log of defaultLogs) {
-              await setDoc(doc(db, "user_activity_logs", log.id), log);
             }
-          }
-
-          // Seed Attendances if empty
-          const attsSnap = await getDocs(collection(db, "attendances"));
-          if (attsSnap.empty) {
-            const defaultAtts: Attendance[] = [
-              {
-                id: "att-1",
-                salesId: "user-2",
-                salesName: "Adit Nugroho",
-                tanggal: "2026-06-20",
-                checkInTime: "08:14:20",
-                checkInGPS: "-7.75111, 110.37220 (Showroom Sleman)",
-                checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
-                checkOutTime: "17:15:00",
-                checkOutGPS: "-7.75120, 110.37250 (Showroom Sleman)",
-                status: "Hadir",
-                leadsFollowUp: 35,
-                surveyCount: 2,
-                bookingCount: 1,
-                catatanAktivitas: "Pendampingan survey Budi Santoso berjalan lancar, dilanjut follow up leads Facebook Ads harian."
-              },
-              {
-                id: "att-2",
-                salesId: "user-3",
-                salesName: "Sheli Clarissa",
-                tanggal: "2026-06-20",
-                checkInTime: "08:25:12",
-                checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-                checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-                checkOutTime: "17:05:00",
-                checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-                status: "Hadir",
-                leadsFollowUp: 45,
-                surveyCount: 0,
-                bookingCount: 0,
-                catatanAktivitas: "Follow up database lama lewat WA blast, kirim promo subsidi DP 0%."
-              },
-              {
-                id: "att-3",
-                salesId: "user-2",
-                salesName: "Adit Nugroho",
-                tanggal: "2026-06-21",
-                checkInTime: "08:48:33",
-                checkInGPS: "-7.75151, 110.37190 (Showroom Sleman)",
-                checkInSelfie: "https://images.unsplash.com/photo-1560250097-0b93528c311a?w=150&auto=format&fit=crop&q=80",
-                checkOutTime: "17:30:00",
-                checkOutGPS: "-7.75160, 110.37210 (Showroom Sleman)",
-                status: "Terlambat",
-                leadsFollowUp: 28,
-                surveyCount: 1,
-                bookingCount: 0,
-                catatanAktivitas: "Survey lokasi dengan Dr. Dewi. Terlambat bbrp menit ke kantor karena macet parah di Ringroad utara."
-              },
-              {
-                id: "att-4",
-                salesId: "user-3",
-                salesName: "Sheli Clarissa",
-                tanggal: "2026-06-21",
-                checkInTime: "08:12:10",
-                checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-                checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-                checkOutTime: "17:00:20",
-                checkOutGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-                status: "Hadir",
-                leadsFollowUp: 50,
-                surveyCount: 0,
-                bookingCount: 0,
-                catatanAktivitas: "Fokus input database prospek baru dari event mall pameran mingguan."
-              },
-              {
-                id: "att-5",
-                salesId: "user-3",
-                salesName: "Sheli Clarissa",
-                tanggal: "2026-06-22",
-                checkInTime: "08:15:30",
-                checkInGPS: "-7.75215, 110.37612 (Kantor Arcadia)",
-                checkInSelfie: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-                status: "Hadir"
+            
+            const activitiesSnap = await getDocs(query(collection(db, "activities"), limit(1)));
+            if (activitiesSnap.empty) {
+              for (const item of initialActivities) {
+                await setDoc(doc(db, "activities", item.id), item);
               }
-            ];
-            for (const item of defaultAtts) {
-              await setDoc(doc(db, "attendances", item.id), item);
             }
-          }
 
-          // Mark as seeded
-          await setDoc(initDocRef, { seeded: true, createdAt: new Date().toISOString() });
-          localStorage.setItem("best_crm_initialized", "true");
-          console.log("Database initialized successfully.");
-        } else {
-          localStorage.setItem("best_crm_initialized", "true");
+            const projectsSnap = await getDocs(query(collection(db, "projects"), limit(1)));
+            if (projectsSnap.empty) {
+              for (const item of initialProjects) {
+                await setDoc(doc(db, "projects", item.id), item);
+              }
+            }
+
+            const teamSnap = await getDocs(query(collection(db, "team_members"), limit(1)));
+            if (teamSnap.empty) {
+              for (const item of initialTeamMembers) {
+                await setDoc(doc(db, "team_members", item.id), item);
+              }
+            }
+
+            await setDoc(initDocRef, { seeded: true, createdAt: new Date().toISOString() });
+            localStorage.setItem("best_crm_initialized", "true");
+          } else {
+            localStorage.setItem("best_crm_initialized", "true");
+          }
+        } catch (err) {
+          console.warn("Auto-seeding check skipped:", err);
         }
-      } catch (err) {
-        console.warn("Auto-seeding skipped or errored:", err);
       }
-    }
-
-      const cleanupListeners = () => {
-        if (unsubLeads) { unsubLeads(); unsubLeads = undefined; }
-        if (unsubActivities) { unsubActivities(); unsubActivities = undefined; }
-        if (unsubProjects) { unsubProjects(); unsubProjects = undefined; }
-        if (unsubTeam) { unsubTeam(); unsubTeam = undefined; }
-        if (unsubLogs) { unsubLogs(); unsubLogs = undefined; }
-        if (unsubAttendance) { unsubAttendance(); unsubAttendance = undefined; }
-        if (unsubAdMetrics) { unsubAdMetrics(); unsubAdMetrics = undefined; }
-        if (unsubContentProductions) { unsubContentProductions(); unsubContentProductions = undefined; }
-        if (unsubKPRs) { unsubKPRs(); unsubKPRs = undefined; }
-      };
-
-      const handleSyncError = (tag: string, error: any) => {
-        const errStr = String(error?.message || error || "");
-        if (
-          errStr.includes("Quota limit exceeded") || 
-          errStr.includes("Quota exceeded") || 
-          error?.code === "resource-exhausted" ||
-          errStr.includes("CANCELLED") ||
-          errStr.includes("idle stream") ||
-          errStr.includes("daily read units")
-        ) {
-          setIsQuotaExceeded(true);
-          console.warn(`[Offline Mode] Firestore notice for ${tag}. Detaching listeners to prevent UI lag.`);
-          cleanupListeners();
-        } else {
-          console.warn(`[Sync Notice] Sinkronisasi ${tag} tertunda:`, error?.message || error);
-        }
-      };
 
       if (!isSubscribed) return;
 
-      // Set up listeners for active data collections with duplicate protection & safe fallback
-      unsubLeads = onSnapshot(collection(db, "leads"), (snapshot) => {
-        const seen = new Set<string>();
-        const loadedLeads: Lead[] = [];
-        for (const d of snapshot.docs) {
-          const l = d.data() as Lead;
-          if (l && l.id && !seen.has(l.id)) {
-            seen.add(l.id);
-            loadedLeads.push(l);
-          }
-        }
-        if (loadedLeads.length > 0) {
-          setLeads(loadedLeads);
-        } else {
-          setLeads(prev => prev.length > 0 ? prev : [...octoberSeedLeads, ...initialLeads]);
-        }
-      }, (error) => handleSyncError("data leads", error));
-
-      unsubActivities = onSnapshot(collection(db, "activities"), (snapshot) => {
-        const loadedActivities = snapshot.docs.map(d => d.data() as DailyActivity);
-        if (loadedActivities.length > 0) {
-          setActivities(loadedActivities);
-        } else {
-          setActivities(prev => prev.length > 0 ? prev : initialActivities);
-        }
-      }, (error) => handleSyncError("data activities", error));
-
-      unsubProjects = onSnapshot(collection(db, "projects"), (snapshot) => {
-        const loadedProjects = snapshot.docs.map(d => d.data() as PropertyProject);
-        if (loadedProjects.length > 0) {
-          setProjects(loadedProjects);
-        } else {
-          setProjects(prev => prev.length > 0 ? prev : initialProjects);
-        }
-      }, (error) => handleSyncError("data projects", error));
-
-      unsubTeam = onSnapshot(collection(db, "team_members"), (snapshot) => {
-        const loadedTeam = snapshot.docs.map(d => d.data() as TeamMember);
-        if (loadedTeam.length > 0) {
-          setTeamMembers(loadedTeam);
-        } else {
-          setTeamMembers(prev => prev.length > 0 ? prev : initialTeamMembers);
-        }
-      }, (error) => handleSyncError("data team_members", error));
-
-      unsubLogs = onSnapshot(collection(db, "user_activity_logs"), (snapshot) => {
-        const loadedLogs = snapshot.docs.map(d => d.data() as UserActivityLog);
-        loadedLogs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-        setUserActivityLogs(loadedLogs);
-      }, (error) => handleSyncError("data user_activity_logs", error));
-
-      unsubAttendance = onSnapshot(collection(db, "attendances"), (snapshot) => {
-        const loadedAtts = snapshot.docs.map(d => d.data() as Attendance);
-        setAttendances(loadedAtts);
-      }, (error) => handleSyncError("data attendances", error));
-
-      unsubAdMetrics = onSnapshot(collection(db, "ad_metrics"), (snapshot) => {
-        const loaded = snapshot.docs.map(d => d.data() as AdMetric);
-        loaded.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-        setAdMetrics(loaded);
-      }, (error) => handleSyncError("data ad_metrics", error));
-
-      unsubContentProductions = onSnapshot(collection(db, "content_productions"), (snapshot) => {
-        const loaded = snapshot.docs.map(d => d.data() as ContentProduction);
-        loaded.sort((a, b) => new Date(b.targetDate).getTime() - new Date(a.targetDate).getTime());
-        setContentProductions(loaded);
-      }, (error) => handleSyncError("data content_productions", error));
-
-      unsubKPRs = onSnapshot(collection(db, "kpr_monitorings"), (snapshot) => {
-        const loaded = snapshot.docs.map(d => d.data() as KPRMonitoring);
-        loaded.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
-        setKprs(loaded);
-      }, (error) => handleSyncError("data kpr_monitorings", error));
-
-      // One-time load for static settings to eliminate 5 unnecessary live gRPC streaming connections
+      // 2. Scoped Real-time Queries with Role-Filtering & Limits
       try {
+        // Leads: Scoped to assigned sales if role === "Sales"
+        const leadsQuery = currentUser.role === "Sales"
+          ? query(collection(db, "leads"), where("assignedSalesId", "==", currentUser.id), limit(250))
+          : query(collection(db, "leads"), limit(350));
+
+        unsubLeads = onSnapshot(leadsQuery, (snapshot) => {
+          const seen = new Set<string>();
+          const loadedLeads: Lead[] = [];
+          for (const d of snapshot.docs) {
+            const l = d.data() as Lead;
+            if (l && l.id && !seen.has(l.id)) {
+              seen.add(l.id);
+              loadedLeads.push(l);
+            }
+          }
+          if (loadedLeads.length > 0) {
+            setLeads(loadedLeads);
+          } else {
+            setLeads(prev => prev.length > 0 ? prev : [...octoberSeedLeads, ...initialLeads]);
+          }
+        }, (error) => handleSyncError("data leads", error));
+
+        // Activities: Scoped with limit
+        const activitiesQuery = currentUser.role === "Sales"
+          ? query(collection(db, "activities"), where("salesId", "==", currentUser.id), limit(100))
+          : query(collection(db, "activities"), limit(150));
+
+        unsubActivities = onSnapshot(activitiesQuery, (snapshot) => {
+          const loadedActivities = snapshot.docs.map(d => d.data() as DailyActivity);
+          if (loadedActivities.length > 0) {
+            setActivities(loadedActivities);
+          } else {
+            setActivities(prev => prev.length > 0 ? prev : initialActivities);
+          }
+        }, (error) => handleSyncError("data activities", error));
+
+        // Projects: limit(50)
+        unsubProjects = onSnapshot(query(collection(db, "projects"), limit(50)), (snapshot) => {
+          const loadedProjects = snapshot.docs.map(d => d.data() as PropertyProject);
+          if (loadedProjects.length > 0) {
+            setProjects(loadedProjects);
+          } else {
+            setProjects(prev => prev.length > 0 ? prev : initialProjects);
+          }
+        }, (error) => handleSyncError("data projects", error));
+
+        // Team members: limit(50)
+        unsubTeam = onSnapshot(query(collection(db, "team_members"), limit(50)), (snapshot) => {
+          const loadedTeam = snapshot.docs.map(d => d.data() as TeamMember);
+          if (loadedTeam.length > 0) {
+            setTeamMembers(loadedTeam);
+          } else {
+            setTeamMembers(prev => prev.length > 0 ? prev : initialTeamMembers);
+          }
+        }, (error) => handleSyncError("data team_members", error));
+
+        // Activity logs: limit(50)
+        unsubLogs = onSnapshot(query(collection(db, "user_activity_logs"), limit(50)), (snapshot) => {
+          const loadedLogs = snapshot.docs.map(d => d.data() as UserActivityLog);
+          loadedLogs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+          setUserActivityLogs(loadedLogs);
+        }, (error) => handleSyncError("data user_activity_logs", error));
+
+        // Attendance: Scoped if Sales, limit(100)
+        const attendanceQuery = currentUser.role === "Sales"
+          ? query(collection(db, "attendances"), where("salesId", "==", currentUser.id), limit(60))
+          : query(collection(db, "attendances"), limit(100));
+
+        unsubAttendance = onSnapshot(attendanceQuery, (snapshot) => {
+          const loadedAtts = snapshot.docs.map(d => d.data() as Attendance);
+          setAttendances(loadedAtts);
+        }, (error) => handleSyncError("data attendances", error));
+
+        // Ad Metrics: limit(100)
+        unsubAdMetrics = onSnapshot(query(collection(db, "ad_metrics"), limit(100)), (snapshot) => {
+          const loaded = snapshot.docs.map(d => d.data() as AdMetric);
+          loaded.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+          setAdMetrics(loaded);
+        }, (error) => handleSyncError("data ad_metrics", error));
+
+        // Content Productions: limit(100)
+        unsubContentProductions = onSnapshot(query(collection(db, "content_productions"), limit(100)), (snapshot) => {
+          const loaded = snapshot.docs.map(d => d.data() as ContentProduction);
+          loaded.sort((a, b) => new Date(b.targetDate).getTime() - new Date(a.targetDate).getTime());
+          setContentProductions(loaded);
+        }, (error) => handleSyncError("data content_productions", error));
+
+        // KPRs: limit(100)
+        unsubKPRs = onSnapshot(query(collection(db, "kpr_monitorings"), limit(100)), (snapshot) => {
+          const loaded = snapshot.docs.map(d => d.data() as KPRMonitoring);
+          loaded.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
+          setKprs(loaded);
+        }, (error) => handleSyncError("data kpr_monitorings", error));
+
+        // One-time load for static settings (eliminated unnecessary live streams)
         const [targetsSnap, weightsSnap, attConfigSnap, adKpiSnap, contentKpiSnap] = await Promise.all([
           getDoc(doc(db, "settings", "daily_targets")),
           getDoc(doc(db, "settings", "kpi_weights")),
@@ -1077,7 +1115,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (adKpiSnap.exists()) setAdKpiTargets(adKpiSnap.data() as AdKpiTargets);
         if (contentKpiSnap.exists()) setContentKpiTargets(contentKpiSnap.data() as ContentKpiTargets);
       } catch (settingsErr) {
-        // Settings fall back to defaults and localStorage without issue
+        // Settings fall back to defaults and localStorage safely
       }
     };
 
@@ -1085,17 +1123,10 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return () => {
       isSubscribed = false;
-      if (unsubLeads) unsubLeads();
-      if (unsubActivities) unsubActivities();
-      if (unsubProjects) unsubProjects();
-      if (unsubTeam) unsubTeam();
-      if (unsubLogs) unsubLogs();
-      if (unsubAttendance) unsubAttendance();
-      if (unsubAdMetrics) unsubAdMetrics();
-      if (unsubContentProductions) unsubContentProductions();
-      if (unsubKPRs) unsubKPRs();
+      cleanupListeners();
     };
-  }, []);
+  }, [currentUser?.id, currentUser?.role]);
+
 
   // Synchronize CRM session with standard Firebase Authentication state changer
   useEffect(() => {
@@ -1121,7 +1152,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       details,
     };
     setUserActivityLogs((prev) => [newLog, ...prev]);
-    setDoc(doc(db, "user_activity_logs", newLog.id), newLog).catch(e => console.error("Gagal simpan log:", e));
+    persistMutation("user_activity_logs", newLog.id, "set", newLog);
   };
 
   // Handle simulations
@@ -1174,7 +1205,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const updatedMember = { ...member, lastLogin: now };
 
     setTeamMembers((prev) => prev.map((m) => (m.id === member.id ? updatedMember : m)));
-    setDoc(doc(db, "team_members", member.id), updatedMember).catch(e => console.error(e));
+    persistMutation("team_members", member.id, "set", updatedMember);
     setCurrentUser(updatedMember);
 
     addActivityLog(member.id, member.name, "Login", "Melakukan login sistem via Firebase Authentication");
@@ -1196,7 +1227,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const updatedMember = { ...member, lastLogin: now };
       
       setTeamMembers((prev) => prev.map((m) => (m.id === member.id ? updatedMember : m)));
-      setDoc(doc(db, "team_members", member.id), updatedMember).catch(e => console.error(e));
+      persistMutation("team_members", member.id, "set", updatedMember);
       setCurrentUser(updatedMember);
       
       addActivityLog(member.id, member.name, "Role Switch", `Beralih peran hak akses menjadi: ${role}`);
@@ -1242,7 +1273,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setLeads((prev) => [newLead, ...prev]);
-    setDoc(doc(db, "leads", newLead.id), newLead).catch(e => console.error(e));
+    persistMutation("leads", newLead.id, "set", newLead);
 
     // Dispatch real-time notification
     setNotifications((prev) => [
@@ -1267,7 +1298,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           } else if (newLead.status === "Closing") {
             updatedP = { ...p, unitSold: p.unitSold + 1, unitAvailable: Math.max(0, p.unitAvailable - 1) };
           }
-          setDoc(doc(db, "projects", p.id), updatedP).catch(e => console.error(e));
+          persistMutation("projects", p.id, "set", updatedP);
           return updatedP;
         }
         return p;
@@ -1288,7 +1319,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLeads((prev) =>
       prev.map((l) => (l.id === updatedLead.id ? finalLead : l))
     );
-    setDoc(doc(db, "leads", updatedLead.id), finalLead).catch(e => console.error(e));
+    persistMutation("leads", updatedLead.id, "set", finalLead);
 
     if (oldLead) {
       const pendingNotifs = [];
@@ -1346,7 +1377,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteLead = (id: string) => {
     const leadToDelete = leads.find((l) => l.id === id);
     setLeads((prev) => prev.filter((l) => l.id !== id));
-    deleteDoc(doc(db, "leads", id)).catch(e => console.error(e));
+    persistMutation("leads", id, "delete");
 
     if (leadToDelete) {
       setNotifications((prev) => [
@@ -1365,7 +1396,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const bulkAddLeads = (newLeadsList: Lead[]) => {
     setLeads((prev) => [...newLeadsList, ...prev]);
     for (const l of newLeadsList) {
-      setDoc(doc(db, "leads", l.id), l).catch(e => console.error(e));
+      persistMutation("leads", l.id, "set", l);
     }
   };
 
@@ -1375,7 +1406,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const matching = updatedLeadsList.find((update) => update.id === l.id);
         if (matching) {
           const finalLead = { ...matching, updatedAt: new Date().toISOString() };
-          setDoc(doc(db, "leads", l.id), finalLead).catch(e => console.error(e));
+          persistMutation("leads", l.id, "set", finalLead);
           return finalLead;
         }
         return l;
@@ -1388,7 +1419,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prev.map((l) => {
         if (leadIds.includes(l.id)) {
           const finalLead = { ...l, assignedSalesId: salesId, updatedAt: new Date().toISOString() };
-          setDoc(doc(db, "leads", l.id), finalLead).catch(e => console.error(e));
+          persistMutation("leads", l.id, "set", finalLead);
           return finalLead;
         }
         return l;
@@ -1416,7 +1447,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             oldStatus = l.status;
           }
           const finalLead = { ...l, status, updatedAt: new Date().toISOString() };
-          setDoc(doc(db, "leads", l.id), finalLead).catch(e => console.error(e));
+          persistMutation("leads", l.id, "set", finalLead);
           if (statusChanged && oldStatus) {
             triggerMetaConversion(finalLead, oldStatus);
           }
@@ -1438,7 +1469,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prev.map((l) => {
         if (leadIds.includes(l.id)) {
           const finalLead = { ...l, kategoriLeads: category, updatedAt: new Date().toISOString() };
-          setDoc(doc(db, "leads", l.id), finalLead).catch(e => console.error(e));
+          persistMutation("leads", l.id, "set", finalLead);
           return finalLead;
         }
         return l;
@@ -1455,7 +1486,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const bulkDeleteLeads = (leadIds: string[]) => {
     setLeads((prev) => prev.filter((l) => !leadIds.includes(l.id)));
     for (const id of leadIds) {
-      deleteDoc(doc(db, "leads", id)).catch(e => console.error(e));
+      persistMutation("leads", id, "delete");
     }
     addActivityLog(
       currentUser?.id || "system",
@@ -1467,7 +1498,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addProject = (proj: PropertyProject) => {
     setProjects((prev) => [...prev, proj]);
-    setDoc(doc(db, "projects", proj.id), proj).catch(e => console.error(e));
+    persistMutation("projects", proj.id, "set", proj);
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -1489,7 +1520,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteProject = (id: string) => {
     const projectToDelete = projects.find((p) => p.id === id);
     setProjects((prev) => prev.filter((p) => p.id !== id));
-    deleteDoc(doc(db, "projects", id)).catch(e => console.error(e));
+    persistMutation("projects", id, "delete");
     if (projectToDelete) {
       addActivityLog(
         currentUser?.id || "system",
@@ -1515,7 +1546,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const oldName = existing?.name;
 
     setProjects((prev) => prev.map((p) => (p.id === proj.id ? proj : p)));
-    setDoc(doc(db, "projects", proj.id), proj).catch((e) => console.error(e));
+    persistMutation("projects", proj.id, "set", proj);
 
     // Cascade update leads if project name was changed
     if (oldName && oldName !== proj.name) {
@@ -1558,14 +1589,14 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : a
         )
       );
-      setDoc(doc(db, "activities", updatedAct.id), updatedAct).catch(e => console.error(e));
+      persistMutation("activities", updatedAct.id, "set", updatedAct);
     } else {
       const newAct: DailyActivity = {
         ...actData,
         id: "act-" + Date.now(),
       };
       setActivities((prev) => [newAct, ...prev]);
-      setDoc(doc(db, "activities", newAct.id), newAct).catch(e => console.error(e));
+      persistMutation("activities", newAct.id, "set", newAct);
     }
 
     setNotifications((prev) => [
@@ -1575,7 +1606,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         time: "Baru saja",
         read: false,
         type: "system",
-      },
+        },
       ...prev,
     ]);
   };
@@ -1624,7 +1655,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const leadObj = leads.find((l) => l.id === leadId);
 
     if (updatedLeadObj) {
-      setDoc(doc(db, "leads", leadId), updatedLeadObj).catch(e => console.error(e));
+      persistMutation("leads", leadId, "set", updatedLeadObj);
       const oldStatus = leadObj?.status;
       if (oldStatus && oldStatus !== (updatedLeadObj as Lead).status) {
         triggerMetaConversion(updatedLeadObj, oldStatus);
@@ -1674,7 +1705,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           diffAvailable -= 1;
         } else if (newStatus === "Closing") {
           diffSold += 1;
-          diffAvailable -= 1;
+          diffAvailable += 1;
         }
 
         const updatedProj = {
@@ -1683,7 +1714,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           unitBooking: Math.max(0, p.unitBooking + diffBooking),
           unitSold: Math.max(0, p.unitSold + diffSold),
         };
-        setDoc(doc(db, "projects", p.id), updatedProj).catch(e => console.error(e));
+        persistMutation("projects", p.id, "set", updatedProj);
         return updatedProj;
       })
     );
@@ -1699,7 +1730,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       permissions: memberData.permissions || [],
     };
     setTeamMembers((prev) => [...prev, newMember]);
-    setDoc(doc(db, "team_members", newMember.id), newMember).catch(e => console.error(e));
+    persistMutation("team_members", newMember.id, "set", newMember);
 
     addActivityLog(
       currentUser?.id || "system",
@@ -1724,7 +1755,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTeamMembers((prev) =>
       prev.map((m) => (m.id === updatedMember.id ? updatedMember : m))
     );
-    setDoc(doc(db, "team_members", updatedMember.id), updatedMember).catch(e => console.error(e));
+    persistMutation("team_members", updatedMember.id, "set", updatedMember);
     if (currentUser && currentUser.id === updatedMember.id) {
       setCurrentUser(updatedMember);
     }
@@ -1742,7 +1773,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       prev.map((m) => {
         if (m.id === id) {
           const updated = { ...m, isDeleted: true, status: "inactive" as const };
-          setDoc(doc(db, "team_members", id), updated).catch(e => console.error(e));
+          persistMutation("team_members", id, "set", updated);
           return updated;
         }
         return m;
@@ -1813,7 +1844,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }) => {
     setDailyTargets(newTargets);
     localStorage.setItem("best_crm_daily_targets", JSON.stringify(newTargets));
-    setDoc(doc(db, "settings", "daily_targets"), newTargets).catch(e => console.error(e));
+    persistMutation("settings", "daily_targets", "set", newTargets);
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -1831,7 +1862,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }) => {
     setKpiWeights(newWeights);
     localStorage.setItem("best_crm_kpi_weights", JSON.stringify(newWeights));
-    setDoc(doc(db, "settings", "kpi_weights"), newWeights).catch(e => console.error(e));
+    persistMutation("settings", "kpi_weights", "set", newWeights);
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -1848,7 +1879,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateAttendanceSettings = (newSettings: { lateThreshold: string }) => {
     setAttendanceSettings(newSettings);
     localStorage.setItem("best_crm_attendance_settings", JSON.stringify(newSettings));
-    setDoc(doc(db, "settings", "attendance_config"), newSettings).catch(e => console.error(e));
+    persistMutation("settings", "attendance_config", "set", newSettings);
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -2365,7 +2396,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatedAt: new Date().toISOString()
     };
     setAdMetrics(prev => [metric, ...prev]);
-    setDoc(doc(db, "ad_metrics", id), metric).catch(e => console.error(e));
+    persistMutation("ad_metrics", id, "set", metric);
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -2380,7 +2411,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatedAt: new Date().toISOString()
     };
     setAdMetrics(prev => prev.map(item => item.id === updated.id ? finalMetric : item));
-    setDoc(doc(db, "ad_metrics", updated.id), finalMetric).catch(e => console.error(e));
+    persistMutation("ad_metrics", updated.id, "set", finalMetric);
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -2392,7 +2423,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteAdMetric = (id: string) => {
     const target = adMetrics.find(item => item.id === id);
     setAdMetrics(prev => prev.filter(item => item.id !== id));
-    deleteDoc(doc(db, "ad_metrics", id)).catch(e => console.error(e));
+    persistMutation("ad_metrics", id, "delete");
     if (target) {
       addActivityLog(
         currentUser?.id || "system",
@@ -2405,7 +2436,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateAdKpiTargets = (newTargets: AdKpiTargets) => {
     setAdKpiTargets(newTargets);
-    setDoc(doc(db, "settings", "ad_kpi_targets"), newTargets).catch(e => console.error(e));
+    persistMutation("settings", "ad_kpi_targets", "set", newTargets);
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -2455,7 +2486,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatedAt: new Date().toISOString()
     };
     setContentProductions(prev => [content, ...prev]);
-    setDoc(doc(db, "content_productions", id), cleanUndefined(content)).catch(e => console.error(e));
+    persistMutation("content_productions", id, "set", cleanUndefined(content));
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -2470,7 +2501,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatedAt: new Date().toISOString()
     };
     setContentProductions(prev => prev.map(item => item.id === updated.id ? finalContent : item));
-    setDoc(doc(db, "content_productions", updated.id), cleanUndefined(finalContent)).catch(e => console.error(e));
+    persistMutation("content_productions", updated.id, "set", cleanUndefined(finalContent));
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -2482,7 +2513,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteContentProduction = (id: string) => {
     const target = contentProductions.find(item => item.id === id);
     setContentProductions(prev => prev.filter(item => item.id !== id));
-    deleteDoc(doc(db, "content_productions", id)).catch(e => console.error(e));
+    persistMutation("content_productions", id, "delete");
     if (target) {
       addActivityLog(
         currentUser?.id || "system",
@@ -2495,7 +2526,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateContentKpiTargets = (newTargets: ContentKpiTargets) => {
     setContentKpiTargets(newTargets);
-    setDoc(doc(db, "settings", "content_kpi_targets"), newTargets).catch(e => console.error(e));
+    persistMutation("settings", "content_kpi_targets", "set", newTargets);
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -2528,7 +2559,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatedAt: new Date().toISOString()
     };
     setKprs(prev => [kpr, ...prev]);
-    setDoc(doc(db, "kpr_monitorings", id), cleanUndefined(kpr)).catch(e => console.error(e));
+    persistMutation("kpr_monitorings", id, "set", cleanUndefined(kpr));
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -2543,7 +2574,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updatedAt: new Date().toISOString()
     };
     setKprs(prev => prev.map(item => item.id === updated.id ? finalKpr : item));
-    setDoc(doc(db, "kpr_monitorings", updated.id), cleanUndefined(finalKpr)).catch(e => console.error(e));
+    persistMutation("kpr_monitorings", updated.id, "set", cleanUndefined(finalKpr));
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
@@ -2555,7 +2586,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteKPR = (id: string) => {
     const target = kprs.find(item => item.id === id);
     setKprs(prev => prev.filter(item => item.id !== id));
-    deleteDoc(doc(db, "kpr_monitorings", id)).catch(e => console.error(e));
+    persistMutation("kpr_monitorings", id, "delete");
     if (target) {
       addActivityLog(
         currentUser?.id || "system",
@@ -2568,18 +2599,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const cleanUpLeadSources = async (): Promise<number> => {
     let updatedCount = 0;
-    const batchUpdates: Promise<void>[] = [];
     
     const updatedLeads = leads.map((lead) => {
       const standard = standardizeSumberLeads(lead.sumberLeads);
       if (standard !== lead.sumberLeads) {
         updatedCount++;
         const finalLead = { ...lead, sumberLeads: standard, updatedAt: new Date().toISOString() };
-        batchUpdates.push(
-          setDoc(doc(db, "leads", lead.id), finalLead).catch((e) =>
-            console.error("Gagal membersihkan data lead ID " + lead.id, e)
-          )
-        );
+        persistMutation("leads", lead.id, "set", finalLead);
         return finalLead;
       }
       return lead;
@@ -2588,7 +2614,6 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (updatedCount > 0) {
       setLeads(updatedLeads);
       localStorage.setItem("best_crm_leads", JSON.stringify(updatedLeads));
-      await Promise.all(batchUpdates);
       
       addActivityLog(
         currentUser?.id || "system",
@@ -2660,7 +2685,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     setAttendances(prev => [newRecord, ...prev]);
-    setDoc(doc(db, "attendances", newRecord.id), newRecord).catch(e => console.error(e));
+    persistMutation("attendances", newRecord.id, "set", newRecord);
     addActivityLog(
       currentUser.id,
       currentUser.name,
@@ -2720,7 +2745,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...(canvassingLeads !== undefined && { canvassingLeads }),
           ...(canvassingPotential !== undefined && { canvassingPotential }),
         };
-        setDoc(doc(db, "attendances", att.id), updated).catch(e => console.error(e));
+        persistMutation("attendances", att.id, "set", updated);
         return updated;
       }
       return att;
@@ -2765,10 +2790,10 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const existingId = attendances[existsIndex].id;
       const updatedRecord = { ...leaveRecord, id: existingId };
       setAttendances(prev => prev.map((att, i) => i === existsIndex ? updatedRecord : att));
-      setDoc(doc(db, "attendances", existingId), updatedRecord).catch(e => console.error(e));
+      persistMutation("attendances", existingId, "set", updatedRecord);
     } else {
       setAttendances(prev => [leaveRecord, ...prev]);
-      setDoc(doc(db, "attendances", leaveRecord.id), leaveRecord).catch(e => console.error(e));
+      persistMutation("attendances", leaveRecord.id, "set", leaveRecord);
     }
 
     addActivityLog(
@@ -2807,6 +2832,10 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <CRMContext.Provider
       value={{
         isQuotaExceeded,
+        syncStatus,
+        pendingMutationsCount,
+        syncNow,
+        lastSyncTime,
         leads,
         activities,
         projects,

@@ -37,7 +37,8 @@ const ViewLoadingSkeleton = () => (
 );
 
 export const Layout: React.FC = () => {
-  const { currentUser, isQuotaExceeded } = useCRM();
+  const { currentUser, isQuotaExceeded, syncStatus, pendingMutationsCount, syncNow } = useCRM();
+  const [isRetryingSync, setIsRetryingSync] = useState(false);
 
   // Navigation states
   const [currentView, setView] = useState("dashboard");
@@ -150,25 +151,60 @@ export const Layout: React.FC = () => {
           onSelectLead={handleDeepLinkToLead}
         />
 
-        {/* Firestore Quota Exceeded Alert Banner */}
+        {/* Firestore Quota Exceeded or Offline Notification Banner */}
         {isQuotaExceeded && (
-          <div className="bg-amber-50 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-800/80 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 shadow-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold px-2 py-0.5 bg-amber-200/80 dark:bg-amber-900/80 rounded text-[10px] tracking-wide uppercase shrink-0">
-                Mode Lokal
+          <div className="bg-amber-50 dark:bg-amber-950/70 border-b border-amber-200 dark:border-amber-800 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start sm:items-center gap-2">
+              <span className="font-bold px-2 py-0.5 bg-amber-200 dark:bg-amber-900 rounded text-[10px] tracking-wide uppercase shrink-0 text-amber-900 dark:text-amber-200">
+                Mode Lokal Aktif
               </span>
               <span>
-                Batas kuota gratis Firestore (Free daily read units) telah tercapai. Sinkronisasi Firestore dijeda, aplikasi tetap aktif menggunakan penyimpanan lokal.
+                Batas kuota gratis Firestore (Free daily read units) tercapai. Data Anda <strong>100% aman tersimpan di penyimpanan lokal</strong> (IndexedDB & Cache). Sinkronisasi cloud dijeda sementara dan dapat dicoba ulang kapan saja.
+                {pendingMutationsCount > 0 && (
+                  <span className="ml-1.5 font-semibold text-blue-700 dark:text-blue-300">
+                    ({pendingMutationsCount} perubahan tersimpan dalam antrean).
+                  </span>
+                )}
               </span>
             </div>
-            <a
-              href="https://console.firebase.google.com/project/citric-zepplin-8tj8l/firestore/databases/ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647/data?openUpgradeDialog=true"
-              target="_blank"
-              rel="noreferrer"
-              className="font-medium underline hover:text-amber-900 dark:hover:text-amber-100 shrink-0 text-amber-700 dark:text-amber-300 ml-auto sm:ml-0"
-            >
-              Atur / Upgrade Kuota Firestore →
-            </a>
+            <div className="flex items-center gap-3 shrink-0 ml-auto md:ml-0">
+              <button
+                onClick={async () => {
+                  setIsRetryingSync(true);
+                  try {
+                    await syncNow();
+                  } finally {
+                    setTimeout(() => setIsRetryingSync(false), 400);
+                  }
+                }}
+                disabled={isRetryingSync}
+                className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded font-medium text-[11px] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isRetryingSync ? "Mencoba Sinkronisasi..." : "Coba Sinkronkan Antrean"}
+              </button>
+              <a
+                href="https://console.firebase.google.com/project/citric-zepplin-8tj8l/firestore/databases/ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647/data?openUpgradeDialog=true"
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium underline hover:text-amber-950 dark:hover:text-amber-100 text-amber-800 dark:text-amber-300"
+              >
+                Upgrade Kuota Firebase →
+              </a>
+            </div>
+          </div>
+        )}
+
+        {/* Offline Banner when not quota exceeded but network dropped with pending mutations */}
+        {!isQuotaExceeded && syncStatus === "OFFLINE" && pendingMutationsCount > 0 && (
+          <div className="bg-slate-100 dark:bg-slate-900 border-b border-slate-300 dark:border-slate-800 px-4 py-2 text-xs text-slate-700 dark:text-slate-300 flex items-center justify-between gap-2 shadow-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold px-2 py-0.5 bg-slate-200 dark:bg-slate-800 rounded text-[10px] tracking-wide uppercase shrink-0">
+                Mode Offline
+              </span>
+              <span>
+                Koneksi internet terputus. <strong>{pendingMutationsCount} perubahan tersimpan secara lokal</strong> dan akan otomatis disinkronkan saat jaringan pulih.
+              </span>
+            </div>
           </div>
         )}
 

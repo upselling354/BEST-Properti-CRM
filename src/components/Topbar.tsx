@@ -33,18 +33,24 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
     readNotification,
     clearNotifications,
     leads,
-    isQuotaExceeded
+    isQuotaExceeded,
+    syncStatus,
+    pendingMutationsCount,
+    syncNow,
+    lastSyncTime
   } = useCRM();
 
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
   const [showNotifPopover, setShowNotifPopover] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
 
-  const handleManualSync = () => {
+  const handleManualSync = async () => {
     setIsSyncing(true);
-    setTimeout(() => {
-      window.location.reload();
-    }, 350);
+    try {
+      await syncNow();
+    } finally {
+      setTimeout(() => setIsSyncing(false), 300);
+    }
   };
 
   const rolesList: UserRole[] = ["Admin", "Manager", "Sales", "CS", "Owner", "Marketing"];
@@ -89,19 +95,42 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
       {/* Right side controls */}
       <div className="flex items-center gap-2 sm:gap-3">
         
-        {/* Manual Cloud Sync Refresh Button */}
+        {/* Controlled Cloud Sync Status & Action Button */}
         <button
           onClick={handleManualSync}
           disabled={isSyncing}
           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
-            isQuotaExceeded
+            isQuotaExceeded || syncStatus === "QUOTA_EXCEEDED"
               ? "bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300"
-              : "bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+              : pendingMutationsCount > 0
+              ? "bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300"
+              : syncStatus === "OFFLINE"
+              ? "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400"
+              : "bg-emerald-50/70 hover:bg-emerald-100/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300"
           }`}
-          title={isQuotaExceeded ? "Mode Cache Lokal (Batas Kuota Cloud Tercapai). Klik untuk mencoba sinkronisasi ulang." : "Sinkronisasi Cloud Aktif. Klik untuk menyegarkan data."}
+          title={
+            isQuotaExceeded || syncStatus === "QUOTA_EXCEEDED"
+              ? "Mode Cache Lokal Aktif (Batas Kuota Cloud Tercapai). Data aman tersimpan di perangkat ini. Klik untuk mencoba sinkronisasi antrean."
+              : pendingMutationsCount > 0
+              ? `${pendingMutationsCount} perubahan tersimpan lokal menunggu sinkronisasi ke server. Klik untuk kirim sekarang.`
+              : syncStatus === "OFFLINE"
+              ? "Koneksi jaringan offline. Semua perubahan tersimpan lokal."
+              : `Sinkronisasi Cloud Aktif (Pembaruan terakhir: ${lastSyncTime}). Klik untuk menyegarkan.`
+          }
         >
           <RotateCw className={`w-3.5 h-3.5 ${isSyncing ? "animate-spin text-orange-500" : ""}`} />
-          <span className="hidden lg:inline">{isQuotaExceeded ? "Mode Lokal" : "Sync Cloud"}</span>
+          <span className="hidden lg:inline">
+            {isQuotaExceeded || syncStatus === "QUOTA_EXCEEDED"
+              ? "Mode Lokal (Batas Kuota)"
+              : pendingMutationsCount > 0
+              ? `${pendingMutationsCount} Menunggu Sync`
+              : syncStatus === "OFFLINE"
+              ? "Mode Offline"
+              : "Sync Cloud"}
+          </span>
+          {pendingMutationsCount > 0 && (
+            <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse shrink-0" />
+          )}
         </button>
 
         {/* Secure Verified Role Badge */}
