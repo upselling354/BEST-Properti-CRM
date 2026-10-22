@@ -667,7 +667,32 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() => {
     const saved = localStorage.getItem("best_crm_team_members");
-    return saved ? JSON.parse(saved) : initialTeamMembers;
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const seen = new Set<string>();
+          const deduped: TeamMember[] = [];
+          for (const m of parsed) {
+            if (m && m.id && !seen.has(m.id)) {
+              seen.add(m.id);
+              deduped.push(m);
+            }
+          }
+          // Merge with initialTeamMembers so newly registered personnel are always included
+          for (const m of initialTeamMembers) {
+            if (m && m.id && !seen.has(m.id)) {
+              seen.add(m.id);
+              deduped.push(m);
+            }
+          }
+          return deduped;
+        }
+      } catch (e) {
+        console.error("Error parsing saved team members:", e);
+      }
+    }
+    return initialTeamMembers;
   });
 
   useEffect(() => {
