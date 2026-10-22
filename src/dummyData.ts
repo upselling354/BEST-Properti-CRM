@@ -406,6 +406,37 @@ export const initialLeads: Lead[] = [
       },
     ],
   },
+  {
+    id: "lead-7",
+    nama: "Roni Wijaya",
+    nomorWa: "6289988776655",
+    pekerjaan: "Pengusaha Muda",
+    domisili: "Sleman",
+    namaProyek: "Arcadia Townhouse",
+    typeMinat: "Tipe 45 (Amaris)",
+    sumberLeads: "Meta Ads Facebook",
+    pembayaran: "Cash Keras",
+    status: "Cold Leads",
+    kategoriLeads: "Database Baru",
+    followUpStage: 1,
+    catatan: "Masuk via form iklan Meta Ads Facebook. Tertarik dengan perumahan Arcadia Townhouse Cimahi. No WA aktif.",
+    assignedSalesId: "user-2", // Adit Nugroho
+    createdAt: "2026-10-14T08:00:00.000Z",
+    updatedAt: "2026-10-14T08:00:00.000Z",
+    lastFollowUpDate: "2026-10-14T08:00:00.000Z",
+    nextFollowUpDate: "2026-10-22T08:00:00.000Z",
+    followUpHistory: [
+      {
+        id: "f-7-1",
+        date: "2026-10-14T08:00:00.000Z",
+        stage: 1,
+        note: "Data leads masuk dari iklan Meta Facebook Ads. Dialokasikan otomatis ke Sales Adit Nugroho.",
+        status: "Tersambung",
+        type: "whatsapp",
+        performedBy: "System",
+      },
+    ],
+  },
 ];
 
 export const initialActivities: DailyActivity[] = [

@@ -290,7 +290,13 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
   // Filter & Sort logic
   const filteredList = useMemo(() => {
+    const seen = new Set<string>();
     return leads.filter((lead) => {
+      if (!lead?.id || seen.has(lead.id)) {
+        return false;
+      }
+      seen.add(lead.id);
+
       // If current logged-in user is a Sales agent, restrict to only their assigned leads
       if (currentUser?.role === "Sales" && lead.assignedSalesId !== currentUser?.id) {
         return false;
@@ -874,7 +880,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                   </td>
                 </tr>
               ) : (
-                filteredList.map((lead) => {
+                filteredList.map((lead, idx) => {
                   const sAgent = teamMembers.find(t => t.id === lead.assignedSalesId || t.name.toLowerCase() === (lead.assignedSalesId || "").toLowerCase());
                   const assignedSalesDisplay = lead.assignedSalesName || sAgent?.name || (lead.assignedSalesId && lead.assignedSalesId !== "unassigned" ? lead.assignedSalesId : "Unassigned");
                   const inputSalesDisplay = lead.inputtedBySalesName || teamMembers.find(t => t.id === lead.inputtedBySalesId)?.name || "System";
@@ -882,7 +888,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
                   return (
                     <tr 
-                      key={lead.id} 
+                      key={`${lead.id || 'lead'}-${idx}`} 
                       onClick={() => {
                         setSelectedLeadId(lead.id);
                         setDrawerTab('profile');
@@ -1008,14 +1014,14 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {filteredList.map((lead) => {
+            {filteredList.map((lead, idx) => {
               const sAgent = teamMembers.find(t => t.id === lead.assignedSalesId || t.name.toLowerCase() === (lead.assignedSalesId || "").toLowerCase());
               const assignedSalesDisplay = lead.assignedSalesName || sAgent?.name || (lead.assignedSalesId && lead.assignedSalesId !== "unassigned" ? lead.assignedSalesId : "Unassigned");
               const isChecked = selectedLeadIds.includes(lead.id);
 
               return (
                 <div 
-                  key={`card-${lead.id}`}
+                  key={`card-${lead.id || 'lead'}-${idx}`}
                   onClick={() => {
                     setSelectedLeadId(lead.id);
                     setDrawerTab('profile');

@@ -6973,13 +6973,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {filtered.map((lead) => {
+                      {filtered.map((lead, idx) => {
                         const surveyDateStr = getSurveyDate(lead);
                         const contact = resolveContact(lead);
                         const sales = resolveSalesPic(lead);
 
                         return (
-                          <tr key={lead.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
+                          <tr key={`${lead.id || 'lead'}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
                             <td className="py-2.5 px-3 font-mono text-[10px] text-slate-400">
                               <span className="block font-bold text-slate-700 dark:text-slate-300">{lead.id}</span>
                               <span>{lead.createdAt ? lead.createdAt.split("T")[0] : "-"}</span>

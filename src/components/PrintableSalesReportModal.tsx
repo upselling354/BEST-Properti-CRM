@@ -676,7 +676,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                       ) : (
                         displayedLeads.map((lead, idx) => {
                           return (
-                            <tr key={lead.id || idx} className="hover:bg-slate-50">
+                            <tr key={`${lead.id || 'lead'}-${idx}`} className="hover:bg-slate-50">
                               <td className="py-1 px-1.5 text-center font-mono text-slate-500">{idx + 1}</td>
                               <td className="py-1 px-1.5 font-mono whitespace-nowrap text-slate-600">
                                 {lead.createdAt ? lead.createdAt.split("T")[0] : lead.tanggalMasuk || "-"}

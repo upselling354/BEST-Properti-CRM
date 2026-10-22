@@ -620,17 +620,39 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          const hasOctober = parsed.some((l: Lead) => l.createdAt && l.createdAt.startsWith("2026-10"));
-          if (!hasOctober) {
-            return [...octoberSeedLeads, ...parsed];
+          const seen = new Set<string>();
+          const deduped: Lead[] = [];
+          for (const l of parsed) {
+            if (l && l.id && !seen.has(l.id)) {
+              seen.add(l.id);
+              deduped.push(l);
+            }
           }
-          return parsed;
+          const hasOctober = deduped.some((l: Lead) => l.createdAt && l.createdAt.startsWith("2026-10"));
+          if (!hasOctober) {
+            for (const l of octoberSeedLeads) {
+              if (l && l.id && !seen.has(l.id)) {
+                seen.add(l.id);
+                deduped.push(l);
+              }
+            }
+          }
+          return deduped;
         }
       } catch (e) {
         console.error("Error parsing saved leads:", e);
       }
     }
-    return [...octoberSeedLeads, ...initialLeads];
+    const combined = [...octoberSeedLeads, ...initialLeads];
+    const seen = new Set<string>();
+    const deduped: Lead[] = [];
+    for (const l of combined) {
+      if (l && l.id && !seen.has(l.id)) {
+        seen.add(l.id);
+        deduped.push(l);
+      }
+    }
+    return deduped;
   });
 
   const [activities, setActivities] = useState<DailyActivity[]>(() => {
@@ -871,41 +893,52 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Ensure "Roni Wijaya" is present in leads to keep the system fully integrated and aligned
   useEffect(() => {
-    const roniExists = leads.some((l) => l.id === "lead-7" || l.nama === "Roni Wijaya");
-    if (!roniExists) {
-      const roniLead: Lead = {
-        id: "lead-7",
-        nama: "Roni Wijaya",
-        nomorWa: "6289988776655",
-        pekerjaan: "Pengusaha Muda",
-        domisili: "Sleman",
-        namaProyek: "Arcadia Townhouse",
-        typeMinat: "Tipe 45 (Amaris)",
-        sumberLeads: "Meta Ads Facebook",
-        pembayaran: "Cash Keras",
-        status: "Cold Leads",
-        kategoriLeads: "Database Baru",
-        followUpStage: 1,
-        catatan: "Masuk via form iklan Meta Ads Facebook. Tertarik dengan perumahan Arcadia Townhouse Cimahi. No WA aktif.",
-        assignedSalesId: "user-2", // Adit Nugroho
-        createdAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(), // 5 minutes ago
-        updatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-        lastFollowUpDate: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-        followUpHistory: [
-          {
-            id: "f-7-1",
-            date: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-            stage: 1,
-            note: "Data leads masuk dari iklan Meta Facebook Ads. Dialokasikan otomatis ke Sales Adit Nugroho.",
-            status: "Tersambung",
-            type: "whatsapp",
-            performedBy: "System",
-          },
-        ],
-      };
-      setLeads((prev) => [roniLead, ...prev]);
-      persistMutation("leads", "lead-7", "set", roniLead);
-    }
+    setLeads((prev) => {
+      const seen = new Set<string>();
+      const deduped: Lead[] = [];
+      for (const l of prev) {
+        if (l && l.id && !seen.has(l.id)) {
+          seen.add(l.id);
+          deduped.push(l);
+        }
+      }
+      const roniExists = deduped.some((l) => l.id === "lead-7" || l.nama === "Roni Wijaya");
+      if (!roniExists) {
+        const roniLead: Lead = {
+          id: "lead-7",
+          nama: "Roni Wijaya",
+          nomorWa: "6289988776655",
+          pekerjaan: "Pengusaha Muda",
+          domisili: "Sleman",
+          namaProyek: "Arcadia Townhouse",
+          typeMinat: "Tipe 45 (Amaris)",
+          sumberLeads: "Meta Ads Facebook",
+          pembayaran: "Cash Keras",
+          status: "Cold Leads",
+          kategoriLeads: "Database Baru",
+          followUpStage: 1,
+          catatan: "Masuk via form iklan Meta Ads Facebook. Tertarik dengan perumahan Arcadia Townhouse Cimahi. No WA aktif.",
+          assignedSalesId: "user-2", // Adit Nugroho
+          createdAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(), // 5 minutes ago
+          updatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+          lastFollowUpDate: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+          followUpHistory: [
+            {
+              id: "f-7-1",
+              date: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+              stage: 1,
+              note: "Data leads masuk dari iklan Meta Facebook Ads. Dialokasikan otomatis ke Sales Adit Nugroho.",
+              status: "Tersambung",
+              type: "whatsapp",
+              performedBy: "System",
+            },
+          ],
+        };
+        persistMutation("leads", "lead-7", "set", roniLead);
+        return [roniLead, ...deduped];
+      }
+      return deduped;
+    });
   }, []);
 
   // Persists state updates to LocalStorage debounced to prevent UI lag

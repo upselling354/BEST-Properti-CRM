@@ -246,8 +246,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
 
   // 6. Alert overdue follow-ups
   const overdueFollowUps = useMemo(() => {
+    const seen = new Set<string>();
     return filteredLeads.filter(l => {
+      if (!l?.id || seen.has(l.id)) return false;
       if (l.status === "Closing") return false;
+      seen.add(l.id);
       // Check if there is next follow up date and mark as overdue or imminent
       return l.followUpStage < 14;
     }).slice(0, 4);
@@ -1002,9 +1005,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
             {overdueFollowUps.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-400">Semua leads selesai difollow up!</div>
             ) : (
-              overdueFollowUps.map((lead) => (
+              overdueFollowUps.map((lead, idx) => (
                 <div 
-                  key={lead.id} 
+                  key={`${lead.id || 'lead'}-${idx}`} 
                   className="p-3 bg-red-50/40 dark:bg-red-950/15 border border-red-100 dark:border-red-950/30 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition-colors flex items-center justify-between gap-2"
                   onClick={() => {
                     if (onSelectLead) {

@@ -400,7 +400,7 @@ export const KanbanPipelineView: React.FC = () => {
                     <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium leading-normal">Tarik kartu ke kolom ini</span>
                   </div>
                 ) : (
-                  colLeads.map((lead) => {
+                  colLeads.map((lead, idx) => {
                     const assignSales = teamMembers.find(t => t.id === lead.assignedSalesId);
                     const latestFU = lead.followUpHistory && lead.followUpHistory.length > 0
                       ? [...lead.followUpHistory].reverse().find(h => h.type !== "system") || lead.followUpHistory[lead.followUpHistory.length - 1]
@@ -410,7 +410,7 @@ export const KanbanPipelineView: React.FC = () => {
 
                     return (
                       <div
-                        key={lead.id}
+                        key={`${lead.id || 'lead'}-${idx}`}
                         draggable
                         onDragStart={() => handleDragStart(lead.id)}
                         className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3.5 rounded-2xl text-xs hover:shadow-md hover:border-slate-300 dark:hover:border-slate-700 transition-all cursor-grab active:cursor-grabbing space-y-2.5 relative group overflow-hidden"
