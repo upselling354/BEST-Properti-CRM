@@ -15,20 +15,28 @@ import {
   enqueuePendingMutation, 
   removePendingMutation, 
   flushPendingMutations, 
+  getSyncMetrics,
+  clearFailedMutations,
+  retryFailedMutations,
+  recoverInterruptedMutations,
   isQuotaError, 
   isOfflineError, 
   isPermissionError,
   updateMutationStatus,
-  SyncStatus 
+  SyncStatus,
+  SyncMetrics 
 } from "../utils/syncManager";
 
-export type { SyncStatus };
+export type { SyncStatus, SyncMetrics };
 
 interface CRMContextType {
   isQuotaExceeded: boolean;
   syncStatus: SyncStatus;
   pendingMutationsCount: number;
+  failedMutationsCount: number;
   syncNow: () => Promise<void>;
+  clearFailed: () => void;
+  retryFailed: () => Promise<void>;
   lastSyncTime: string;
   leads: Lead[];
   activities: DailyActivity[];
@@ -669,19 +677,44 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isQuotaExceeded, setIsQuotaExceeded] = useState<boolean>(() => {
     return typeof sessionStorage !== "undefined" && sessionStorage.getItem("best_crm_quota_exceeded") === "true";
   });
+
+  const [pendingMutationsCount, setPendingMutationsCount] = useState<number>(() => {
+    return getSyncMetrics().pendingCount;
+  });
+  const [failedMutationsCount, setFailedMutationsCount] = useState<number>(() => {
+    return getSyncMetrics().failedCount;
+  });
+
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
     if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("best_crm_quota_exceeded") === "true") {
       return "QUOTA_EXCEEDED";
     }
-    const pending = getPendingMutations();
-    return pending.length > 0 ? "PENDING_MUTATIONS" : "ONLINE_SYNCED";
+    const metrics = getSyncMetrics();
+    if (metrics.failedCount > 0 && metrics.pendingCount === 0) return "SYNC_ERROR";
+    return metrics.pendingCount > 0 ? "PENDING_MUTATIONS" : "ONLINE_SYNCED";
   });
-  const [pendingMutationsCount, setPendingMutationsCount] = useState<number>(() => {
-    return getPendingMutations().length;
-  });
+
   const [lastSyncTime, setLastSyncTime] = useState<string>(() => {
     return new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
   });
+
+  const refreshSyncState = () => {
+    const metrics = getSyncMetrics();
+    setPendingMutationsCount(metrics.pendingCount);
+    setFailedMutationsCount(metrics.failedCount);
+
+    if (isQuotaExceeded) {
+      setSyncStatus("QUOTA_EXCEEDED");
+    } else if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setSyncStatus("OFFLINE");
+    } else if (metrics.failedCount > 0 && metrics.pendingCount === 0) {
+      setSyncStatus("SYNC_ERROR");
+    } else if (metrics.pendingCount > 0) {
+      setSyncStatus("PENDING_MUTATIONS");
+    } else {
+      setSyncStatus("ONLINE_SYNCED");
+    }
+  };
 
   useEffect(() => {
     sessionStorage.setItem("best_crm_quota_exceeded", String(isQuotaExceeded));
@@ -706,6 +739,16 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener("offline", handleOffline);
     };
   }, [isQuotaExceeded]);
+
+  // Auto-flush pending mutations upon app mount if user is logged in and online
+  useEffect(() => {
+    if (currentUser && typeof navigator !== "undefined" && navigator.onLine && !isQuotaExceeded) {
+      const timer = setTimeout(() => {
+        syncNow();
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [currentUser?.id]);
 
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     const saved = localStorage.getItem("best_crm_dark_mode");
@@ -739,17 +782,16 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
   ]);
 
-  // Safe mutation handler with deduplicated queue, offline caching, and quota protection
+  // Safe mutation handler with deterministic ID, deduplication, and lifecycle tracking
   const persistMutation = async (
     collectionName: string,
     docId: string,
     action: "set" | "delete",
     payload?: any
   ) => {
-    // 1. Immediately enqueue locally with deduplication so data is guaranteed safe
+    // 1. Immediately enqueue locally in this browser so data is safe
     const mutation = enqueuePendingMutation(collectionName, docId, action, payload);
-    const count = getPendingMutations().length;
-    setPendingMutationsCount(count);
+    refreshSyncState();
 
     // 2. If quota is already exceeded, keep in local queue to prevent quota drain
     if (isQuotaExceeded) {
@@ -767,9 +809,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       // Write succeeded: remove from pending queue
       removePendingMutation(mutation.id);
-      const remaining = getPendingMutations().length;
-      setPendingMutationsCount(remaining);
-      setSyncStatus(remaining > 0 ? "PENDING_MUTATIONS" : "ONLINE_SYNCED");
+      refreshSyncState();
       setLastSyncTime(new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }));
     } catch (err: any) {
       if (isQuotaError(err)) {
@@ -780,13 +820,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSyncStatus("OFFLINE");
         console.warn(`[Offline] Disimpan ke antrean lokal (${collectionName}/${docId}).`);
       } else if (isPermissionError(err)) {
-        setSyncStatus("SYNC_ERROR");
         updateMutationStatus(mutation.id, "failed", err?.message || "Permission denied");
         console.error(`[Firestore Permission] Izin ditolak saat menyimpan ${collectionName}/${docId}. Mutasi dikarantina.`);
       } else {
-        setSyncStatus("PENDING_MUTATIONS");
+        updateMutationStatus(mutation.id, "pending", err?.message || "Transient error");
         console.warn(`[Sync Pending] Operasi tertunda di antrean lokal:`, err?.message || err);
       }
+      refreshSyncState();
     }
   };
 
@@ -802,7 +842,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSyncStatus("QUOTA_EXCEEDED");
     });
 
-    setPendingMutationsCount(getPendingMutations().length);
+    refreshSyncState();
 
     if (res.quotaExceeded) {
       setIsQuotaExceeded(true);
@@ -815,9 +855,18 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sessionStorage.removeItem("best_crm_quota_exceeded");
     }
 
-    const remaining = getPendingMutations().length;
-    setSyncStatus(remaining > 0 ? "PENDING_MUTATIONS" : "ONLINE_SYNCED");
     setLastSyncTime(new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }));
+  };
+
+  const clearFailed = () => {
+    clearFailedMutations();
+    refreshSyncState();
+  };
+
+  const retryFailed = async () => {
+    retryFailedMutations();
+    refreshSyncState();
+    await syncNow();
   };
 
   // Ensure "Roni Wijaya" is present in leads to keep the system fully integrated and aligned
@@ -2834,7 +2883,10 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isQuotaExceeded,
         syncStatus,
         pendingMutationsCount,
+        failedMutationsCount,
         syncNow,
+        clearFailed,
+        retryFailed,
         lastSyncTime,
         leads,
         activities,

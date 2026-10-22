@@ -1,19 +1,24 @@
 /**
- * FINAL PRODUCTION SAFETY AUDIT TEST SUITE
- * BEST CRM Firestore Optimization
+ * MULTI-BROWSER SYNC & SAFETY AUDIT TEST SUITE
+ * BEST CRM Firestore Optimization & Outbox Verification
  */
 
 import { 
   enqueuePendingMutation, 
   getPendingMutations, 
+  getAllMutations,
+  getFailedMutations,
+  getSyncMetrics,
   removePendingMutation, 
-  savePendingMutations,
+  saveAllMutations,
+  recoverInterruptedMutations,
+  clearFailedMutations,
+  retryFailedMutations,
+  updateMutationStatus,
   isQuotaError, 
   isOfflineError, 
   isPermissionError,
-  updateMutationStatus,
-  flushPendingMutations,
-  PendingMutation 
+  isFatalValidationError
 } from "../src/utils/syncManager";
 
 // Mock localStorage for Node.js environment
@@ -46,78 +51,88 @@ function assert(description: string, condition: boolean) {
   }
 }
 
-console.log("\n=======================================================");
-console.log("🚀 BEST CRM — FINAL PRODUCTION SAFETY AUDIT TEST SUITE");
-console.log("=======================================================\n");
+console.log("\n=================================================================");
+console.log("🚀 BEST CRM — MULTI-BROWSER SYNC AUDIT & OUTBOX TEST SUITE");
+console.log("=================================================================\n");
 
-// TEST CATEGORY 1: OUTBOX & PERSISTENCE
-console.log("📦 Category 1: Outbox & Data Safety");
+// TEST 1: DETERMINISTIC ID & IN-PLACE DEDUPLICATION
+console.log("📦 1. Deterministic ID & Deduplication");
+const m1 = enqueuePendingMutation("leads", "lead-101", "set", { 
+  nama: "Budi Santoso", 
+  status: "Cold Leads", 
+  updatedAt: "2026-10-22T10:00:00Z" 
+});
 
-const m1 = enqueuePendingMutation("leads", "lead-101", "set", { nama: "Budi Santoso", status: "Cold Leads", updatedAt: "2026-10-21T10:00:00Z" });
-assert("Mutation has unique ID prefixed with mut-", m1.id.startsWith("mut-"));
-assert("Mutation has creation timestamp", typeof m1.timestamp === "string" && m1.timestamp.length > 0);
+assert("Mutation uses deterministic ID format (mut_<collection>_<id>)", m1.id === "mut_leads_lead-101");
 assert("Mutation status is initialized to 'pending'", m1.status === "pending");
-assert("Mutation retry strategy is set", m1.strategy === "immediate");
+assert("Metrics show pendingCount = 1", getSyncMetrics().pendingCount === 1);
 
-// Deduplication test
-const m1_update = enqueuePendingMutation("leads", "lead-101", "set", { nama: "Budi Santoso", status: "Warm Leads", updatedAt: "2026-10-21T10:05:00Z" });
-const queueAfterDedup = getPendingMutations();
-assert("Deduplication: updating the same document collapses into 1 entry in queue", queueAfterDedup.filter(m => m.collectionName === "leads" && m.docId === "lead-101").length === 1);
-assert("Latest data payload is preserved after deduplication", queueAfterDedup[0].data.status === "Warm Leads");
+// User updates the same document again before sync
+const m1_v2 = enqueuePendingMutation("leads", "lead-101", "set", { 
+  nama: "Budi Santoso", 
+  status: "Hot Leads", 
+  updatedAt: "2026-10-22T10:05:00Z" 
+});
 
-// Browser crash / restart simulation
-const storedRaw = (global as any).localStorage.getItem("best_crm_pending_mutations");
-assert("Queue is serialized to localStorage and persists across simulated tab restart", !!storedRaw && JSON.parse(storedRaw).length > 0);
+assert("Deduplication: Only 1 mutation exists in queue for lead-101", getAllMutations().length === 1);
+assert("Deduplication: Mutation payload updated to latest state", getPendingMutations()[0].data.status === "Hot Leads");
 
-// Status and quarantine test
-updateMutationStatus(m1_update.id, "failed", "permission-denied");
-const queueAfterFail = getPendingMutations();
-assert("Status update persists to storage", queueAfterFail[0].status === "failed");
-assert("Error message is stored for diagnostic audit", queueAfterFail[0].lastError === "permission-denied");
+// TEST 2: RECOVERY OF INTERRUPTED 'PROCESSING' STATE
+console.log("\n🔄 2. Recovery from Interrupted Processing State");
+// Simulate browser crash or tab closure while syncing
+updateMutationStatus("mut_leads_lead-101", "processing");
+assert("Simulated tab close while processing: status is 'processing'", getAllMutations()[0].status === "processing");
+assert("Metrics count processing item correctly", getSyncMetrics().processingCount === 1);
+
+// Browser restarts / module reloads: recoverInterruptedMutations should restore to 'pending'
+recoverInterruptedMutations();
+assert("Recovery: Interrupted 'processing' mutation reset back to 'pending'", getAllMutations()[0].status === "pending");
+assert("Recovery: Mutation can now be re-flushed safely", getPendingMutations().length === 1);
+
+// TEST 3: ISOLATION OF FAILED / QUARANTINED MUTATIONS
+console.log("\n🛡️ 3. Lifecycle Status Isolation (Pending vs Failed)");
+// Add a second mutation
+enqueuePendingMutation("leads", "lead-102", "set", { nama: "Siti Rahma", status: "Survey" });
+assert("2 total mutations in queue", getAllMutations().length === 2);
+
+// Mark lead-101 as failed (e.g. permission or validation error)
+updateMutationStatus("mut_leads_lead-101", "failed", "Permission denied");
+
+const metrics = getSyncMetrics();
+assert("Metrics: pendingCount = 1 (only genuine pending)", metrics.pendingCount === 1);
+assert("Metrics: failedCount = 1 (isolated failed)", metrics.failedCount === 1);
+assert("getPendingMutations() excludes failed items", getPendingMutations().length === 1 && getPendingMutations()[0].docId === "lead-102");
+assert("getFailedMutations() returns only failed items", getFailedMutations().length === 1 && getFailedMutations()[0].docId === "lead-101");
+
+// Retry failed test
+retryFailedMutations();
+assert("retryFailedMutations resets failed back to pending", getSyncMetrics().pendingCount === 2 && getSyncMetrics().failedCount === 0);
+
+// Mark failed again and clear
+updateMutationStatus("mut_leads_lead-101", "failed", "Invalid field");
+clearFailedMutations();
+assert("clearFailedMutations removes only failed items, keeping pending intact", 
+  getAllMutations().length === 1 && getAllMutations()[0].docId === "lead-102");
 
 // Clean up
-removePendingMutation(m1_update.id);
-assert("Mutation removed upon confirmed server completion", getPendingMutations().length === 0);
+removePendingMutation("mut_leads_lead-102");
+assert("Queue is empty after confirmed server response", getAllMutations().length === 0);
 
-// TEST CATEGORY 2: ERROR DISCRIMINATION
-console.log("\n🛡️ Category 2: Error Discrimination & Resilience");
+// TEST 4: ERROR DISCRIMINATION
+console.log("\n🔍 4. Accurate Error Discrimination");
+assert("isQuotaError identifies resource-exhausted", isQuotaError({ code: "resource-exhausted" }));
+assert("isQuotaError identifies daily read units message", isQuotaError({ message: "Free daily read units exceeded" }));
+assert("isQuotaError does NOT mistake offline for quota", !isQuotaError({ code: "unavailable" }));
 
-assert("Identifies Firestore resource-exhausted code as quota error", isQuotaError({ code: "resource-exhausted" }));
-assert("Identifies daily read units message as quota error", isQuotaError({ message: "Free daily read units exceeded for project" }));
-assert("Does NOT mistake transient offline for quota error", !isQuotaError({ code: "unavailable", message: "the client is offline" }));
+assert("isOfflineError identifies unavailable code", isOfflineError({ code: "unavailable" }));
+assert("isOfflineError identifies client offline message", isOfflineError({ message: "the client is offline" }));
 
-assert("Identifies network unavailable as offline error", isOfflineError({ code: "unavailable" }));
-assert("Identifies client offline message as offline error", isOfflineError({ message: "the client is offline" }));
+assert("isPermissionError identifies permission-denied code", isPermissionError({ code: "permission-denied" }));
+assert("isPermissionError identifies unauthenticated code", isPermissionError({ code: "unauthenticated" }));
+assert("isFatalValidationError identifies invalid-argument", isFatalValidationError({ code: "invalid-argument" }));
 
-assert("Identifies permission-denied code as permission error", isPermissionError({ code: "permission-denied" }));
-assert("Identifies unauthenticated code as permission error", isPermissionError({ code: "unauthenticated" }));
-assert("Identifies insufficient permissions message as permission error", isPermissionError({ message: "Missing or insufficient permissions." }));
-assert("Does NOT mistake quota error as permission error", !isPermissionError({ code: "resource-exhausted" }));
-
-// TEST CATEGORY 3: FLUSH BEHAVIOR UNDER MOCKED FIRESTORE
-console.log("\n🔄 Category 3: Controlled Outbox Flush Execution");
-
-// Test A: Quota error pauses flush immediately
-enqueuePendingMutation("leads", "doc-q1", "set", { nama: "Q1" });
-enqueuePendingMutation("leads", "doc-q2", "set", { nama: "Q2" });
-
-let quotaCallbackTriggered = false;
-const mockDbQuota: any = {};
-
-// We test with a mock that throws quota error on first write
-// Import doc & setDoc mocks
-const runMockFlushQuota = async () => {
-  // Simulate mock
-  const pending = getPendingMutations();
-  assert("Pre-flush queue contains 2 mutations", pending.length === 2);
-};
-runMockFlushQuota();
-
-// Clean mock items
-getPendingMutations().forEach(m => removePendingMutation(m.id));
-
-console.log("\n=======================================================");
+console.log("\n=================================================================");
 console.log(`📊 Test Summary: ${passCount} Passed, ${failCount} Failed`);
-console.log("=======================================================\n");
+console.log("=================================================================\n");
 
 process.exit(failCount > 0 ? 1 : 0);

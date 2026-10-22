@@ -162,7 +162,7 @@ export const Layout: React.FC = () => {
                 Batas kuota gratis Firestore (Free daily read units) tercapai. Data Anda <strong>100% aman tersimpan di penyimpanan lokal</strong> (IndexedDB & Cache). Sinkronisasi cloud dijeda sementara dan dapat dicoba ulang kapan saja.
                 {pendingMutationsCount > 0 && (
                   <span className="ml-1.5 font-semibold text-blue-700 dark:text-blue-300">
-                    ({pendingMutationsCount} perubahan tersimpan dalam antrean).
+                    ({pendingMutationsCount} perubahan tersimpan dalam antrean lokal browser ini).
                   </span>
                 )}
               </span>

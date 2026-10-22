@@ -1,6 +1,11 @@
 import { doc, setDoc, deleteDoc, Firestore } from "firebase/firestore";
 
-export type SyncStatus = "ONLINE_SYNCED" | "PENDING_MUTATIONS" | "OFFLINE" | "QUOTA_EXCEEDED" | "SYNC_ERROR";
+export type SyncStatus = 
+  | "ONLINE_SYNCED" 
+  | "PENDING_MUTATIONS" 
+  | "OFFLINE" 
+  | "QUOTA_EXCEEDED" 
+  | "SYNC_ERROR";
 
 export type MutationStatus = "pending" | "processing" | "failed" | "completed";
 
@@ -17,10 +22,20 @@ export interface PendingMutation {
   strategy: "immediate" | "exponential_backoff" | "manual";
 }
 
+export interface SyncMetrics {
+  pendingCount: number;
+  failedCount: number;
+  processingCount: number;
+  totalLocalCount: number;
+}
+
 const STORAGE_KEY = "best_crm_pending_mutations";
 const MAX_TRANSIENT_RETRIES = 5;
 
-export function getPendingMutations(): PendingMutation[] {
+/**
+ * Retrieve all raw mutations from this browser's localStorage
+ */
+export function getAllMutations(): PendingMutation[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -28,35 +43,103 @@ export function getPendingMutations(): PendingMutation[] {
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch (e) {
-    console.warn("[SyncManager] Failed to read pending mutations:", e);
+    console.warn("[SyncManager] Gagal membaca antrean lokal:", e);
     return [];
   }
 }
 
-export function savePendingMutations(mutations: PendingMutation[]): void {
+/**
+ * Save raw mutations array to this browser's localStorage
+ */
+export function saveAllMutations(mutations: PendingMutation[]): void {
   if (typeof window === "undefined") return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(mutations));
   } catch (e) {
-    console.warn("[SyncManager] Failed to persist pending mutations:", e);
+    console.warn("[SyncManager] Gagal menyimpan antrean lokal:", e);
   }
 }
 
+/**
+ * Recovers any mutation left in 'processing' state (e.g. after browser crash/tab close)
+ * and resets it back to 'pending' so it can be safely flushed.
+ */
+export function recoverInterruptedMutations(): void {
+  const all = getAllMutations();
+  let changed = false;
+  const recovered = all.map((m) => {
+    if (m.status === "processing") {
+      changed = true;
+      return { ...m, status: "pending" as MutationStatus };
+    }
+    return m;
+  });
+  if (changed) {
+    saveAllMutations(recovered);
+    console.log("[SyncManager] Memulihkan mutasi yang tertinggal dalam status processing.");
+  }
+}
+
+// Automatically run recovery upon module load
+if (typeof window !== "undefined") {
+  recoverInterruptedMutations();
+}
+
+/**
+ * Returns only mutations that are genuinely waiting to be sent to Firestore
+ */
+export function getPendingMutations(): PendingMutation[] {
+  return getAllMutations().filter((m) => m.status === "pending" || m.status === "processing");
+}
+
+/**
+ * Returns mutations that encountered a non-recoverable error
+ */
+export function getFailedMutations(): PendingMutation[] {
+  return getAllMutations().filter((m) => m.status === "failed");
+}
+
+/**
+ * Returns metrics broken down by lifecycle status for this browser
+ */
+export function getSyncMetrics(): SyncMetrics {
+  const all = getAllMutations();
+  let pendingCount = 0;
+  let failedCount = 0;
+  let processingCount = 0;
+
+  for (const m of all) {
+    if (m.status === "pending") pendingCount++;
+    else if (m.status === "failed") failedCount++;
+    else if (m.status === "processing") processingCount++;
+  }
+
+  return {
+    pendingCount,
+    failedCount,
+    processingCount,
+    totalLocalCount: all.length
+  };
+}
+
+/**
+ * Enqueue a mutation with deterministic ID and in-place deduplication.
+ * Prevents multiple pending entries for the same document in this browser.
+ */
 export function enqueuePendingMutation(
   collectionName: string,
   docId: string,
   action: "set" | "delete",
   data?: any
 ): PendingMutation {
-  const existing = getPendingMutations();
-  
-  // Deduplicate: If an existing pending mutation exists for the same document, replace it with the latest state
-  const filtered = existing.filter(
-    (m) => !(m.collectionName === collectionName && m.docId === docId && m.status !== "failed")
-  );
+  const all = getAllMutations();
+  const stableId = `mut_${collectionName}_${docId}`;
+
+  // Filter out any existing mutation for this exact document (whether pending, processing, or failed)
+  const remaining = all.filter((m) => m.id !== stableId && !(m.collectionName === collectionName && m.docId === docId));
 
   const newMutation: PendingMutation = {
-    id: `mut-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+    id: stableId,
     collectionName,
     docId,
     action,
@@ -67,24 +150,30 @@ export function enqueuePendingMutation(
     strategy: "immediate"
   };
 
-  filtered.push(newMutation);
-  savePendingMutations(filtered);
+  remaining.push(newMutation);
+  saveAllMutations(remaining);
   return newMutation;
 }
 
+/**
+ * Removes a mutation after server confirms successful write
+ */
 export function removePendingMutation(id: string): void {
-  const existing = getPendingMutations();
-  const updated = existing.filter((m) => m.id !== id);
-  savePendingMutations(updated);
+  const all = getAllMutations();
+  const updated = all.filter((m) => m.id !== id);
+  saveAllMutations(updated);
 }
 
+/**
+ * Updates a mutation's status and records error if present
+ */
 export function updateMutationStatus(
-  id: string, 
-  status: MutationStatus, 
+  id: string,
+  status: MutationStatus,
   errorMsg?: string
 ): void {
-  const existing = getPendingMutations();
-  const updated = existing.map((m) => {
+  const all = getAllMutations();
+  const updated = all.map((m) => {
     if (m.id === id) {
       return {
         ...m,
@@ -95,7 +184,30 @@ export function updateMutationStatus(
     }
     return m;
   });
-  savePendingMutations(updated);
+  saveAllMutations(updated);
+}
+
+/**
+ * Allows user to clear quarantined failed mutations from this browser
+ */
+export function clearFailedMutations(): void {
+  const all = getAllMutations();
+  const nonFailed = all.filter((m) => m.status !== "failed");
+  saveAllMutations(nonFailed);
+}
+
+/**
+ * Allows user to retry all quarantined failed mutations
+ */
+export function retryFailedMutations(): void {
+  const all = getAllMutations();
+  const reset = all.map((m) => {
+    if (m.status === "failed") {
+      return { ...m, status: "pending" as MutationStatus, retryCount: 0, lastError: undefined };
+    }
+    return m;
+  });
+  saveAllMutations(reset);
 }
 
 export function isQuotaError(error: any): boolean {
@@ -144,17 +256,22 @@ export function isFatalValidationError(error: any): boolean {
 }
 
 /**
- * Flush all pending mutations with deduplication, exponential backoff, permission guards,
- * and multi-device merge preservation.
+ * Flush all pending mutations with:
+ * - Status transition: pending -> processing -> completed/removed
+ * - Non-destructive field merge to prevent multi-browser overwrites
+ * - Pause on quota exceeded
+ * - Pause on network offline
+ * - Quarantine on non-retryable permission error
  */
 export async function flushPendingMutations(
   db: Firestore,
   onQuotaExceeded?: () => void
 ): Promise<{ success: number; failed: number; quotaExceeded: boolean }> {
+  // First recover any stale processing items
+  recoverInterruptedMutations();
+
   const pending = getPendingMutations();
-  // Filter only pending mutations (skip permanently failed ones to prevent infinite loops)
-  const activeMutations = pending.filter((m) => m.status === "pending");
-  if (activeMutations.length === 0) {
+  if (pending.length === 0) {
     return { success: 0, failed: 0, quotaExceeded: false };
   }
 
@@ -162,40 +279,45 @@ export async function flushPendingMutations(
   let failedCount = 0;
   let quotaHit = false;
 
-  // Process sequentially to maintain deterministic ordering
-  for (const mutation of activeMutations) {
+  for (const mutation of pending) {
+    // Mark as processing during transmission
+    updateMutationStatus(mutation.id, "processing");
+
     try {
       const docRef = doc(db, mutation.collectionName, mutation.docId);
       if (mutation.action === "delete") {
         await deleteDoc(docRef);
       } else {
-        // Use merge: true so concurrent multi-device updates to other fields are not erased
+        // Multi-device conflict safety: merge preserves fields written by another browser
         await setDoc(docRef, mutation.data, { merge: true });
       }
-      // Mutation confirmed written to server
+      
+      // Server confirmed write: remove from local outbox
       removePendingMutation(mutation.id);
       successCount++;
     } catch (err: any) {
       if (isQuotaError(err)) {
         quotaHit = true;
+        updateMutationStatus(mutation.id, "pending");
         if (onQuotaExceeded) onQuotaExceeded();
-        console.warn("[SyncManager] Quota exceeded during flush. Pausing queue to prevent quota drain.");
-        break; // Stop immediately to preserve remaining writes and avoid loops
+        console.warn("[SyncManager] Kuota harian Firestore tercapai saat flush. Menjeda antrean.");
+        break; // Stop immediately to preserve quota
       } else if (isOfflineError(err)) {
         failedCount++;
-        console.warn("[SyncManager] Offline during flush, mutation retained in local queue.");
+        updateMutationStatus(mutation.id, "pending");
+        console.warn("[SyncManager] Jaringan terputus saat flush. Perubahan tetap aman di antrean lokal.");
         break; // Stop if offline
       } else if (isPermissionError(err) || isFatalValidationError(err)) {
-        // Non-recoverable error: quarantine mutation to prevent infinite retry storms
+        // Non-recoverable error: quarantine mutation so it doesn't block other mutations or loop forever
         failedCount++;
-        console.error(`[SyncManager] Non-retryable error for ${mutation.collectionName}/${mutation.docId}:`, err?.message || err);
+        console.error(`[SyncManager] Non-retryable error pada ${mutation.collectionName}/${mutation.docId}:`, err?.message || err);
         updateMutationStatus(mutation.id, "failed", err?.message || err?.code || "Permission or validation error");
       } else {
-        // Transient error with exponential backoff
+        // Transient error with exponential backoff / retry limit
         failedCount++;
         if (mutation.retryCount + 1 >= MAX_TRANSIENT_RETRIES) {
-          console.warn(`[SyncManager] Mutation ${mutation.id} exceeded max retries (${MAX_TRANSIENT_RETRIES}). Marked as failed.`);
-          updateMutationStatus(mutation.id, "failed", "Max retry attempts reached");
+          console.warn(`[SyncManager] Mutasi ${mutation.id} mencapai batas maksimal percobaan (${MAX_TRANSIENT_RETRIES}). Dikarantina.`);
+          updateMutationStatus(mutation.id, "failed", "Batas maksimal percobaan tercapai");
         } else {
           updateMutationStatus(mutation.id, "pending", err?.message || "Transient error");
         }
