@@ -1145,14 +1145,15 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }, (error) => handleSyncError("data leads", error));
 
-        // Activities: Scoped with limit
+        // Activities: Scoped with limit, ordered newest first
         const activitiesQuery = currentUser.role === "Sales"
-          ? query(collection(db, "activities"), where("salesId", "==", currentUser.id), limit(100))
-          : query(collection(db, "activities"), limit(150));
+          ? query(collection(db, "activities"), where("salesId", "==", currentUser.id), orderBy("tanggal", "desc"), limit(200))
+          : query(collection(db, "activities"), orderBy("tanggal", "desc"), limit(500));
 
         unsubActivities = onSnapshot(activitiesQuery, (snapshot) => {
           const loadedActivities = snapshot.docs.map(d => d.data() as DailyActivity);
           if (loadedActivities.length > 0) {
+            loadedActivities.sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
             setActivities(loadedActivities);
           } else {
             setActivities(prev => prev.length > 0 ? prev : initialActivities);
@@ -1179,39 +1180,40 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }, (error) => handleSyncError("data team_members", error));
 
-        // Activity logs: limit(50)
-        unsubLogs = onSnapshot(query(collection(db, "user_activity_logs"), limit(50)), (snapshot) => {
+        // Activity logs: ordered newest first, limit(200)
+        unsubLogs = onSnapshot(query(collection(db, "user_activity_logs"), orderBy("timestamp", "desc"), limit(200)), (snapshot) => {
           const loadedLogs = snapshot.docs.map(d => d.data() as UserActivityLog);
           loadedLogs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
           setUserActivityLogs(loadedLogs);
         }, (error) => handleSyncError("data user_activity_logs", error));
 
-        // Attendance: Scoped if Sales, limit(100)
+        // Attendance: Scoped if Sales, ordered newest first, limit(500)
         const attendanceQuery = currentUser.role === "Sales"
-          ? query(collection(db, "attendances"), where("salesId", "==", currentUser.id), limit(60))
-          : query(collection(db, "attendances"), limit(100));
+          ? query(collection(db, "attendances"), where("salesId", "==", currentUser.id), orderBy("tanggal", "desc"), limit(200))
+          : query(collection(db, "attendances"), orderBy("tanggal", "desc"), limit(500));
 
         unsubAttendance = onSnapshot(attendanceQuery, (snapshot) => {
           const loadedAtts = snapshot.docs.map(d => d.data() as Attendance);
+          loadedAtts.sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
           setAttendances(loadedAtts);
         }, (error) => handleSyncError("data attendances", error));
 
-        // Ad Metrics: limit(100)
-        unsubAdMetrics = onSnapshot(query(collection(db, "ad_metrics"), limit(100)), (snapshot) => {
+        // Ad Metrics: ordered newest first, limit(1000)
+        unsubAdMetrics = onSnapshot(query(collection(db, "ad_metrics"), orderBy("date", "desc"), limit(1000)), (snapshot) => {
           const loaded = snapshot.docs.map(d => d.data() as AdMetric);
           loaded.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
           setAdMetrics(loaded);
         }, (error) => handleSyncError("data ad_metrics", error));
 
-        // Content Productions: limit(100)
-        unsubContentProductions = onSnapshot(query(collection(db, "content_productions"), limit(100)), (snapshot) => {
+        // Content Productions: ordered newest first, limit(500)
+        unsubContentProductions = onSnapshot(query(collection(db, "content_productions"), orderBy("targetDate", "desc"), limit(500)), (snapshot) => {
           const loaded = snapshot.docs.map(d => d.data() as ContentProduction);
           loaded.sort((a, b) => new Date(b.targetDate).getTime() - new Date(a.targetDate).getTime());
           setContentProductions(loaded);
         }, (error) => handleSyncError("data content_productions", error));
 
-        // KPRs: limit(100)
-        unsubKPRs = onSnapshot(query(collection(db, "kpr_monitorings"), limit(100)), (snapshot) => {
+        // KPRs: ordered newest first, limit(500)
+        unsubKPRs = onSnapshot(query(collection(db, "kpr_monitorings"), orderBy("updatedAt", "desc"), limit(500)), (snapshot) => {
           const loaded = snapshot.docs.map(d => d.data() as KPRMonitoring);
           loaded.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
           setKprs(loaded);
