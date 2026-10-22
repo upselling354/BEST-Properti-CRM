@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance, AdMetric, AdKpiTargets, ContentProduction, ContentKpiTargets, KPRMonitoring } from "../types";
 import { initialLeads, initialActivities, initialProjects, initialTeamMembers } from "../dummyData";
-import { collection, doc, getDocs, getDoc, setDoc, deleteDoc, onSnapshot, query, where, limit } from "firebase/firestore";
+import { collection, doc, getDocs, getDoc, setDoc, deleteDoc, onSnapshot, query, where, limit, orderBy, getCountFromServer } from "firebase/firestore";
 import { db, auth } from "../firebase";
 import { 
   signInWithEmailAndPassword, 
@@ -1114,10 +1114,10 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // 2. Scoped Real-time Queries with Role-Filtering & Limits
       try {
-        // Leads: Scoped to assigned sales if role === "Sales"
+        // Leads: Real-time query ordered by newest first (desc) so current updates appear immediately
         const leadsQuery = currentUser.role === "Sales"
-          ? query(collection(db, "leads"), where("assignedSalesId", "==", currentUser.id), limit(250))
-          : query(collection(db, "leads"), limit(350));
+          ? query(collection(db, "leads"), where("assignedSalesId", "==", currentUser.id), orderBy("createdAt", "desc"), limit(500))
+          : query(collection(db, "leads"), orderBy("createdAt", "desc"), limit(2000));
 
         unsubLeads = onSnapshot(leadsQuery, (snapshot) => {
           const seen = new Set<string>();
@@ -1125,11 +1125,20 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           for (const d of snapshot.docs) {
             const l = d.data() as Lead;
             if (l && l.id && !seen.has(l.id)) {
+              // Normalize accidental time-only format e.g. T13:31:26.000Z to full ISO timestamp
+              if (l.createdAt && l.createdAt.startsWith("T") && l.id.startsWith("lead-178")) {
+                const ts = Number(l.id.replace("lead-", ""));
+                if (!isNaN(ts)) {
+                  l.createdAt = new Date(ts).toISOString();
+                }
+              }
               seen.add(l.id);
               loadedLeads.push(l);
             }
           }
           if (loadedLeads.length > 0) {
+            // Guarantee strictly descending chronological order
+            loadedLeads.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
             setLeads(loadedLeads);
           } else {
             setLeads(prev => prev.length > 0 ? prev : [...octoberSeedLeads, ...initialLeads]);
