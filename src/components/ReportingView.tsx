@@ -421,18 +421,18 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       });
     }
 
-    // 2. Filter by date range (Weekly or Monthly)
+    // 2. Filter by date range (Weekly, Monthly, Custom, or All)
     const now = new Date();
 
-    const periodLeads = baseLeads.filter(lead => {
-      if (!lead.createdAt) return true;
-      const leadDate = parseLeadCalendarDate(lead.createdAt);
-      if (!leadDate) return true;
+    const isDateInFilterPeriod = (dateInput: string | Date | null | undefined): boolean => {
+      if (!dateInput || dateInput === "-") return false;
+      const d = typeof dateInput === "string" ? parseLeadCalendarDate(dateInput) : dateInput;
+      if (!d) return false;
 
       if (lqPeriodType === "monthly") {
         if (!lqSelectedMonth) return true;
         const [year, month] = lqSelectedMonth.split("-").map(Number);
-        return leadDate.getFullYear() === year && (leadDate.getMonth() + 1) === month;
+        return d.getFullYear() === year && (d.getMonth() + 1) === month;
       }
 
       if (lqPeriodType === "weekly") {
@@ -455,28 +455,59 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           weekEnd.setDate(weekEnd.getDate() - 21);
         }
 
-        return leadDate >= weekStart && leadDate <= weekEnd;
+        return d >= weekStart && d <= weekEnd;
       }
 
       if (lqPeriodType === "custom") {
         if (lqStartDate && lqEndDate) {
           const start = new Date(`${lqStartDate}T00:00:00`);
           const end = new Date(`${lqEndDate}T23:59:59.999`);
-          return leadDate >= start && leadDate <= end;
+          return d >= start && d <= end;
         } else if (lqStartDate) {
           const start = new Date(`${lqStartDate}T00:00:00`);
-          return leadDate >= start;
+          return d >= start;
         } else if (lqEndDate) {
           const end = new Date(`${lqEndDate}T23:59:59.999`);
-          return leadDate <= end;
+          return d <= end;
         }
         return true;
       }
 
       return true; // "all"
+    };
+
+    const periodLeads = baseLeads.filter(lead => {
+      if (!lead.createdAt) return true;
+      return isDateInFilterPeriod(lead.createdAt);
     });
 
     const totalCount = periodLeads.length;
+
+    // Comprehensive survey identification across both period leads and cross-period leads
+    const surveyLeadsMap = new Map<string, Lead>();
+
+    // A. Prospek yang masuk di periode ini dan mencapai status survei atau tanggal surveinya tercatat
+    periodLeads.forEach(l => {
+      const isSurveyStage = l.status === "Survey" || l.status === "Survei" || (l.status && (l.status.toLowerCase().includes("survei") || l.status.toLowerCase().includes("survey")));
+      const sDate = getSurveyDate(l);
+      if (isSurveyStage || (sDate !== "-" && isDateInFilterPeriod(sDate))) {
+        surveyLeadsMap.set(l.id, l);
+      }
+    });
+
+    // B. Prospek Cross-Period: Prospek masuk di bulan/periode sebelumnya, tapi fisik survei dilaksanakan di periode ini
+    baseLeads.forEach(l => {
+      const sDate = getSurveyDate(l);
+      if (sDate !== "-" && isDateInFilterPeriod(sDate)) {
+        if (hasEverReachedSurvey(l) || (l.status && (l.status.toLowerCase().includes("survei") || l.status.toLowerCase().includes("survey")))) {
+          surveyLeadsMap.set(l.id, l);
+        }
+      }
+    });
+
+    const allSurveyLeadsInPeriod = Array.from(surveyLeadsMap.values());
+    const surveyPeriodInflowCount = allSurveyLeadsInPeriod.filter(l => isDateInFilterPeriod(l.createdAt)).length;
+    const surveyCrossPeriodCount = allSurveyLeadsInPeriod.filter(l => !isDateInFilterPeriod(l.createdAt)).length;
 
     // Status categories
     const categories = [
@@ -491,12 +522,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     ];
 
     const breakdown = categories.map(cat => {
-      const items = periodLeads.filter(l => {
-        if (cat.key === "Survey") {
-          return l.status === "Survey" || l.status === "Survei" || (l.status && l.status.toLowerCase().includes("survei")) || (l.status && l.status.toLowerCase().includes("survey"));
-        }
-        return l.status === cat.key;
-      });
+      let items: Lead[] = [];
+      if (cat.key === "Survey") {
+        items = allSurveyLeadsInPeriod;
+      } else {
+        items = periodLeads.filter(l => l.status === cat.key);
+      }
       const count = items.length;
       const percentage = totalCount > 0 ? ((count / totalCount) * 100).toFixed(1) : "0.0";
       return {
@@ -533,12 +564,20 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         return ld && ld.getFullYear() === year && (ld.getMonth() + 1) === month;
       });
 
+      // Count surveys actually conducted in this specific month (including cross-period follow-ups)
+      const monthSurveys = baseLeads.filter(l => {
+        const sDate = getSurveyDate(l);
+        if (sDate === "-") return false;
+        const sd = parseLeadCalendarDate(sDate);
+        return sd && sd.getFullYear() === year && (sd.getMonth() + 1) === month && hasEverReachedSurvey(l);
+      }).length;
+
       monthlyTrends.push({
         periode: monthName,
         cold: mLeads.filter(l => l.status === "Cold Leads").length,
         warm: mLeads.filter(l => l.status === "Warm Leads").length,
         hot: mLeads.filter(l => l.status === "Hot Leads").length,
-        survei: mLeads.filter(l => l.status === "Survey" || l.status === "Survei" || (l.status && l.status.toLowerCase().includes("survei")) || (l.status && l.status.toLowerCase().includes("survey"))).length,
+        survei: monthSurveys > 0 ? monthSurveys : mLeads.filter(l => l.status === "Survey" || l.status === "Survei" || (l.status && l.status.toLowerCase().includes("survei")) || (l.status && l.status.toLowerCase().includes("survey"))).length,
         closing: mLeads.filter(l => l.status === "Closing").length,
         total: mLeads.length
       });
@@ -562,12 +601,20 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         return ld && ld >= wMonday && ld <= wSunday;
       });
 
+      // Count surveys actually conducted in this specific week
+      const weekSurveys = baseLeads.filter(l => {
+        const sDate = getSurveyDate(l);
+        if (sDate === "-") return false;
+        const sd = parseLeadCalendarDate(sDate);
+        return sd && sd >= wMonday && sd <= wSunday && hasEverReachedSurvey(l);
+      }).length;
+
       weeklyTrends.push({
         periode: label,
         cold: wLeads.filter(l => l.status === "Cold Leads").length,
         warm: wLeads.filter(l => l.status === "Warm Leads").length,
         hot: wLeads.filter(l => l.status === "Hot Leads").length,
-        survei: wLeads.filter(l => l.status === "Survey" || l.status === "Survei" || (l.status && l.status.toLowerCase().includes("survei")) || (l.status && l.status.toLowerCase().includes("survey"))).length,
+        survei: weekSurveys > 0 ? weekSurveys : wLeads.filter(l => l.status === "Survey" || l.status === "Survei" || (l.status && l.status.toLowerCase().includes("survei")) || (l.status && l.status.toLowerCase().includes("survey"))).length,
         closing: wLeads.filter(l => l.status === "Closing").length,
         total: wLeads.length
       });
@@ -633,6 +680,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       hotPct,
       surveyPct,
       surveyCount,
+      surveyPeriodInflowCount,
+      surveyCrossPeriodCount,
+      allSurveyLeadsInPeriod,
       monthlyTrends,
       weeklyTrends,
       sourceBreakdown
@@ -823,6 +873,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       metaClicks: number;
       metaImpressions: number;
       salesLeads: Lead[];
+      actualSurveys?: Lead[];
     }> = {};
 
     const formatPeriodKey = (dateStr: string) => {
@@ -886,7 +937,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                 metaLeads: 0,
                 metaClicks: 0,
                 metaImpressions: 0,
-                salesLeads: []
+                salesLeads: [],
+                actualSurveys: []
               };
               cur.setDate(cur.getDate() + 1);
             }
@@ -911,7 +963,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           metaLeads: 0,
           metaClicks: 0,
           metaImpressions: 0,
-          salesLeads: []
+          salesLeads: [],
+          actualSurveys: []
         };
       }
       periodMap[key].metaSpend += (m.spend || 0);
@@ -938,10 +991,32 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           metaLeads: 0,
           metaClicks: 0,
           metaImpressions: 0,
-          salesLeads: []
+          salesLeads: [],
+          actualSurveys: []
         };
       }
       periodMap[key].salesLeads.push(l);
+    });
+
+    // 2b. Process actual survey visits on the date they physically occurred (including cross-period follow-up leads)
+    (filteredLeads || []).forEach(l => {
+      if (reconcileOnlyMeta && !isMetaAdsSource(l.sumberLeads)) {
+        return;
+      }
+      const sDate = getSurveyDate(l);
+      if (!sDate || sDate === "-") return;
+      if (reconcileStartDate && sDate < reconcileStartDate) return;
+      if (reconcileEndDate && sDate > reconcileEndDate) return;
+
+      const key = formatPeriodKey(sDate);
+      if (periodMap[key]) {
+        if (!periodMap[key].actualSurveys) {
+          periodMap[key].actualSurveys = [];
+        }
+        if (!periodMap[key].actualSurveys.some((existing: Lead) => existing.id === l.id)) {
+          periodMap[key].actualSurveys.push(l);
+        }
+      }
     });
 
     // 3. Transform to rows and calculate metrics
@@ -954,7 +1029,10 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       const metaCpl = row.metaLeads > 0 ? Math.round(row.metaSpend / row.metaLeads) : 0;
       const realCpl = salesCount > 0 ? Math.round(row.metaSpend / salesCount) : (row.metaSpend > 0 ? row.metaSpend : 0);
       const contactedCount = row.salesLeads.filter(l => l.status !== "Cold Leads" && l.status !== "Not Qualified (NQ)").length;
-      const surveyCount = row.salesLeads.filter(l => ["Survey", "Negosiasi", "Booking", "Closing"].includes(l.status)).length;
+      const cohortSurveys = row.salesLeads.filter(l => ["Survey", "Negosiasi", "Booking", "Closing"].includes(l.status)).length;
+      const actualSurveysCount = row.actualSurveys ? row.actualSurveys.length : 0;
+      // Prioritize actual physical surveys on this day if available, otherwise fallback to cohort surveys
+      const surveyCount = actualSurveysCount > 0 ? actualSurveysCount : cohortSurveys;
       const closingCount = row.salesLeads.filter(l => l.status === "Closing").length;
 
       return {
@@ -968,7 +1046,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         realCpl,
         contactedCount,
         surveyCount,
-        closingCount
+        closingCount,
+        actualSurveys: row.actualSurveys || []
       };
     });
 
@@ -2659,7 +2738,27 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
                                   {/* Hasil Lapangan Sales */}
                                   <td className="py-3 px-3.5 text-center text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                                    <div>{row.surveyCount} Survei</div>
+                                    {row.surveyCount > 0 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const list = (row.actualSurveys && row.actualSurveys.length > 0) ? row.actualSurveys : row.salesLeads.filter(l => ["Survey", "Negosiasi", "Booking", "Closing"].includes(l.status));
+                                          setDrillDownModal({
+                                            isOpen: true,
+                                            title: `Daftar Survei Lapangan: ${row.displayLabel}`,
+                                            subtitle: `Menampilkan ${list.length} konsumen yang melakukan survei fisik ke lokasi proyek pada tanggal ini`,
+                                            metricType: "survey",
+                                            leadsList: list
+                                          });
+                                        }}
+                                        className="hover:underline font-bold text-emerald-600 dark:text-emerald-400 cursor-pointer block mx-auto"
+                                        title="Klik untuk melihat rincian konsumen yang survei pada tanggal ini"
+                                      >
+                                        {row.surveyCount} Survei
+                                      </button>
+                                    ) : (
+                                      <div className="text-slate-400">0 Survei</div>
+                                    )}
                                     <div className="text-emerald-600 dark:text-emerald-400 font-bold">{row.closingCount} Closing</div>
                                   </td>
 
@@ -5099,7 +5198,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       setDrillDownModal({
                         isOpen: true,
                         title: `Daftar Leads Survei (${surveyData.percentage}%)`,
-                        subtitle: `Konsumen yang telah mencapai tahap survei lokasi di periode terfilter`,
+                        subtitle: `Konsumen yang telah mencapai tahap survei lokasi di periode terfilter (${leadQualityAnalysis.surveyPeriodInflowCount} prospek periode ini + ${leadQualityAnalysis.surveyCrossPeriodCount} follow-up periode lalu)`,
                         metricType: "survey",
                         leadsList: surveyData.items
                       });
@@ -5116,6 +5215,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1 font-mono">
                     {leadQualityAnalysis.surveyCount} <span className="text-xs font-normal text-slate-400">orang</span>
                   </div>
+                  {leadQualityAnalysis.surveyCrossPeriodCount > 0 && (
+                    <div className="text-[9px] text-amber-600 dark:text-amber-400 font-bold mt-0.5 flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                      <span>+{leadQualityAnalysis.surveyCrossPeriodCount} follow-up bulan lalu</span>
+                    </div>
+                  )}
                   <div className="text-[9.5px] text-emerald-500 mt-1 font-bold flex items-center justify-between">
                     <span>Klik Drill-down</span>
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
@@ -6977,12 +7082,36 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         const surveyDateStr = getSurveyDate(lead);
                         const contact = resolveContact(lead);
                         const sales = resolveSalesPic(lead);
+                        const createdDateStr = lead.createdAt ? lead.createdAt.split("T")[0] : "-";
+                        
+                        // Check if lead was created in a previous month but surveyed in a later month
+                        const isCrossPeriod = Boolean(
+                          createdDateStr !== "-" &&
+                          surveyDateStr !== "-" &&
+                          createdDateStr.slice(0, 7) !== surveyDateStr.slice(0, 7)
+                        );
 
                         return (
                           <tr key={`${lead.id || 'lead'}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
                             <td className="py-2.5 px-3 font-mono text-[10px] text-slate-400">
                               <span className="block font-bold text-slate-700 dark:text-slate-300">{lead.id}</span>
-                              <span>{lead.createdAt ? lead.createdAt.split("T")[0] : "-"}</span>
+                              <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                <span>{createdDateStr}</span>
+                                {drillDownModal.metricType === "survey" && (
+                                  isCrossPeriod ? (
+                                    <span 
+                                      className="inline-block px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+                                      title="Prospek masuk di bulan sebelumnya, baru berkunjung survei di periode ini"
+                                    >
+                                      Follow-up Lalu
+                                    </span>
+                                  ) : (
+                                    <span className="inline-block px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                                      Bulan Ini
+                                    </span>
+                                  )
+                                )}
+                              </div>
                             </td>
                             <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-slate-100">
                               {lead.nama}
@@ -7045,7 +7174,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               </span>
                             </td>
                             <td className="py-2.5 px-3 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                              {surveyDateStr}
+                              <span className="block">{surveyDateStr}</span>
+                              {isCrossPeriod && (
+                                <span className="text-[8.5px] text-amber-600 dark:text-amber-400 block font-normal">
+                                  (Kunjungan Riil)
+                                </span>
+                              )}
                             </td>
                           </tr>
                         );
