@@ -26,7 +26,7 @@ import { useCRM } from "../context/CRMContext";
 import { Lead, LeadStatus } from "../types";
 
 export const KanbanPipelineView: React.FC = () => {
-  const { leads, updateLead, currentFilterProject, teamMembers, addFollowUp, currentUser } = useCRM();
+  const { leads, updateLead, currentFilterProject, teamMembers, activeTeamMembers, addFollowUp, currentUser } = useCRM();
 
   // Quick 1-Tap Stepper (Naikkan Tahap FU 1-14 dalam 1 detik)
   const handleQuickStepUp = (lead: Lead, e?: React.MouseEvent) => {
@@ -294,7 +294,7 @@ export const KanbanPipelineView: React.FC = () => {
                 className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500/25 text-slate-700 dark:text-slate-300 cursor-pointer font-medium"
               >
                 <option value="All">Semua Sales Agen</option>
-                {teamMembers.map((member) => (
+                {activeTeamMembers.map((member) => (
                   <option key={member.id} value={member.id}>
                     👤 {member.name}
                   </option>

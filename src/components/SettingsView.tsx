@@ -60,6 +60,7 @@ export const SettingsView: React.FC = () => {
   const { 
     currentUser, 
     teamMembers, 
+    activeTeamMembers,
     leads, 
     projects,
     activities,
@@ -897,7 +898,7 @@ export const SettingsView: React.FC = () => {
             }`}
           >
             <Users className="w-4 h-4 text-indigo-600" />
-            <span>Anggota Tim ({teamMembers.length})</span>
+            <span>Anggota Tim ({activeTeamMembers.length})</span>
           </button>
           <button
             type="button"
@@ -929,7 +930,7 @@ export const SettingsView: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Daftar Akun Pengguna Aktif</h3>
-                  <p className="text-[10px] text-slate-400">Total registrasi terenkripsi di spreadsheet terintegrasi</p>
+                  <p className="text-[10px] text-slate-400">Total {activeTeamMembers.length} registrasi personil aktif terintegrasi di sistem</p>
                 </div>
               </div>
 
@@ -946,7 +947,7 @@ export const SettingsView: React.FC = () => {
 
             {/* Team Grid cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {teamMembers.map((member) => (
+              {activeTeamMembers.map((member) => (
                 <div 
                   key={member.id}
                   className="bg-slate-50 dark:bg-slate-950/50 rounded-2xl border border-slate-200/70 dark:border-slate-805/40 p-4 relative group hover:border-blue-500/40 hover:shadow-md transition-all duration-200 flex flex-col justify-between"

@@ -550,11 +550,12 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
               >
                 <option value="ALL" className="bg-slate-900 text-white">Semua Tim Sales</option>
                 {Array.from(
-                  new Set([
-                    ...teamMembers.map((t) => t.name).filter(Boolean),
-                    ...leads.map((l) => l.assignedSalesName).filter(Boolean),
-                    ...leads.map((l) => l.inputtedBySalesName).filter(Boolean),
-                  ])
+                  new Set(
+                    teamMembers
+                      .filter(t => !t.isDeleted && (t.status || "active") === "active")
+                      .map((t) => t.name)
+                      .filter(Boolean)
+                  )
                 ).map((name) => (
                   <option key={name} value={name} className="bg-slate-900 text-white">
                     {name}

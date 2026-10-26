@@ -552,7 +552,7 @@ export const ChatCrmView: React.FC = () => {
         targetLeadId = `lead-${Date.now()}`;
         const defaultProj = projects[0]?.name || "Arcadia Townhouse";
         const defaultUnit = (projects[0]?.typeUnits && projects[0].typeUnits[0]) || "Tipe 45 (Amaris)";
-        const activeSales = teamMembers.filter(m => (m.role === "Sales" || m.role === "CS") && (m as any).status !== "inactive");
+        const activeSales = teamMembers.filter(m => (m.role === "Sales" || m.role === "CS") && !m.isDeleted && (m.status || "active") === "active" && !["user-1", "user-2", "user-3"].includes(m.id));
         const chosenSales = activeSales.length > 0 ? activeSales[Math.floor(Math.random() * activeSales.length)] : null;
 
         await addLead({
@@ -639,7 +639,7 @@ export const ChatCrmView: React.FC = () => {
     try {
       const defaultProj = projects[0]?.name || "Arcadia Townhouse";
       const defaultUnit = (projects[0]?.typeUnits && projects[0].typeUnits[0]) || "Tipe 45 (Amaris)";
-      const activeSales = teamMembers.filter(m => (m.role === "Sales" || m.role === "CS") && m.status !== "inactive");
+      const activeSales = teamMembers.filter(m => (m.role === "Sales" || m.role === "CS") && !m.isDeleted && (m.status || "active") === "active" && !["user-1", "user-2", "user-3"].includes(m.id));
       const chosenSales = activeSales.length > 0 ? activeSales[0] : null;
 
       await addLead({

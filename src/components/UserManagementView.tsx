@@ -378,19 +378,21 @@ export const UserManagementView: React.FC = () => {
   };
 
   // Calculate statistics counts
-  const totalCount = teamMembers.filter(m => !m.isDeleted).length;
-  const activeCount = teamMembers.filter(m => !m.isDeleted && (m.status || "active") === "active").length;
-  const inactiveCount = teamMembers.filter(m => !m.isDeleted && m.status === "inactive").length;
-  const deletedCount = teamMembers.filter(m => m.isDeleted).length;
+  const isRealUser = (m: TeamMember) => !["user-1", "user-2", "user-3"].includes(m.id);
+  const totalCount = teamMembers.filter(m => isRealUser(m) && !m.isDeleted).length;
+  const activeCount = teamMembers.filter(m => isRealUser(m) && !m.isDeleted && (m.status || "active") === "active").length;
+  const inactiveCount = teamMembers.filter(m => isRealUser(m) && !m.isDeleted && m.status === "inactive").length;
+  const deletedCount = teamMembers.filter(m => isRealUser(m) && m.isDeleted).length;
 
   const roleCounts = teamMembers.reduce((acc, m) => {
-    if (m.isDeleted) return acc;
+    if (!isRealUser(m) || m.isDeleted) return acc;
     acc[m.role] = (acc[m.role] || 0) + 1;
     return acc;
   }, {} as Record<string, number>);
 
   // Filtration logic
   const filteredUsers = teamMembers.filter(u => {
+    if (!isRealUser(u)) return false;
     // Soft Delete filter
     if (statusFilter === "SoftDeleted") {
       if (!u.isDeleted) return false;

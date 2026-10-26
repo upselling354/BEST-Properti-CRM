@@ -33,6 +33,7 @@ export const ActivityMonitoringView: React.FC = () => {
     addActivity, 
     currentUser, 
     teamMembers, 
+    activeTeamMembers,
     userActivityLogs, 
     leads,
     dailyTargets,
@@ -511,8 +512,8 @@ export const ActivityMonitoringView: React.FC = () => {
 
   // CALCULATION 3: TOP 3 Sales Leaderboard (monthly closing competition team)
   const topSalesLeaderboard = useMemo(() => {
-    return teamMembers
-      .filter((m) => !m.isDeleted && (m.role === "Sales" || m.role === "Marketing" || m.role === "Manager"))
+    return activeTeamMembers
+      .filter((m) => (m.role === "Sales" || m.role === "Marketing" || m.role === "Manager"))
       .map((member) => {
         const salesLeads = leads.filter((l) => l.assignedSalesId === member.id);
         const closings = salesLeads.filter((l) => l.status === "Closing").length;
@@ -530,7 +531,7 @@ export const ActivityMonitoringView: React.FC = () => {
       })
       .sort((a, b) => b.closings - a.closings || b.bookings - a.bookings)
       .slice(0, 3);
-  }, [teamMembers, leads]);
+  }, [activeTeamMembers, leads]);
 
   // CALCULATION 4: Filter follow up logs specifically to monitor rajin vs malas activity harian
   const followUpActivityLogs = useMemo(() => {
@@ -555,9 +556,9 @@ export const ActivityMonitoringView: React.FC = () => {
   const salesActivityRatings = useMemo(() => {
     const ratingMap: Record<string, { count: number, lastActive: string }> = {};
     
-    // Default initial for all sales
-    teamMembers.forEach(m => {
-      if (m.role === "Sales" && !m.isDeleted) {
+    // Default initial for all active sales
+    activeTeamMembers.forEach(m => {
+      if (m.role === "Sales") {
         ratingMap[m.name] = { count: 0, lastActive: "Belum follow-up hari ini" };
       }
     });
@@ -578,7 +579,7 @@ export const ActivityMonitoringView: React.FC = () => {
       lastActive: stat.lastActive,
       rating: stat.count >= 8 ? "LUAR BIASA RAJIN ✨🔥" : stat.count >= 4 ? "SANGAT AKTIF 👍" : stat.count >= 1 ? "STANDAR AKTIF 👤" : "PASIF/BELUM AKTIF HARI INI ⏳"
     })).sort((a, b) => b.count - a.count);
-  }, [followUpActivityLogs, teamMembers]);
+  }, [followUpActivityLogs, activeTeamMembers]);
 
   // Dynamic current month formatting for header badge
   const currentMonthYearFormatted = useMemo(() => {
@@ -801,7 +802,7 @@ export const ActivityMonitoringView: React.FC = () => {
                   onChange={(e) => setSelectedSales(e.target.value)}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-700 dark:text-slate-300 font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
                 >
-                  {teamMembers.map(t => (
+                  {activeTeamMembers.map(t => (
                     <option key={t.id} value={t.id}>{t.name} ({t.role})</option>
                   ))}
                 </select>
@@ -1528,7 +1529,7 @@ export const ActivityMonitoringView: React.FC = () => {
                   className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-700 dark:text-slate-300 font-bold focus:outline-none focus:ring-1 focus:ring-blue-500"
                 >
                   <option value="All">Semua Sales</option>
-                  {teamMembers.map(t => (
+                  {activeTeamMembers.map(t => (
                     <option key={t.id} value={t.id}>{t.name}</option>
                   ))}
                 </select>

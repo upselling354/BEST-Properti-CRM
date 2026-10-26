@@ -54,6 +54,7 @@ export const ContentProductionView: React.FC = () => {
     deleteContentProduction, 
     updateContentKpiTargets,
     teamMembers,
+    activeTeamMembers,
     currentUser
   } = useCRM();
 
@@ -1355,7 +1356,7 @@ export const ContentProductionView: React.FC = () => {
               className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer disabled:opacity-50"
             >
               <option value="All">Semua Kreator</option>
-              {teamMembers.map(m => (
+              {activeTeamMembers.map(m => (
                 <option key={m.id} value={m.id}>{m.name} ({m.role})</option>
               ))}
             </select>
@@ -1770,7 +1771,7 @@ export const ContentProductionView: React.FC = () => {
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                 >
                   <option value="">-- Pilih Konten Kreator --</option>
-                  {teamMembers.map(m => (
+                  {activeTeamMembers.map(m => (
                     <option key={m.id} value={m.id}>{m.name} ({m.role})</option>
                   ))}
                 </select>
@@ -2031,7 +2032,7 @@ export const ContentProductionView: React.FC = () => {
                   className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                 >
                   <option value="">-- Pilih Konten Kreator --</option>
-                  {teamMembers.map(m => (
+                  {activeTeamMembers.map(m => (
                     <option key={m.id} value={m.id}>{m.name} ({m.role})</option>
                   ))}
                 </select>

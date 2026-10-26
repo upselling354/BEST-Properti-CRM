@@ -53,8 +53,8 @@ export const AttendanceView: React.FC = () => {
     : realMasterAttendances;
 
   const teamMembers = !isManagement
-    ? masterTeamMembers.filter(t => t.id === currentUser?.id)
-    : masterTeamMembers;
+    ? masterTeamMembers.filter(t => t.id === currentUser?.id && !t.isDeleted && (t.status || "active") === "active")
+    : masterTeamMembers.filter(t => !t.isDeleted && (t.status || "active") === "active" && !["user-1", "user-2", "user-3"].includes(t.id));
 
   // --- Real-time Local Date and Clock state ---
   const [liveTime, setLiveTime] = useState<string>("");

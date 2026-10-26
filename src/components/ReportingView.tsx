@@ -184,9 +184,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     ? masterLeads.filter(l => l.assignedSalesId === currentUser.id)
     : masterLeads;
 
-  const teamMembers = currentUser?.role === "Sales"
-    ? masterTeamMembers.filter(t => t.id === currentUser.id)
-    : masterTeamMembers;
+  const teamMembers = useMemo(() => {
+    const list = masterTeamMembers.filter(t => !t.isDeleted && (t.status || "active") === "active" && !["user-1", "user-2", "user-3"].includes(t.id));
+    return currentUser?.role === "Sales"
+      ? list.filter(t => t.id === currentUser.id)
+      : list;
+  }, [masterTeamMembers, currentUser]);
 
   const activities = (currentUser?.role === "Sales"
     ? masterActivities.filter(a => a.salesId === currentUser.id)
@@ -5428,11 +5431,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   >
                     <option value="All" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Semua Sales</option>
                     {Array.from(
-                      new Set([
-                        ...teamMembers.map((t) => t.name || (t as any).nama).filter(Boolean),
-                        ...leads.map((l) => l.assignedSalesName).filter(Boolean),
-                        ...leads.map((l) => l.inputtedBySalesName).filter(Boolean)
-                      ])
+                      new Set(teamMembers.map((t) => t.name || (t as any).nama).filter(Boolean))
                     ).sort().map((salesName) => (
                       <option key={salesName} value={salesName} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">
                         {salesName}

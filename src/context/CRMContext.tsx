@@ -42,6 +42,7 @@ interface CRMContextType {
   activities: DailyActivity[];
   projects: PropertyProject[];
   teamMembers: TeamMember[];
+  activeTeamMembers: TeamMember[];
   currentUser: TeamMember | null;
   currentFilterProject: string;
   isDarkMode: boolean;
@@ -666,7 +667,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(() => {
-    const saved = localStorage.getItem("best_crm_team_members");
+    const saved = typeof window !== "undefined" ? localStorage.getItem("best_crm_team_members") : null;
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
@@ -674,19 +675,18 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const seen = new Set<string>();
           const deduped: TeamMember[] = [];
           for (const m of parsed) {
-            if (m && m.id && !seen.has(m.id)) {
+            if (m && m.id && !seen.has(m.id) && !m.isDeleted && m.status !== "inactive") {
+              // Exclude legacy dummy / deleted test accounts
+              if (m.id === "user-1" || m.id === "user-2" || m.id === "user-3") continue;
+              if (m.id === "member-1792474582048" || m.id === "member-1792474654147" || m.id === "member-1792685150823") continue;
+              if (m.id === "member-1782211741579" || m.id === "member-1782234755954" || m.id === "member-1782957111570" || m.id === "member-1782960967208") continue;
               seen.add(m.id);
               deduped.push(m);
             }
           }
-          // Merge with initialTeamMembers so newly registered personnel are always included
-          for (const m of initialTeamMembers) {
-            if (m && m.id && !seen.has(m.id)) {
-              seen.add(m.id);
-              deduped.push(m);
-            }
+          if (deduped.length > 0) {
+            return deduped;
           }
-          return deduped;
         }
       } catch (e) {
         console.error("Error parsing saved team members:", e);
@@ -694,6 +694,21 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     return initialTeamMembers;
   });
+
+  const activeTeamMembers = React.useMemo(() => {
+    const seenNames = new Set<string>();
+    return teamMembers.filter((m) => {
+      if (!m || m.isDeleted || (m.status && m.status === "inactive")) return false;
+      if (m.id === "user-1" || m.id === "user-2" || m.id === "user-3") return false;
+      if (m.id === "member-1792474582048" || m.id === "member-1792474654147" || m.id === "member-1792685150823") return false;
+      if (m.id === "member-1782211741579" || m.id === "member-1782234755954" || m.id === "member-1782957111570" || m.id === "member-1782960967208") return false;
+      const key = (m.name || "").trim().toLowerCase();
+      if (!key) return false;
+      if (seenNames.has(key)) return false;
+      seenNames.add(key);
+      return true;
+    });
+  }, [teamMembers]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -2961,6 +2976,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         activities,
         projects,
         teamMembers,
+        activeTeamMembers,
         currentUser,
         currentFilterProject,
         isDarkMode,

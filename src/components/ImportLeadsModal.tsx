@@ -379,7 +379,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
         const activeManager = teamMembers.find(m => (m.role === "Manager" || m.role === "Admin") && !m.isDeleted && (m.status || "active") === "active");
         if (activeManager) return activeManager.id;
         const anyActive = teamMembers.find(m => !m.isDeleted && (m.status || "active") === "active");
-        return anyActive ? anyActive.id : (teamMembers[0]?.id || "user-1");
+        return anyActive ? anyActive.id : (teamMembers[0]?.id || "member-1782082458776");
       };
 
       const assignedSalesIdByRole = (currentUser?.role === "Sales")

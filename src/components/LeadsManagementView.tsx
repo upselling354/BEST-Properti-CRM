@@ -74,6 +74,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     deleteLead, 
     projects, 
     teamMembers, 
+    activeTeamMembers,
     addFollowUp,
     currentUser,
     currentFilterProject,
@@ -376,7 +377,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       const activeManager = teamMembers.find(m => (m.role === "Manager" || m.role === "Admin") && !m.isDeleted && (m.status || "active") === "active");
       if (activeManager) return activeManager.id;
       const anyActive = teamMembers.find(m => !m.isDeleted && (m.status || "active") === "active");
-      return anyActive ? anyActive.id : (teamMembers[0]?.id || "user-1");
+      return anyActive ? anyActive.id : (teamMembers[0]?.id || "member-1782082458776");
     };
 
     const finalAssignedSalesId = currentUser?.role === "Sales"
@@ -802,7 +803,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer animate-none"
               >
                 <option value="All">Semua Sales</option>
-                {teamMembers.map((member) => (
+                {activeTeamMembers.map((member) => (
                   <option key={member.id} value={member.id}>
                     {member.name}
                   </option>
@@ -1991,7 +1992,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                           className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
                         >
                           <option value="">-- Tugaskan ke Sales --</option>
-                          {teamMembers.filter(t=>t.role === 'Sales' || t.role === 'Manager').map(t => (
+                          {activeTeamMembers.filter(t=>t.role === 'Sales' || t.role === 'Manager').map(t => (
                             <option key={t.id} value={t.id}>{t.name} ({t.role})</option>
                           ))}
                         </select>
@@ -2155,7 +2156,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     onChange={(e) => setLeadToEdit(prev => prev ? ({ ...prev, assignedSalesId: e.target.value }) : null)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs focus:outline-none"
                   >
-                    {teamMembers.filter(t=>t.role === 'Sales' || t.role === 'Manager').map(t => (
+                    {activeTeamMembers.filter(t=>t.role === 'Sales' || t.role === 'Manager').map(t => (
                       <option key={t.id} value={t.id}>{t.name} ({t.role})</option>
                     ))}
                   </select>
@@ -2381,7 +2382,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 className="bg-slate-950 text-xs text-white border border-slate-800 rounded p-1 font-semibold cursor-pointer max-w-[130px] focus:outline-none"
               >
                 <option value="" disabled>-- Assign Sales --</option>
-                {teamMembers.filter(t => t.role === "Sales" || t.role === "Manager").map(t => (
+                {activeTeamMembers.filter(t => t.role === "Sales" || t.role === "Manager").map(t => (
                   <option key={t.id} value={t.id}>{t.name}</option>
                 ))}
               </select>
@@ -2526,7 +2527,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         }
         startDate={startDate}
         endDate={endDate}
-        teamMembers={teamMembers}
+        teamMembers={activeTeamMembers}
         projects={projects}
         activeFilterSummary={{
           status: statusFilter,
