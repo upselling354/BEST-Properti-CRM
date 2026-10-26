@@ -88,10 +88,11 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   const [statusFilter, setStatusFilter] = useState("All");
   const [sourceFilter, setSourceFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
+  const [paymentFilter, setPaymentFilter] = useState("All");
   const [salesFilter, setSalesFilter] = useState("All");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [sortBy, setSortBy] = useState<"createdAt-desc" | "createdAt-asc" | "nama-asc" | "nama-desc" | "status-asc">("createdAt-desc");
+  const [sortBy, setSortBy] = useState<"createdAt-desc" | "createdAt-asc" | "nama-asc" | "nama-desc" | "status-asc" | "pembayaran-asc" | "pembayaran-desc">("createdAt-desc");
   const [showExportDropdown, setShowExportDropdown] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showPrintReportModal, setShowPrintReportModal] = useState(false);
@@ -313,6 +314,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       const matchesStatus = statusFilter === "All" || lead.status === statusFilter;
       const matchesSource = sourceFilter === "All" || lead.sumberLeads === sourceFilter;
       const matchesCategory = categoryFilter === "All" || lead.kategoriLeads === categoryFilter;
+      const matchesPayment = paymentFilter === "All" || lead.pembayaran === paymentFilter;
       const matchesSales = currentUser?.role === "Sales"
         ? true
         : (salesFilter === "All" || lead.assignedSalesId === salesFilter);
@@ -328,7 +330,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         return true;
       })();
 
-      return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesSales && matchesDateRange;
+      return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesPayment && matchesSales && matchesDateRange;
     }).sort((a, b) => {
       if (sortBy === "createdAt-desc") {
         const dateA = a.createdAt || "";
@@ -349,9 +351,15 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       if (sortBy === "status-asc") {
         return (a.status || "").localeCompare(b.status || "");
       }
+      if (sortBy === "pembayaran-asc") {
+        return (a.pembayaran || "").localeCompare(b.pembayaran || "");
+      }
+      if (sortBy === "pembayaran-desc") {
+        return (b.pembayaran || "").localeCompare(a.pembayaran || "");
+      }
       return 0;
     });
-  }, [leads, currentUser, searchTerm, currentFilterProject, statusFilter, sourceFilter, categoryFilter, salesFilter, startDate, endDate, sortBy]);
+  }, [leads, currentUser, searchTerm, currentFilterProject, statusFilter, sourceFilter, categoryFilter, paymentFilter, salesFilter, startDate, endDate, sortBy]);
 
   // Handlers for Add modal
   const handleCreateLeadSubmit = (e: React.FormEvent) => {
@@ -766,6 +774,23 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
             </select>
           </div>
 
+          {/* Payment Method filter */}
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
+            <CreditCard className="w-3 h-3 text-orange-500 shrink-0" />
+            <span>Bayar:</span>
+            <select
+              value={paymentFilter}
+              onChange={(e) => setPaymentFilter(e.target.value)}
+              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
+              title="Filter Berdasarkan Metode Pembayaran"
+            >
+              <option value="All">Semua Skema</option>
+              <option value="KPR">KPR Bank</option>
+              <option value="Cash Bertahap">Cash Bertahap</option>
+              <option value="Cash Keras">Cash Keras</option>
+            </select>
+          </div>
+
           {/* Sales filter */}
           {currentUser?.role !== "Sales" && (
             <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
@@ -831,6 +856,8 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               <option value="nama-asc">Nama (A-Z)</option>
               <option value="nama-desc">Nama (Z-A)</option>
               <option value="status-asc">Status (A-Z)</option>
+              <option value="pembayaran-asc">Metode Bayar (KPR - Cash)</option>
+              <option value="pembayaran-desc">Metode Bayar (Cash - KPR)</option>
             </select>
           </div>
         </div>
@@ -2505,6 +2532,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
           status: statusFilter,
           source: sourceFilter,
           category: categoryFilter,
+          paymentScheme: paymentFilter,
         }}
       />
 
