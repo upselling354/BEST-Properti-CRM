@@ -44,7 +44,8 @@ import {
   Info,
   MessageCircle,
   ExternalLink,
-  Phone
+  Phone,
+  SlidersHorizontal
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Lead, TeamMember, DailyActivity, PropertyProject } from "../types";
@@ -274,6 +275,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [lqSelectedProject, setLqSelectedProject] = useState<string>("All");
   const [lqSelectedSales, setLqSelectedSales] = useState<string>("All");
   const [lqSelectedSource, setLqSelectedSource] = useState<string>("All");
+  const [lqSelectedCategory, setLqSelectedCategory] = useState<string>("All");
 
   const toggleCampaignOverride = (campaignName: string) => {
     setCampaignOverrides(prev => {
@@ -414,10 +416,37 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       baseLeads = baseLeads.filter(l => isSalesMatched(l, lqSelectedSales, teamMembers));
     }
 
+    if (lqSelectedCategory !== "All") {
+      baseLeads = baseLeads.filter(l => {
+        const cat = (l.kategoriLeads || "").trim().toLowerCase();
+        const target = lqSelectedCategory.trim().toLowerCase();
+        const normCat = cat.replace(/[\s-_]+/g, "");
+        const normTarget = target.replace(/[\s-_]+/g, "");
+        if (cat === target || normCat === normTarget) return true;
+
+        // Smart fallback: if filtering by Walk-In, also match if sumber is walk-in
+        if (normTarget === "walkin") {
+          const src = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "").trim().toLowerCase();
+          if (src.replace(/[\s-_]+/g, "") === "walkin") return true;
+        }
+        return false;
+      });
+    }
+
     if (lqSelectedSource !== "All") {
       baseLeads = baseLeads.filter(l => {
-        const src = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "Lain-lain").trim();
-        return src.toLowerCase() === lqSelectedSource.toLowerCase();
+        const src = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "Lain-lain").trim().toLowerCase();
+        const target = lqSelectedSource.trim().toLowerCase();
+        const normSrc = src.replace(/[\s-_]+/g, "");
+        const normTarget = target.replace(/[\s-_]+/g, "");
+        if (src === target || normSrc === normTarget) return true;
+
+        // Smart cross-match: if user selected "Walk In" / "Walk-In" from source dropdown, also include leads with Walk-In category
+        if (normTarget === "walkin") {
+          const cat = (l.kategoriLeads || "").trim().toLowerCase().replace(/[\s-_]+/g, "");
+          if (cat === "walkin") return true;
+        }
+        return false;
       });
     }
 
@@ -687,7 +716,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       weeklyTrends,
       sourceBreakdown
     };
-  }, [leads, currentFilterProject, lqPeriodType, lqSelectedMonth, lqSelectedWeek, lqStartDate, lqEndDate, lqSelectedProject, lqSelectedSales, lqSelectedSource, teamMembers]);
+  }, [leads, currentFilterProject, lqPeriodType, lqSelectedMonth, lqSelectedWeek, lqStartDate, lqEndDate, lqSelectedProject, lqSelectedSales, lqSelectedSource, lqSelectedCategory, teamMembers]);
 
   // Unique list of Lead Sources across entire dataset for filter dropdown
   const allAvailableSources = useMemo(() => {
@@ -4989,20 +5018,42 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     ))}
                   </select>
 
+                  {/* Kategori Leads Selector */}
+                  <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-xl shadow-2xs">
+                    <Layers className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                    <span className="text-[10px] text-slate-400 font-semibold">Kat:</span>
+                    <select
+                      value={lqSelectedCategory}
+                      onChange={(e) => setLqSelectedCategory(e.target.value)}
+                      className="text-xs font-bold text-slate-900 dark:text-slate-100 bg-transparent focus:outline-none cursor-pointer"
+                      title="Filter Berdasarkan Kategori Leads (Database Baru, Database Lama, Walk-In, Event)"
+                    >
+                      <option value="All" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Semua Kategori</option>
+                      <option value="Database Baru" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Database Baru</option>
+                      <option value="Database Lama" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Database Lama</option>
+                      <option value="Walk-In" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Walk-In</option>
+                      <option value="Event" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Event</option>
+                    </select>
+                  </div>
+
                   {/* Sumber Leads Selector */}
-                  <select
-                    value={lqSelectedSource}
-                    onChange={(e) => setLqSelectedSource(e.target.value)}
-                    className="px-3 py-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-slate-100 shadow-2xs focus:ring-2 focus:ring-blue-500 cursor-pointer min-w-[140px]"
-                    title="Filter Berdasarkan Sumber / Saluran Leads"
-                  >
-                    <option value="All" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Semua Sumber Leads</option>
-                    {allAvailableSources.map((sourceName) => (
-                      <option key={sourceName} value={sourceName} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">
-                        {sourceName}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 px-2.5 py-1 rounded-xl shadow-2xs">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                    <span className="text-[10px] text-slate-400 font-semibold">Sumber:</span>
+                    <select
+                      value={lqSelectedSource}
+                      onChange={(e) => setLqSelectedSource(e.target.value)}
+                      className="text-xs font-bold text-slate-900 dark:text-slate-100 bg-transparent focus:outline-none cursor-pointer max-w-[160px] truncate"
+                      title="Filter Berdasarkan Sumber / Saluran Leads"
+                    >
+                      <option value="All" className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">Semua Sumber Leads</option>
+                      {allAvailableSources.map((sourceName) => (
+                        <option key={sourceName} value={sourceName} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-medium">
+                          {sourceName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
                   {/* Export CSV Button */}
                   <button
@@ -5014,6 +5065,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         "Persentase (%)": `${b.percentage}%`,
                         "Filter Proyek": lqSelectedProject,
                         "Filter Sales": lqSelectedSales,
+                        "Filter Kategori Leads": lqSelectedCategory,
                         "Filter Sumber Leads": lqSelectedSource,
                         "Keterangan Filter": lqPeriodType === "monthly" 
                           ? `Bulan ${lqSelectedMonth}` 
@@ -7236,7 +7288,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         activeFilterSummary={{
           status: "Semua",
           source: lqSelectedSource !== "All" ? lqSelectedSource : undefined,
-          category: lqSelectedProject !== "All" ? lqSelectedProject : undefined,
+          category: lqSelectedCategory !== "All" ? lqSelectedCategory : undefined,
         }}
       />
 

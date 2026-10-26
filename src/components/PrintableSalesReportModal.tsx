@@ -77,6 +77,11 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
       ? activeFilterSummary.paymentScheme
       : "ALL"
   );
+  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>(
+    activeFilterSummary?.category && activeFilterSummary.category !== "All" && activeFilterSummary.category !== "Semua Kategori"
+      ? activeFilterSummary.category
+      : "ALL"
+  );
   const [maxRowsToPrint, setMaxRowsToPrint] = useState<number>(20); // 20 fits perfectly on 1 A4 page
   const [statusFilterLocal, setStatusFilterLocal] = useState<string>("ALL");
   const [sortMode, setSortMode] = useState<"priority" | "date" | "payment" | "payment-desc">("priority");
@@ -91,6 +96,14 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
       setSelectedSourceFilter("ALL");
     }
   }, [activeFilterSummary?.source, isOpen]);
+
+  useEffect(() => {
+    if (activeFilterSummary?.category && activeFilterSummary.category !== "All" && activeFilterSummary.category !== "Semua Kategori") {
+      setSelectedCategoryFilter(activeFilterSummary.category);
+    } else {
+      setSelectedCategoryFilter("ALL");
+    }
+  }, [activeFilterSummary?.category, isOpen]);
 
   useEffect(() => {
     if (activeFilterSummary?.paymentScheme && activeFilterSummary.paymentScheme !== "All" && activeFilterSummary.paymentScheme !== "Semua Skema") {
@@ -134,10 +147,28 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
       if (!matchesStatusFilter(l.status, statusFilterLocal)) {
         return false;
       }
+      if (selectedCategoryFilter !== "ALL") {
+        const cat = (l.kategoriLeads || "").trim().toLowerCase();
+        const target = selectedCategoryFilter.trim().toLowerCase();
+        const normCat = cat.replace(/[\s-_]+/g, "");
+        const normTarget = target.replace(/[\s-_]+/g, "");
+        if (normCat !== normTarget) {
+          const srcNorm = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "").trim().toLowerCase().replace(/[\s-_]+/g, "");
+          if (!(normTarget === "walkin" && srcNorm === "walkin")) {
+            return false;
+          }
+        }
+      }
       if (selectedSourceFilter !== "ALL") {
-        const leadSrc = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "Lain-lain").trim();
-        if (leadSrc.toLowerCase() !== selectedSourceFilter.toLowerCase()) {
-          return false;
+        const leadSrc = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "Lain-lain").trim().toLowerCase();
+        const target = selectedSourceFilter.trim().toLowerCase();
+        const normSrc = leadSrc.replace(/[\s-_]+/g, "");
+        const normTarget = target.replace(/[\s-_]+/g, "");
+        if (leadSrc !== target && normSrc !== normTarget) {
+          const catNorm = (l.kategoriLeads || "").trim().toLowerCase().replace(/[\s-_]+/g, "");
+          if (!(normTarget === "walkin" && catNorm === "walkin")) {
+            return false;
+          }
         }
       }
       if (selectedPaymentFilter !== "ALL") {
@@ -148,7 +179,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
       }
       return true;
     });
-  }, [leads, selectedAgentFilter, statusFilterLocal, selectedSourceFilter, selectedPaymentFilter, teamMembers]);
+  }, [leads, selectedAgentFilter, statusFilterLocal, selectedCategoryFilter, selectedSourceFilter, selectedPaymentFilter, teamMembers]);
 
   // Filter cross-period survey leads by selected agent, source & payment scheme
   const filteredCrossPeriodSurveys = useMemo(() => {
@@ -164,10 +195,28 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
       if (statusFilterLocal !== "ALL" && !matchesStatusFilter(l.status, statusFilterLocal)) {
         return false;
       }
+      if (selectedCategoryFilter !== "ALL") {
+        const cat = (l.kategoriLeads || "").trim().toLowerCase();
+        const target = selectedCategoryFilter.trim().toLowerCase();
+        const normCat = cat.replace(/[\s-_]+/g, "");
+        const normTarget = target.replace(/[\s-_]+/g, "");
+        if (normCat !== normTarget) {
+          const srcNorm = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "").trim().toLowerCase().replace(/[\s-_]+/g, "");
+          if (!(normTarget === "walkin" && srcNorm === "walkin")) {
+            return false;
+          }
+        }
+      }
       if (selectedSourceFilter !== "ALL") {
-        const leadSrc = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "Lain-lain").trim();
-        if (leadSrc.toLowerCase() !== selectedSourceFilter.toLowerCase()) {
-          return false;
+        const leadSrc = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "Lain-lain").trim().toLowerCase();
+        const target = selectedSourceFilter.trim().toLowerCase();
+        const normSrc = leadSrc.replace(/[\s-_]+/g, "");
+        const normTarget = target.replace(/[\s-_]+/g, "");
+        if (leadSrc !== target && normSrc !== normTarget) {
+          const catNorm = (l.kategoriLeads || "").trim().toLowerCase().replace(/[\s-_]+/g, "");
+          if (!(normTarget === "walkin" && catNorm === "walkin")) {
+            return false;
+          }
         }
       }
       if (selectedPaymentFilter !== "ALL") {
@@ -178,7 +227,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
       }
       return true;
     });
-  }, [crossPeriodSurveyLeads, selectedAgentFilter, statusFilterLocal, selectedSourceFilter, selectedPaymentFilter, teamMembers]);
+  }, [crossPeriodSurveyLeads, selectedAgentFilter, statusFilterLocal, selectedCategoryFilter, selectedSourceFilter, selectedPaymentFilter, teamMembers]);
 
   // Combined leads for display table and comprehensive metric reporting
   const combinedLeadsForPrint = useMemo(() => {
@@ -514,6 +563,23 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
               </select>
             </div>
 
+            {/* Kategori Leads Selector */}
+            <div className="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-lg text-xs">
+              <span className="text-[10px] text-slate-400">Kat:</span>
+              <select
+                value={selectedCategoryFilter}
+                onChange={(e) => setSelectedCategoryFilter(e.target.value)}
+                className="bg-transparent text-orange-300 text-xs font-semibold focus:outline-none cursor-pointer"
+                title="Filter Kategori Leads pada Cetakan"
+              >
+                <option value="ALL" className="bg-slate-900 text-white">Semua Kategori</option>
+                <option value="Database Baru" className="bg-slate-900 text-white">Database Baru</option>
+                <option value="Database Lama" className="bg-slate-900 text-white">Database Lama</option>
+                <option value="Walk-In" className="bg-slate-900 text-white">Walk-In</option>
+                <option value="Event" className="bg-slate-900 text-white">Event</option>
+              </select>
+            </div>
+
             {/* Sumber Leads Selector */}
             <div className="flex items-center gap-1 bg-slate-800 px-2 py-1 rounded-lg text-xs">
               <span className="text-[10px] text-slate-400">Sumber:</span>
@@ -687,6 +753,11 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                     <span className="font-black text-indigo-700 text-[10.5px]">
                       {totalLeads} Prospek
                     </span>
+                    {selectedCategoryFilter !== "ALL" && (
+                      <span className="text-[7.5px] font-bold text-orange-800 bg-orange-100 px-1 py-0.2 rounded border border-orange-300">
+                        {selectedCategoryFilter}
+                      </span>
+                    )}
                     {selectedPaymentFilter !== "ALL" && (
                       <span className="text-[7.5px] font-bold text-emerald-800 bg-emerald-100 px-1 py-0.2 rounded border border-emerald-300">
                         {selectedPaymentFilter}
