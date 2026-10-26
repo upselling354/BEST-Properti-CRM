@@ -170,6 +170,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     addActivityLog, 
     kpiWeights,
     currentUser,
+    attendances,
     adMetrics,
     adKpiTargets,
     addAdMetric,
@@ -325,6 +326,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [adTimeFilterType, setAdTimeFilterType] = useState<"all" | "weekly" | "monthly" | "custom">("all");
   const [adFilterStartDate, setAdFilterStartDate] = useState<string>("");
   const [adFilterEndDate, setAdFilterEndDate] = useState<string>("");
+
+  // Executive Marketing Funnel (CPL Meta, CPL WA, CPS, CPA) Period Filtering States
+  const [funnelPeriodMode, setFunnelPeriodMode] = useState<"all" | "current-month" | "selected-month">("all");
+  const [funnelSelectedMonth, setFunnelSelectedMonth] = useState<string>(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  });
 
   // KPI Targets Local States
   const [kpiCtr, setKpiCtr] = useState<number>(adKpiTargets?.ctr || 1.5);
@@ -1443,6 +1451,95 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     );
   };
 
+  // Helper routine to pull real count from CRM for the chosen formDate (Surveys, Closings, Leads)
+  const handleFetchFromCrm = () => {
+    if (!formDate) {
+      alert("Harap pilih Tanggal Laporan terlebih dahulu!");
+      return;
+    }
+
+    // 1. Leads matching this formDate
+    const sameDateLeads = leads.filter(l => {
+      const createdDate = l.createdAt ? l.createdAt.split("T")[0] : "";
+      return createdDate === formDate;
+    });
+
+    const paidLeadsOnDate = sameDateLeads.filter(l => isPaidAdSource(l.sumberLeads));
+    const effectiveLeads = paidLeadsOnDate.length > 0 ? paidLeadsOnDate : sameDateLeads;
+
+    // 2. Survey count on this date:
+    // Lead whose createdAt is on formDate and has reached survey, or whose survey physically occurred on formDate
+    const surveyLeadsOnDate = leads.filter(l => {
+      const createdDate = l.createdAt ? l.createdAt.split("T")[0] : "";
+      if (createdDate === formDate && hasEverReachedSurvey(l)) return true;
+      const sDate = getSurveyDate(l);
+      if (sDate === formDate) return true;
+      const hasFollowUpOnDate = (l.followUpHistory || []).some(h => {
+        const hDate = h.date ? h.date.split("T")[0] : "";
+        const notes = (h.notes || "").toLowerCase();
+        const st = (h.status || "").toLowerCase();
+        return hDate === formDate && (h.stage === 3 || st.includes("survey") || notes.includes("survei") || notes.includes("survey"));
+      });
+      return hasFollowUpOnDate;
+    });
+
+    // 3. Closing count on this date:
+    const closingLeadsOnDate = leads.filter(l => {
+      const createdDate = l.createdAt ? l.createdAt.split("T")[0] : "";
+      if (createdDate === formDate && l.status === "Closing") return true;
+      const hasClosingOnDate = (l.followUpHistory || []).some(h => {
+        const hDate = h.date ? h.date.split("T")[0] : "";
+        const notes = (h.notes || "").toLowerCase();
+        const st = (h.status || "").toLowerCase();
+        return hDate === formDate && (st.includes("closing") || st.includes("akad") || notes.includes("closing") || notes.includes("akad"));
+      });
+      return hasClosingOnDate;
+    });
+
+    // Also check attendance records for that day if any
+    const attendancesOnDate = (attendances || []).filter(a => a.tanggal === formDate);
+    const attendanceSurveys = attendancesOnDate.reduce((sum, a) => sum + (a.surveyCount || 0), 0);
+    const attendanceBookings = attendancesOnDate.reduce((sum, a) => sum + (a.bookingCount || 0), 0);
+
+    const realSurveysCount = Math.max(surveyLeadsOnDate.length, attendanceSurveys);
+    const realClosingsCount = Math.max(closingLeadsOnDate.length, attendanceBookings);
+    const realLeadsCount = effectiveLeads.length;
+
+    setFormSurveys(realSurveysCount);
+    setFormClosings(realClosingsCount);
+    if (realLeadsCount > 0 && formLeads === 0) {
+      setFormLeads(realLeadsCount);
+    }
+
+    // Auto calculate CPS and CPA if spend is already filled
+    if (formSpend > 0) {
+      if (realSurveysCount > 0) {
+        setFormCps(Math.round(formSpend / realSurveysCount).toString());
+      } else {
+        setFormCps("0");
+      }
+
+      if (realClosingsCount > 0) {
+        setFormCpa(Math.round(formSpend / realClosingsCount).toString());
+      } else {
+        setFormCpa("0");
+      }
+
+      if (realLeadsCount > 0) {
+        setFormCpl(Math.round(formSpend / realLeadsCount).toString());
+      }
+    }
+
+    addActivityLog(
+      currentUser?.id || "system",
+      currentUser?.name || "System",
+      "Tarik Data Riil CRM",
+      `Sinkronisasi otomatis form iklan tanggal ${formDate}: ${realLeadsCount} Leads, ${realSurveysCount} Survei, ${realClosingsCount} Closing`
+    );
+
+    alert(`✅ Data Riil Berhasil Ditarik dari CRM (${formDate}):\n• Leads WA Masuk: ${realLeadsCount} kontak\n• Kunjungan Survei: ${realSurveysCount} orang\n• Closing Penjualan: ${realClosingsCount} unit\n\nKolom Kunjungan / Survei & Closing Penjualan telah terisi otomatis!`);
+  };
+
   const handleSaveAdMetric = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formSpend || formSpend <= 0) {
@@ -1613,6 +1710,111 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     if ((metrics.everSurveyCount || 0) > 0) return Math.round(blendedMarketingExpense / metrics.everSurveyCount);
     return blendedMarketingExpense > 0 ? -1 : 0;
   }, [blendedMarketingExpense, metrics.everSurveyCount]);
+
+  // Available Months list for Marketing Funnel Matrix
+  const funnelAvailableMonths = useMemo(() => {
+    const set = new Set<string>();
+    (adMetrics || []).forEach(m => {
+      if (m.date && m.date.length >= 7) set.add(m.date.slice(0, 7));
+    });
+    (filteredLeads || []).forEach(l => {
+      if (l.createdAt && l.createdAt.length >= 7) set.add(l.createdAt.slice(0, 7));
+    });
+    const now = new Date();
+    const cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    set.add(cur);
+    return Array.from(set).sort().reverse();
+  }, [adMetrics, filteredLeads]);
+
+  // Active Funnel Month String (null if 'all')
+  const activeFunnelMonth = useMemo(() => {
+    if (funnelPeriodMode === "all") return null;
+    if (funnelPeriodMode === "current-month") {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    }
+    return funnelSelectedMonth;
+  }, [funnelPeriodMode, funnelSelectedMonth]);
+
+  // Human-readable Label for the selected Funnel Period
+  const funnelPeriodLabel = useMemo(() => {
+    if (funnelPeriodMode === "all") return "Semua Waktu (All-Time Akumulatif)";
+    const targetMonth = activeFunnelMonth;
+    if (!targetMonth) return "Semua Waktu";
+    const [y, m] = targetMonth.split("-");
+    const monthNames = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+    const mIdx = parseInt(m, 10) - 1;
+    return `${monthNames[mIdx] || m} ${y}`;
+  }, [funnelPeriodMode, activeFunnelMonth]);
+
+  // Unified Funnel Matrix Scoped Data (CPL Meta -> CPL WA -> CPS -> CPA)
+  const funnelScopedData = useMemo(() => {
+    const scopedAdMetrics = (adMetrics || []).filter(m => {
+      if (!activeFunnelMonth) return true;
+      return m.date && m.date.startsWith(activeFunnelMonth);
+    });
+
+    const scopedLeads = filteredLeads.filter(l => {
+      if (!activeFunnelMonth) return true;
+      const createdMatch = l.createdAt && l.createdAt.startsWith(activeFunnelMonth);
+      const surveyDate = getSurveyDate(l);
+      const surveyMatch = surveyDate && surveyDate !== "-" && surveyDate.startsWith(activeFunnelMonth);
+      return createdMatch || surveyMatch;
+    });
+
+    const totalSpend = scopedAdMetrics.reduce((sum, m) => sum + (m.spend || 0), 0);
+    const metaLeadsCount = scopedAdMetrics.reduce((sum, m) => sum + (m.leads || 0), 0);
+    const metaClicksCount = scopedAdMetrics.reduce((sum, m) => sum + (m.clicks || 0), 0);
+    const metaImpressionsCount = scopedAdMetrics.reduce((sum, m) => sum + (m.impressions || 0), 0);
+
+    const realPaidWaLeads = scopedLeads.filter(l => isPaidAdSource(l.sumberLeads));
+    const effectiveWaLeads = realPaidWaLeads.length > 0 ? realPaidWaLeads : scopedLeads;
+    const realWaLeadsCount = effectiveWaLeads.length;
+
+    const dropOffPercent = metaLeadsCount > 0 
+      ? Math.max(0, Math.round(((metaLeadsCount - realWaLeadsCount) / metaLeadsCount) * 100))
+      : 0;
+
+    const surveyLeadsList = scopedLeads.filter(hasEverReachedSurvey);
+    const surveyCount = surveyLeadsList.length;
+
+    const closingLeadsList = scopedLeads.filter(l => l.status === "Closing");
+    const closingCount = closingLeadsList.length;
+
+    const blendedExpense = totalSpend > 0 
+      ? totalSpend + (costOther * scopedLeads.length)
+      : (costMetaAds * realWaLeadsCount) + (costOther * scopedLeads.length);
+
+    const cplMeta = metaLeadsCount > 0 ? Math.round(totalSpend / metaLeadsCount) : 0;
+    const cplWa = realWaLeadsCount > 0 ? Math.round(totalSpend / realWaLeadsCount) : (scopedLeads.length > 0 ? Math.round(totalSpend / scopedLeads.length) : 0);
+    const cps = surveyCount > 0 ? Math.round(blendedExpense / surveyCount) : 0;
+    const cpa = closingCount > 0 ? Math.round(blendedExpense / closingCount) : 0;
+
+    const leadToSurveyRate = realWaLeadsCount > 0 ? parseFloat(((surveyCount / realWaLeadsCount) * 100).toFixed(1)) : 0;
+    const surveyToClosingRate = surveyCount > 0 ? parseFloat(((closingCount / surveyCount) * 100).toFixed(1)) : 0;
+
+    return {
+      totalSpend,
+      metaLeadsCount,
+      metaClicksCount,
+      metaImpressionsCount,
+      realWaLeadsCount,
+      effectiveWaLeads,
+      dropOffPercent,
+      surveyCount,
+      surveyLeadsList,
+      closingCount,
+      closingLeadsList,
+      blendedExpense,
+      cplMeta,
+      cplWa,
+      cps,
+      cpa,
+      leadToSurveyRate,
+      surveyToClosingRate,
+      scopedLeadsCount: scopedLeads.length
+    };
+  }, [adMetrics, filteredLeads, activeFunnelMonth, costOther, costMetaAds]);
 
   // Dynamic calculations for PER SALES PERFORMANCE - based on daily activities and deal revenues
   const salesPerformanceData = useMemo(() => {
@@ -2064,85 +2266,291 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
           return (
             <div className="space-y-6 animate-fade-in">
-              {/* HIGH VISIBILITY CPS AUDIT & CALCULATION BANNER */}
-              <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-5 border border-indigo-500/30 shadow-xl space-y-4">
+              {/* EXECUTIVE FULL-FUNNEL MARKETING & SALES EFFICIENCY MATRIX */}
+              <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-5 border border-indigo-500/30 shadow-xl space-y-5">
+                {/* Header & Period Selector Bar */}
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-4">
-                  <div className="flex items-start gap-3">
-                    <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0 shadow-inner">
-                      <Calculator className="w-6 h-6" />
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-0.5 rounded-full text-[9px] font-mono font-black uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                        Executive Marketing Funnel & Efficiency Matrix
+                      </span>
+                      <span className="text-[10px] text-emerald-400 font-mono font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                        Periode: {funnelPeriodLabel}
+                      </span>
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-mono font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                          Kalkulasi Resmi Metrik CPS (Cost Per Survey)
-                        </span>
-                        <span className="text-[10px] text-slate-400 font-mono">Formula: Total Anggaran ÷ Total Kunjungan Survei</span>
-                      </div>
-                      <h3 className="text-base sm:text-lg font-black text-white tracking-wide mt-1">
-                        CPS = Rp {blendedMarketingExpense.toLocaleString("id-ID")} ÷ {metrics.everSurveyCount} Survei = <span className="text-emerald-400 font-mono font-black underline decoration-emerald-500/50 decoration-2">Rp {(cpsBlendedCalculated > 0 ? cpsBlendedCalculated : Math.round(blendedMarketingExpense / (metrics.everSurveyCount || 1))).toLocaleString("id-ID")} / Kunjungan</span>
-                      </h3>
-                      <p className="text-xs text-slate-300 mt-1">
-                        Data pembagian diperoleh dari total modal anggaran pemasaran <strong className="text-white">Rp {blendedMarketingExpense.toLocaleString("id-ID")}</strong> dibagi total konsumen yang berhasil mencapai tahapan survei lokasi (<strong className="text-emerald-300">{metrics.everSurveyCount} Konsumen Survei Valid</strong>).
-                      </p>
-                    </div>
+                    <h3 className="text-base sm:text-lg font-black text-white tracking-wide mt-1">
+                      Integrasi Metrik Biaya Pemasaran: CPL Meta ➔ CPL to WA ➔ CPS ➔ CPA
+                    </h3>
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Pantau efisiensi anggaran di setiap jengkal corong konversi secara terpadu dan bandingkan per periode bulanan.
+                    </p>
                   </div>
 
-                  {/* Quick Visual Formula Box */}
-                  <div className="bg-slate-800/90 border border-indigo-500/30 rounded-xl p-3.5 space-y-2 shrink-0 self-start lg:self-auto min-w-[290px]">
-                    <span className="text-[9px] font-black uppercase text-indigo-300 tracking-wider block">Rincian Komponen Pembagian</span>
-                    <div className="flex items-center justify-between gap-3 text-xs font-mono">
-                      <span className="text-slate-300">Total Anggaran (Spend):</span>
-                      <span className="font-bold text-white">Rp {blendedMarketingExpense.toLocaleString("id-ID")}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 text-xs font-mono">
-                      <span className="text-slate-300">Total Kunjungan (Survei):</span>
-                      <button
-                        type="button"
-                        onClick={() => setDrillDownModal({
-                          isOpen: true,
-                          title: `Validasi ${metrics.everSurveyCount} Konsumen Reached Survey`,
-                          subtitle: "Daftar konsumen yang sudah mengunjungi / survei lokasi properti",
-                          metricType: "survey",
-                          leadsList: metrics.everSurveyLeads || []
-                        })}
-                        className="font-bold text-emerald-400 underline hover:text-emerald-300 cursor-pointer flex items-center gap-1"
+                  {/* Periode Filter Buttons */}
+                  <div className="flex items-center gap-1.5 bg-slate-850/90 p-1.5 rounded-xl border border-indigo-500/30 shrink-0 self-start lg:self-auto flex-wrap">
+                    <span className="text-[9.5px] font-extrabold uppercase text-slate-400 px-2 tracking-wider">
+                      Periode:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFunnelPeriodMode("all")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all cursor-pointer ${
+                        funnelPeriodMode === "all"
+                          ? "bg-indigo-600 text-white shadow-xs"
+                          : "text-slate-400 hover:text-white hover:bg-slate-800"
+                      }`}
+                    >
+                      Semua Waktu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFunnelPeriodMode("current-month")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all cursor-pointer ${
+                        funnelPeriodMode === "current-month"
+                          ? "bg-indigo-600 text-white shadow-xs"
+                          : "text-slate-400 hover:text-white hover:bg-slate-800"
+                      }`}
+                    >
+                      Bulan Ini
+                    </button>
+                    <div className="flex items-center pl-1 border-l border-slate-700">
+                      <select
+                        value={funnelPeriodMode === "selected-month" ? funnelSelectedMonth : ""}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            setFunnelSelectedMonth(e.target.value);
+                            setFunnelPeriodMode("selected-month");
+                          }
+                        }}
+                        className="bg-slate-900 text-xs font-bold text-slate-200 border border-slate-700 rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-indigo-500 cursor-pointer"
                       >
-                        <span>{metrics.everSurveyCount} orang</span>
-                        <Search className="w-3 h-3 text-emerald-400" />
-                      </button>
-                    </div>
-                    <div className="border-t border-slate-700 pt-1.5 flex items-center justify-between gap-3 text-xs font-mono font-black">
-                      <span className="text-indigo-300">Hasil Akhir CPS:</span>
-                      <span className="text-emerald-400 text-sm">Rp {(cpsBlendedCalculated > 0 ? cpsBlendedCalculated : Math.round(blendedMarketingExpense / (metrics.everSurveyCount || 1))).toLocaleString("id-ID")}</span>
+                        <option value="" disabled>Pilih Bulan...</option>
+                        {funnelAvailableMonths.map(mStr => {
+                          const [y, m] = mStr.split("-");
+                          const monthNames = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Ags", "Sep", "Okt", "Nov", "Des"];
+                          const mIdx = parseInt(m, 10) - 1;
+                          const label = `${monthNames[mIdx] || m} ${y}`;
+                          return (
+                            <option key={mStr} value={mStr}>
+                              {label}
+                            </option>
+                          );
+                        })}
+                      </select>
                     </div>
                   </div>
                 </div>
 
-                {/* Direct Breakdown Explanation Box inside Banner */}
-                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 text-xs space-y-2 font-mono">
-                  <div className="flex items-center gap-2 text-indigo-300 font-bold text-[11px] uppercase tracking-wider">
-                    <Info className="w-4 h-4 text-indigo-400" />
-                    <span>Asal-Usul Rincian Angka Pembagian:</span>
+                {/* THE 4 CONNECTED FULL-FUNNEL CARDS */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  {/* CARD 1: CPL META ADS */}
+                  <div className="bg-slate-900/90 border border-blue-500/30 rounded-xl p-4 flex flex-col justify-between hover:border-blue-400/50 transition-all shadow-inner relative overflow-hidden group">
+                    <div className="absolute top-0 right-0 w-24 h-24 bg-blue-500/10 rounded-full blur-xl pointer-events-none" />
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-2">
+                        <span className="text-[9px] font-mono font-black uppercase tracking-wider text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
+                          1. CPL Meta Ads
+                        </span>
+                        <span className="text-[9px] font-mono text-slate-400">Tahap Clicks/Form</span>
+                      </div>
+                      <div className="text-xl font-black font-mono text-white tracking-tight">
+                        Rp {funnelScopedData.cplMeta.toLocaleString("id-ID")}
+                        <span className="text-xs text-slate-400 font-sans font-normal block mt-0.5">/ Lead Meta</span>
+                      </div>
+                      <div className="mt-3 pt-2.5 border-t border-slate-800 text-[10.5px] space-y-1 font-mono text-slate-300">
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Total Leads Meta:</span>
+                          <span className="font-bold text-blue-300">{funnelScopedData.metaLeadsCount} prospek</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Total Spend Ads:</span>
+                          <span className="font-bold text-white">Rp {funnelScopedData.totalSpend.toLocaleString("id-ID")}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                      <span className="text-[9.5px] text-amber-300 font-extrabold flex items-center gap-1">
+                        <span>Drop-off ke WA:</span>
+                        <span className="bg-amber-500/20 px-1.5 py-0.5 rounded text-amber-200">{funnelScopedData.dropOffPercent}%</span>
+                      </span>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-slate-300 text-[11px] font-mono">
-                    <div className="bg-slate-900/80 p-2.5 rounded-lg border border-slate-800 space-y-1">
-                      <span className="text-indigo-400 font-bold block">1. Angka Rp {blendedMarketingExpense.toLocaleString("id-ID")} (Total Anggaran):</span>
-                      <p className="text-slate-300 text-[10.5px]">
-                        • Biaya Iklan (Meta/Google Ads): <strong className="text-white">Rp {totalAdSpendInputted.toLocaleString("id-ID")}</strong>
+
+                  {/* CARD 2: CPL TO WA SALES */}
+                  <div className="bg-slate-900/90 border border-teal-500/30 rounded-xl p-4 flex flex-col justify-between hover:border-teal-400/50 transition-all shadow-inner relative overflow-hidden group">
+                    <div className="absolute top-0 right-0 w-24 h-24 bg-teal-500/10 rounded-full blur-xl pointer-events-none" />
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-2">
+                        <span className="text-[9px] font-mono font-black uppercase tracking-wider text-teal-300 bg-teal-500/10 px-2 py-0.5 rounded border border-teal-500/20">
+                          2. CPL to WA Sales
+                        </span>
+                        <span className="text-[9px] font-mono text-slate-400">Kontak Riil Masuk</span>
+                      </div>
+                      <div className="text-xl font-black font-mono text-teal-300 tracking-tight">
+                        Rp {funnelScopedData.cplWa.toLocaleString("id-ID")}
+                        <span className="text-xs text-slate-400 font-sans font-normal block mt-0.5">/ Kontak WA Sales</span>
+                      </div>
+                      <div className="mt-3 pt-2.5 border-t border-slate-800 text-[10.5px] space-y-1 font-mono text-slate-300">
+                        <div className="flex justify-between items-center">
+                          <span className="text-slate-400">Leads Masuk WA:</span>
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Validasi ${funnelScopedData.realWaLeadsCount} Leads WA Sales (${funnelPeriodLabel})`,
+                              subtitle: "Daftar kontak prospek yang masuk ke WhatsApp tim sales pada periode ini",
+                              metricType: "leads",
+                              leadsList: funnelScopedData.effectiveWaLeads || []
+                            })}
+                            className="font-bold text-teal-400 underline hover:text-teal-300 flex items-center gap-1 cursor-pointer"
+                          >
+                            <span>{funnelScopedData.realWaLeadsCount} kontak</span>
+                            <Search className="w-3 h-3 text-teal-400" />
+                          </button>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Selisih vs Meta:</span>
+                          <span className="font-bold text-amber-300 font-mono">
+                            {funnelScopedData.metaLeadsCount - funnelScopedData.realWaLeadsCount} prospek
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                      <span className="text-[9.5px] text-emerald-300 font-extrabold flex items-center gap-1">
+                        <span>Konversi ke Survei:</span>
+                        <span className="bg-emerald-500/20 px-1.5 py-0.5 rounded text-emerald-200">{funnelScopedData.leadToSurveyRate}%</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* CARD 3: CPS RIIL (SURVEY) */}
+                  <div className="bg-slate-900/90 border border-emerald-500/40 rounded-xl p-4 flex flex-col justify-between hover:border-emerald-400/60 transition-all shadow-inner relative overflow-hidden group ring-1 ring-emerald-500/20">
+                    <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-500/10 rounded-full blur-xl pointer-events-none" />
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-2">
+                        <span className="px-2 py-0.5 rounded text-[9px] font-mono font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                          3. CPS Riil (Cost Per Survey)
+                        </span>
+                        <span className="text-[9px] font-mono text-emerald-400 font-black">Utama</span>
+                      </div>
+                      <div className="text-xl font-black font-mono text-emerald-400 tracking-tight">
+                        Rp {funnelScopedData.cps.toLocaleString("id-ID")}
+                        <span className="text-xs text-slate-400 font-sans font-normal block mt-0.5">/ Kunjungan Survei</span>
+                      </div>
+                      <div className="mt-3 pt-2.5 border-t border-slate-800 text-[10.5px] space-y-1 font-mono text-slate-300">
+                        <div className="flex justify-between items-center">
+                          <span className="text-slate-400">Kunjungan Survei:</span>
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Validasi ${funnelScopedData.surveyCount} Konsumen Reached Survey (${funnelPeriodLabel})`,
+                              subtitle: "Daftar konsumen yang sudah mengunjungi / survei lokasi properti",
+                              metricType: "survey",
+                              leadsList: funnelScopedData.surveyLeadsList || []
+                            })}
+                            className="font-bold text-emerald-400 underline hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+                          >
+                            <span>{funnelScopedData.surveyCount} orang</span>
+                            <Search className="w-3 h-3 text-emerald-400" />
+                          </button>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Status Valid:</span>
+                          <span className="font-bold text-emerald-300">Survey, Nego, Booking, Closing</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                      <span className="text-[9.5px] text-indigo-300 font-extrabold flex items-center gap-1">
+                        <span>Konversi ke Closing:</span>
+                        <span className="bg-indigo-500/20 px-1.5 py-0.5 rounded text-indigo-200">{funnelScopedData.surveyToClosingRate}%</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* CARD 4: CPA RIIL (CLOSING) */}
+                  <div className="bg-slate-900/90 border border-purple-500/30 rounded-xl p-4 flex flex-col justify-between hover:border-purple-400/50 transition-all shadow-inner relative overflow-hidden group">
+                    <div className="absolute top-0 right-0 w-24 h-24 bg-purple-500/10 rounded-full blur-xl pointer-events-none" />
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-2">
+                        <span className="text-[9px] font-mono font-black uppercase tracking-wider text-purple-300 bg-purple-500/10 px-2 py-0.5 rounded border border-purple-500/20">
+                          4. CPA Riil (Cost Per Acquisition)
+                        </span>
+                        <span className="text-[9px] font-mono text-slate-400">Deal Won</span>
+                      </div>
+                      <div className="text-xl font-black font-mono text-purple-300 tracking-tight">
+                        Rp {funnelScopedData.cpa.toLocaleString("id-ID")}
+                        <span className="text-xs text-slate-400 font-sans font-normal block mt-0.5">/ Unit Closing</span>
+                      </div>
+                      <div className="mt-3 pt-2.5 border-t border-slate-800 text-[10.5px] space-y-1 font-mono text-slate-300">
+                        <div className="flex justify-between items-center">
+                          <span className="text-slate-400">Total Closing:</span>
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Validasi ${funnelScopedData.closingCount} Konsumen Closing (${funnelPeriodLabel})`,
+                              subtitle: "Daftar konsumen yang telah berhasil closing unit penjualan",
+                              metricType: "closing",
+                              leadsList: funnelScopedData.closingLeadsList || []
+                            })}
+                            className="font-bold text-purple-400 underline hover:text-purple-300 flex items-center gap-1 cursor-pointer"
+                          >
+                            <span>{funnelScopedData.closingCount} unit</span>
+                            <Search className="w-3 h-3 text-purple-400" />
+                          </button>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Efisiensi Biaya:</span>
+                          <span className="font-bold text-emerald-400">Rp {funnelScopedData.cpa > 0 ? funnelScopedData.cpa.toLocaleString("id-ID") : "0"}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                      <span className="text-[9.5px] text-purple-300 font-extrabold flex items-center gap-1">
+                        <span>Total Revenue:</span>
+                        <span className="bg-purple-500/20 px-1.5 py-0.5 rounded text-purple-200">Rp {(funnelScopedData.closingCount * 700000000).toLocaleString("id-ID")}</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* FORMULA & ASAL-USUL RINCIAN PEMBAGIAN */}
+                <div className="bg-slate-950/70 border border-indigo-500/20 rounded-xl p-4 space-y-3 font-mono">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+                    <div className="flex items-center gap-2 text-indigo-300 font-bold text-xs uppercase tracking-wider">
+                      <Calculator className="w-4 h-4 text-emerald-400" />
+                      <span>Formula Resmi Pembagian ({funnelPeriodLabel}):</span>
+                    </div>
+                    <div className="text-xs text-slate-300">
+                      <span>CPS = Rp {funnelScopedData.blendedExpense.toLocaleString("id-ID")} ÷ {funnelScopedData.surveyCount} Survei = </span>
+                      <strong className="text-emerald-400 font-black underline decoration-emerald-500/50">
+                        Rp {funnelScopedData.cps.toLocaleString("id-ID")} / Kunjungan
+                      </strong>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-slate-300 text-[11px]">
+                    <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 space-y-1.5">
+                      <span className="text-indigo-400 font-bold block">1. Rincian Anggaran (Pembilang = Rp {funnelScopedData.blendedExpense.toLocaleString("id-ID")}):</span>
+                      <p className="text-slate-300 text-[10.5px] leading-relaxed">
+                        • Total Biaya Iklan Terinput: <strong className="text-white font-mono">Rp {funnelScopedData.totalSpend.toLocaleString("id-ID")}</strong>
                         <br />
-                        • Overhead Operasional ({filteredLeads.length} leads × Rp {costOther.toLocaleString("id-ID")}): <strong className="text-white">Rp {(costOther * filteredLeads.length).toLocaleString("id-ID")}</strong>
+                        • Overhead Operasional ({funnelScopedData.scopedLeadsCount} prospek × Rp {costOther.toLocaleString("id-ID")}): <strong className="text-white font-mono">Rp {(costOther * funnelScopedData.scopedLeadsCount).toLocaleString("id-ID")}</strong>
                       </p>
                     </div>
-                    <div className="bg-slate-900/80 p-2.5 rounded-lg border border-slate-800 space-y-1">
-                      <span className="text-emerald-400 font-bold block">2. Validation Filter (Status & Meta Ads Source):</span>
+
+                    <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 space-y-1.5">
+                      <span className="text-emerald-400 font-bold block">2. Rincian Konsumen Valid (Penyebut = {funnelScopedData.surveyCount} Survei):</span>
                       <p className="text-slate-300 text-[10.5px] leading-relaxed">
-                        • <strong className="text-amber-300">Validasi Status Pipeline</strong>: Hanya konsumen ber-status <strong className="text-white">Survey, Negosiasi, Booking, Closing</strong> yang terhitung. Status <strong className="text-rose-300">Hot Leads, Warm Leads, & Cold Leads</strong> (meskipun ada catatan rencana survei) <strong className="text-rose-400 font-bold">dikeluarkan 100%</strong>.
+                        • Hanya konsumen berstatus <strong className="text-emerald-300">Survey, Negosiasi, Booking, Closing</strong> pada periode ini yang dihitung.
                         <br />
-                        • <strong className="text-indigo-300">Pemisahan Meta Ads vs Organik</strong>: Konsumen dari <strong className="text-amber-300">Live TikTok, TikTok Live, Hunter IG, & Organik</strong> dipisahkan dari perolehan Meta Ads.
+                        • Status <strong className="text-rose-300">Cold, Warm, Hot</strong> dikecualikan sampai konsumen benar-benar tiba di lokasi proyek.
                         <br />
-                        • <strong className="text-emerald-300">Meta Ads Valid Surveys</strong>: Terdapat <button type="button" onClick={() => setDrillDownModal({ isOpen: true, title: `Validasi ${paidSurveysFromLeads.length} Konsumen Meta Ads Survey`, subtitle: "Daftar konsumen valid khusus dari saluran Meta Ads", metricType: "survey", leadsList: paidSurveysFromLeads })} className="text-emerald-400 underline font-bold cursor-pointer">{paidSurveysFromLeads.length} konsumen survei valid Meta Ads</button>.
-                        <br />
-                        • Klik <button type="button" onClick={() => setDrillDownModal({ isOpen: true, title: `Validasi Total ${metrics.everSurveyCount} Konsumen Reached Survey`, subtitle: "Daftar seluruh konsumen valid yang pernah survei lokasi", metricType: "survey", leadsList: metrics.everSurveyLeads || [] })} className="text-emerald-400 underline font-bold cursor-pointer">di sini untuk melihat {metrics.everSurveyCount} konsumen valid (semua channel)</button>.
+                        • Klik <button type="button" onClick={() => setDrillDownModal({ isOpen: true, title: `Validasi ${funnelScopedData.surveyCount} Survei (${funnelPeriodLabel})`, subtitle: "Daftar seluruh konsumen valid yang pernah survei lokasi pada periode ini", metricType: "survey", leadsList: funnelScopedData.surveyLeadsList || [] })} className="text-emerald-400 underline font-bold cursor-pointer hover:text-emerald-300">di sini untuk validasi detail {funnelScopedData.surveyCount} konsumen</button>.
                       </p>
                     </div>
                   </div>
@@ -3765,14 +4173,28 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                           </div>
                         </div>
 
-                        {/* AUTO-CALCULATE HELPER BUTTON */}
-                        <button
-                          type="button"
-                          onClick={handleAutoCalculate}
-                          className="w-full py-1.5 bg-blue-50 dark:bg-blue-950 hover:bg-blue-100 dark:hover:bg-blue-900 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-900 text-[10px] font-black uppercase rounded-lg transition-colors cursor-pointer active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
-                        >
-                          ⚡ ISI OTOMATIS BERDASARKAN FORMULA STANDAR
-                        </button>
+                        {/* AUTO-CALCULATE & REAL-CRM FETCH BUTTONS */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={handleAutoCalculate}
+                            className="w-full py-2 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-[10px] font-black uppercase rounded-lg transition-all cursor-pointer active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
+                          >
+                            <span>⚡</span>
+                            <span>Formula Standar (Estimasi 15% & 5%)</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleFetchFromCrm}
+                            className="w-full py-2 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 text-[10px] font-black uppercase rounded-lg transition-all cursor-pointer active:scale-95 flex items-center justify-center gap-1.5 shadow-xs"
+                          >
+                            <span>🎯</span>
+                            <span>Tarik Riil Dari CRM Sales (Tanggal Ini)</span>
+                          </button>
+                        </div>
+                        <p className="text-[9px] text-slate-400 italic">
+                          * Tip: Klik <strong className="text-emerald-500">"Tarik Riil Dari CRM"</strong> agar survei & closing diisi otomatis dari database transaksi sales pada tanggal {formDate}, atau klik <strong className="text-blue-500">"Formula Standar"</strong> untuk estimasi rasio konversi.
+                        </p>
                       </div>
 
                       {/* CALCULATED METRICS WITH MANUAL OVERRIDE */}

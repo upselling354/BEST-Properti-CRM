@@ -6,5 +6,7 @@
   "firestoreDatabaseId": "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647",
   "storageBucket": "citric-zepplin-8tj8l.firebasestorage.app",
   "messagingSenderId": "458777102166",
-  "measurementId": ""
+  "measurementId": "",
+  "oAuthClientId": "458777102166-s66j418p6lar9pbqhpjb7pnunjf1m094.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }
