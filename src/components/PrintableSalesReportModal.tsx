@@ -6,6 +6,7 @@ interface PrintableSalesReportModalProps {
   isOpen: boolean;
   onClose: () => void;
   leads: Lead[];
+  crossPeriodSurveyLeads?: Lead[];
   currentSalesName?: string;
   startDate?: string;
   endDate?: string;
@@ -54,6 +55,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
   isOpen,
   onClose,
   leads,
+  crossPeriodSurveyLeads = [],
   currentSalesName,
   startDate,
   endDate,
@@ -61,13 +63,36 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
   projects = [],
   activeFilterSummary,
 }) => {
-  const [selectedAgentFilter, setSelectedAgentFilter] = useState<string>(currentSalesName || "ALL");
-  const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>(activeFilterSummary?.source || "ALL");
+  const [selectedAgentFilter, setSelectedAgentFilter] = useState<string>(
+    currentSalesName && currentSalesName !== "All" && currentSalesName !== "Semua Sales" ? currentSalesName : "ALL"
+  );
+  const [selectedSourceFilter, setSelectedSourceFilter] = useState<string>(
+    activeFilterSummary?.source && activeFilterSummary.source !== "All" && activeFilterSummary.source !== "Semua Sumber Leads"
+      ? activeFilterSummary.source
+      : "ALL"
+  );
   const [maxRowsToPrint, setMaxRowsToPrint] = useState<number>(20); // 20 fits perfectly on 1 A4 page
   const [statusFilterLocal, setStatusFilterLocal] = useState<string>("ALL");
   const [sortMode, setSortMode] = useState<"priority" | "date">("priority");
   const [isCustomNote, setIsCustomNote] = useState<boolean>(false);
   const [evaluationNote, setEvaluationNote] = useState<string>("");
+
+  // Sync filters whenever modal opens or props change
+  useEffect(() => {
+    if (activeFilterSummary?.source && activeFilterSummary.source !== "All" && activeFilterSummary.source !== "Semua Sumber Leads") {
+      setSelectedSourceFilter(activeFilterSummary.source);
+    } else {
+      setSelectedSourceFilter("ALL");
+    }
+  }, [activeFilterSummary?.source, isOpen]);
+
+  useEffect(() => {
+    if (currentSalesName && currentSalesName !== "All" && currentSalesName !== "Semua Sales") {
+      setSelectedAgentFilter(currentSalesName);
+    } else {
+      setSelectedAgentFilter("ALL");
+    }
+  }, [currentSalesName, isOpen]);
 
   const availableSources = useMemo(() => {
     const s = new Set<string>();
@@ -75,10 +100,14 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
       const src = l.sumberLeads || (l as any).sumberLead || (l as any).sumber;
       if (src && typeof src === "string" && src.trim()) s.add(src.trim());
     });
+    (crossPeriodSurveyLeads || []).forEach((l) => {
+      const src = l.sumberLeads || (l as any).sumberLead || (l as any).sumber;
+      if (src && typeof src === "string" && src.trim()) s.add(src.trim());
+    });
     return Array.from(s).sort();
-  }, [leads]);
+  }, [leads, crossPeriodSurveyLeads]);
 
-  // Base filter by sales agent, status & source
+  // Base filter by sales agent, status & source for cohort leads (entered in period)
   const filteredForPrint = useMemo(() => {
     return leads.filter((l) => {
       if (selectedAgentFilter !== "ALL") {
@@ -101,10 +130,51 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
     });
   }, [leads, selectedAgentFilter, statusFilterLocal, selectedSourceFilter, teamMembers]);
 
+  // Filter cross-period survey leads by selected agent & source
+  const filteredCrossPeriodSurveys = useMemo(() => {
+    if (!crossPeriodSurveyLeads || crossPeriodSurveyLeads.length === 0) return [];
+    return crossPeriodSurveyLeads.filter((l) => {
+      if (selectedAgentFilter !== "ALL") {
+        const matchAgent =
+          l.assignedSalesName === selectedAgentFilter ||
+          l.inputtedBySalesName === selectedAgentFilter ||
+          teamMembers.find((m) => m.id === l.assignedSalesId)?.name === selectedAgentFilter;
+        if (!matchAgent) return false;
+      }
+      if (statusFilterLocal !== "ALL" && !matchesStatusFilter(l.status, statusFilterLocal)) {
+        return false;
+      }
+      if (selectedSourceFilter !== "ALL") {
+        const leadSrc = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "Lain-lain").trim();
+        if (leadSrc.toLowerCase() !== selectedSourceFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [crossPeriodSurveyLeads, selectedAgentFilter, statusFilterLocal, selectedSourceFilter, teamMembers]);
+
+  // Combined leads for display table and comprehensive metric reporting
+  const combinedLeadsForPrint = useMemo(() => {
+    const map = new Map<string, Lead>();
+    filteredForPrint.forEach((l) => map.set(l.id, l));
+    filteredCrossPeriodSurveys.forEach((l) => {
+      if (!map.has(l.id)) {
+        map.set(l.id, l);
+      }
+    });
+    return Array.from(map.values());
+  }, [filteredForPrint, filteredCrossPeriodSurveys]);
+
   // Compute metrics
   const totalLeads = filteredForPrint.length;
   const contactedLeads = filteredForPrint.filter((l) => isContacted(l.status)).length;
-  const surveyLeads = filteredForPrint.filter((l) => isSurvey(l.status)).length;
+  const periodSurveyLeads = filteredForPrint.filter((l) => isSurvey(l.status)).length;
+  const crossPeriodSurveyCount = filteredCrossPeriodSurveys.length;
+  const totalSurveyLeads = periodSurveyLeads + crossPeriodSurveyCount;
+  const surveyLeads = totalSurveyLeads; // For backwards compatibility and KPI cards
+  const surveyPercentage = totalLeads > 0 ? ((totalSurveyLeads / totalLeads) * 100).toFixed(1) : "0.0";
+
   const closingLeads = filteredForPrint.filter((l) => isClosing(l.status)).length;
   const bookingLeads = filteredForPrint.filter((l) => isBooking(l.status)).length;
   const hotLeads = filteredForPrint.filter((l) => isHot(l.status)).length;
@@ -141,8 +211,8 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
     let point2 = "";
     if (hotLeads > 0) {
       point2 = `2. PRIORITAS KONVERSI: Terdapat ${hotLeads} Hot Leads berprospek tinggi ${leadNamesStr} yang telah menunjukkan minat kunjungan/pembelian. Target utama minggu ini adalah merealisasikan janji temu survei unit contoh ke lokasi bersama tim supervisor.`;
-    } else if (surveyLeads > 0) {
-      point2 = `2. PRIORITAS SURVEI: ${surveyLeads} prospek telah dijadwalkan survei lokasi. Diperlukan asistensi on-site untuk percepatan SPK/booking fee dan kelengkapan berkas KPR.`;
+    } else if (totalSurveyLeads > 0) {
+      point2 = `2. PRIORITAS SURVEI: ${totalSurveyLeads} prospek telah melaksanakan survei lokasi ${crossPeriodSurveyCount > 0 ? `(termasuk ${crossPeriodSurveyCount} hasil follow-up database lama)` : ""}. Diperlukan asistensi on-site untuk percepatan SPK/booking fee dan kelengkapan berkas KPR.`;
     } else if (warmLeads > 0) {
       point2 = `2. PRIORITAS KONVERSI: Mengeskalasi ${warmLeads} Warm Leads melalui materi visual & simulasi angsuran agar berminat menjadwalkan survei fisik ke cluster.`;
     } else {
@@ -159,7 +229,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
     }
 
     return `${point1}\n${point2}\n${point3}`;
-  }, [totalLeads, contactedLeads, followUpPercentage, uncontactedCount, hotLeads, hotLeadNames, surveyLeads, warmLeads, typeElysiumCount, typeKalistaCount, paymentKprCount, paymentBertahapCount, projects]);
+  }, [totalLeads, contactedLeads, followUpPercentage, uncontactedCount, hotLeads, hotLeadNames, totalSurveyLeads, crossPeriodSurveyCount, warmLeads, typeElysiumCount, typeKalistaCount, paymentKprCount, paymentBertahapCount, projects]);
 
   // Sync auto-generated note unless customized
   useEffect(() => {
@@ -170,7 +240,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
 
   // Sort leads: Priority (Hot/Warm first) vs Pure Date
   const sortedLeads = useMemo(() => {
-    const list = [...filteredForPrint];
+    const list = [...combinedLeadsForPrint];
     if (sortMode === "priority") {
       return list.sort((a, b) => {
         const scoreDiff = getPriorityScore(b.status) - getPriorityScore(a.status);
@@ -186,7 +256,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
         return dateB.localeCompare(dateA);
       });
     }
-  }, [filteredForPrint, sortMode]);
+  }, [combinedLeadsForPrint, sortMode]);
 
   const displayedLeads = sortedLeads.slice(0, maxRowsToPrint);
 
@@ -565,12 +635,17 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                       {followUpPercentage}% Tergapai
                     </span>
                   </div>
-                  <div className="border border-slate-300 p-1.5 bg-slate-50 rounded-sm">
-                    <span className="text-[7.5px] font-extrabold uppercase text-slate-500 block">Survei Lokasi</span>
-                    <span className="text-xs font-black text-purple-700 font-mono block mt-0.5">{surveyLeads}</span>
-                    <span className="text-[7.5px] text-slate-400 font-mono">
-                      {totalLeads > 0 ? Math.round((surveyLeads / totalLeads) * 100) : 0}% Visit
+                  <div className="border border-purple-300 p-1.5 bg-purple-50/50 rounded-sm">
+                    <span className="text-[7.5px] font-extrabold uppercase text-purple-700 block">Survei Lokasi</span>
+                    <span className="text-xs font-black text-purple-700 font-mono block mt-0.5">{totalSurveyLeads}</span>
+                    <span className="text-[7.5px] text-purple-600 font-mono font-bold block">
+                      {surveyPercentage}% Visit
                     </span>
+                    {crossPeriodSurveyCount > 0 && (
+                      <span className="text-[6.5px] text-amber-700 font-bold block leading-tight mt-0.5">
+                        +{crossPeriodSurveyCount} follow-up lalu
+                      </span>
+                    )}
                   </div>
                   <div className="border border-orange-300 p-1.5 bg-orange-50/60 rounded-sm">
                     <span className="text-[7.5px] font-extrabold uppercase text-orange-800 block">Hot Leads</span>
@@ -600,14 +675,14 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                   <div className="flex items-center justify-between text-slate-700 font-bold text-[8.5px]">
                     <span>Status Pipeline Prospek:</span>
                     <span className="font-mono text-slate-600">
-                      Cold: {coldLeads} | Warm: {warmLeads} | Hot: {hotLeads} | Visit: {surveyLeads} {nqLeads > 0 ? `| NQ: ${nqLeads}` : ""}
+                      Cold: {coldLeads} | Warm: {warmLeads} | Hot: {hotLeads} | Visit: {totalSurveyLeads} {crossPeriodSurveyCount > 0 ? `(${periodSurveyLeads}+${crossPeriodSurveyCount} lalu)` : ""} {nqLeads > 0 ? `| NQ: ${nqLeads}` : ""}
                     </span>
                   </div>
                   <div className="h-2 w-full bg-slate-200 rounded-xs overflow-hidden flex">
                     <div style={{ width: `${totalLeads ? (coldLeads / totalLeads) * 100 : 0}%` }} className="bg-sky-400 h-full" title={`Cold: ${coldLeads}`} />
                     <div style={{ width: `${totalLeads ? (warmLeads / totalLeads) * 100 : 0}%` }} className="bg-amber-400 h-full" title={`Warm: ${warmLeads}`} />
                     <div style={{ width: `${totalLeads ? (hotLeads / totalLeads) * 100 : 0}%` }} className="bg-orange-500 h-full" title={`Hot: ${hotLeads}`} />
-                    <div style={{ width: `${totalLeads ? (surveyLeads / totalLeads) * 100 : 0}%` }} className="bg-purple-500 h-full" title={`Survei: ${surveyLeads}`} />
+                    <div style={{ width: `${totalLeads ? (totalSurveyLeads / totalLeads) * 100 : 0}%` }} className="bg-purple-500 h-full" title={`Survei: ${totalSurveyLeads}`} />
                     <div style={{ width: `${totalLeads ? (closingLeads / totalLeads) * 100 : 0}%` }} className="bg-emerald-500 h-full" title={`Closing: ${closingLeads}`} />
                   </div>
                 </div>
@@ -675,11 +750,17 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                         </tr>
                       ) : (
                         displayedLeads.map((lead, idx) => {
+                          const isCross = (crossPeriodSurveyLeads || []).some((c) => c.id === lead.id);
                           return (
                             <tr key={`${lead.id || 'lead'}-${idx}`} className="hover:bg-slate-50">
                               <td className="py-1 px-1.5 text-center font-mono text-slate-500">{idx + 1}</td>
                               <td className="py-1 px-1.5 font-mono whitespace-nowrap text-slate-600">
-                                {lead.createdAt ? lead.createdAt.split("T")[0] : lead.tanggalMasuk || "-"}
+                                <div>{lead.createdAt ? lead.createdAt.split("T")[0] : lead.tanggalMasuk || "-"}</div>
+                                {isCross && (
+                                  <span className="text-[6.5px] font-bold text-amber-700 bg-amber-100 px-1 py-0.2 rounded inline-block mt-0.5">
+                                    Follow-up Lalu
+                                  </span>
+                                )}
                               </td>
                               <td className="py-1 px-2 font-bold text-slate-900">
                                 {lead.nama}
@@ -704,6 +785,11 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                                 <span className={`px-1.5 py-0.5 rounded text-[7.5px] uppercase tracking-wider block ${getStatusBadge(lead.status)}`}>
                                   {lead.status}
                                 </span>
+                                {isCross && lead.surveyDate && (
+                                  <span className="text-[6.5px] font-bold text-emerald-700 block mt-0.5 font-mono">
+                                    Survei: {lead.surveyDate.split("T")[0]}
+                                  </span>
+                                )}
                               </td>
                               <td className="py-1 px-2 text-slate-700 max-w-[240px]">
                                 {renderCleanNote(lead)}

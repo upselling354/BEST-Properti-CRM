@@ -7227,8 +7227,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         isOpen={showSalesPerformancePrintModal}
         onClose={() => setShowSalesPerformancePrintModal(false)}
         leads={leadQualityAnalysis.periodLeads}
+        crossPeriodSurveyLeads={leadQualityAnalysis.allSurveyLeadsInPeriod.filter(l => !leadQualityAnalysis.periodLeads.some(p => p.id === l.id))}
         currentSalesName={lqSelectedSales !== "All" ? lqSelectedSales : currentUser?.name}
-        startDate={lqPeriodType === "custom" ? lqStartDate : undefined}
+        startDate={lqPeriodType === "custom" ? lqStartDate : lqPeriodType === "monthly" ? `${lqSelectedMonth}-01` : undefined}
         endDate={lqPeriodType === "custom" ? lqEndDate : undefined}
         teamMembers={teamMembers}
         projects={projects}
