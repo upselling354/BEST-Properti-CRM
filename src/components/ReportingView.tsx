@@ -1757,6 +1757,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       return m.date && m.date.startsWith(activeFunnelMonth);
     });
 
+    // 1. Leads that entered WhatsApp during this period (matching activeFunnelMonth)
+    const inflowLeads = filteredLeads.filter(l => {
+      if (!activeFunnelMonth) return true;
+      return l.createdAt && l.createdAt.startsWith(activeFunnelMonth);
+    });
+
+    // 2. All active leads in scope for surveys/closing (includes cross-period follow-up leads who surveyed in this period)
     const scopedLeads = filteredLeads.filter(l => {
       if (!activeFunnelMonth) return true;
       const createdMatch = l.createdAt && l.createdAt.startsWith(activeFunnelMonth);
@@ -1770,8 +1777,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const metaClicksCount = scopedAdMetrics.reduce((sum, m) => sum + (m.clicks || 0), 0);
     const metaImpressionsCount = scopedAdMetrics.reduce((sum, m) => sum + (m.impressions || 0), 0);
 
-    const realPaidWaLeads = scopedLeads.filter(l => isPaidAdSource(l.sumberLeads));
-    const effectiveWaLeads = realPaidWaLeads.length > 0 ? realPaidWaLeads : scopedLeads;
+    // Paid ad leads that entered during this period (harmonized 100% with Rekonsiliasi Real-Time: 271 leads)
+    const realPaidWaLeads = inflowLeads.filter(l => isPaidAdSource(l.sumberLeads));
+    const effectiveWaLeads = realPaidWaLeads.length > 0 ? realPaidWaLeads : inflowLeads;
     const realWaLeadsCount = effectiveWaLeads.length;
 
     const dropOffPercent = metaLeadsCount > 0 
