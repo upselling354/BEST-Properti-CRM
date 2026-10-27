@@ -36,10 +36,9 @@ try {
         const bypassCode = `-- Allow public webhooks and public health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\nif string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") then\n  return\nend\n`;
         const updated = luaContent.replace(needle, bypassCode + needle);
         fs.writeFileSync(luaPath, updated, "utf8");
-        try {
-          const { execSync } = require("child_process");
-          execSync("nginx -s reload", { stdio: "ignore" });
-        } catch {}
+        import("child_process").then(({ execSync }) => {
+          try { execSync("nginx -s reload", { stdio: "ignore" }); } catch {}
+        }).catch(() => {});
       }
     }
   }
@@ -2087,8 +2086,23 @@ async function startServer() {
   });
 }
 
-const isVercelServerless = !!(process.env.VERCEL || process.env.NOW_REGION || process.env.VERCEL_ENV);
-if (!isVercelServerless) {
+const isServerless = !!(
+  process.env.VERCEL || 
+  process.env.NOW_REGION || 
+  process.env.VERCEL_ENV || 
+  process.env.AWS_LAMBDA_FUNCTION_NAME ||
+  process.env.LAMBDA_TASK_ROOT
+);
+
+const isMainScript = !isServerless && Boolean(
+  process.argv[1] && (
+    process.argv[1].endsWith("server.ts") || 
+    process.argv[1].endsWith("server.cjs") || 
+    process.argv[1].endsWith("server.js")
+  )
+);
+
+if (isMainScript) {
   startServer();
 }
 

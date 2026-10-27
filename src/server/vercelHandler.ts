@@ -1,4 +1,4 @@
-import app from "../server";
+import app from "../../server";
 
 // Disable Vercel serverless default bodyParser so Express can parse incoming streams (JSON, raw, urlencoded, multipart) safely
 export const config = {
@@ -109,4 +109,3 @@ export default function handler(req: any, res: any): Promise<void> {
     }
   });
 }
-
