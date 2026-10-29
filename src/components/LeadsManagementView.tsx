@@ -58,6 +58,44 @@ const statusColors: Record<LeadStatus, string> = {
   "Not Qualified (NQ)": "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400 border border-red-300 dark:border-red-900 font-bold",
 };
 
+export const QUICK_FEEDBACK_OPTIONS = [
+  {
+    category: "💰 Budget & Keuangan",
+    options: [
+      "Budget / DP belum cocok",
+      "Menunggu pencairan dana",
+      "Kendala BI Checking / SLIK",
+      "Minta simulasi cicilan KPR",
+    ],
+  },
+  {
+    category: "📍 Lokasi & Tipe Unit",
+    options: [
+      "Lokasi dinilai terlalu jauh",
+      "Cari tipe unit lebih besar",
+      "Mencari unit siap huni",
+      "Bandingkan perumahan lain",
+    ],
+  },
+  {
+    category: "👨‍👩‍👧 Keputusan & Keluarga",
+    options: [
+      "Masih rembukan keluarga",
+      "Rencana beli ditunda",
+      "Menunggu persetujuan orang tua",
+    ],
+  },
+  {
+    category: "📞 Follow-Up & Survei",
+    options: [
+      "Jadwal ulang survei weekend",
+      "Minta dihubungi bulan depan",
+      "Pasif / belum respon WA",
+      "Sudah cocok, siap proses berkas",
+    ],
+  },
+];
+
 interface LeadsManagementViewProps {
   selectedLeadExternal: any;
   setSelectedLeadExternal: (lead: any) => void;
@@ -547,6 +585,39 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     );
     setQuickToast({
       message: `✓ Tahap follow-up "${lead.nama}" dinaikkan ke FU-${nextStage}! 🚀`,
+      type: "success"
+    });
+    setTimeout(() => {
+      setQuickToast(null);
+    }, 3000);
+  };
+
+  // Quick Feedback / Catatan Cepat handler
+  const handleQuickFeedbackAppend = (feedbackText: string) => {
+    if (!activeLead) return;
+    const existingNotes = activeLead.catatan ? activeLead.catatan.trim() : "";
+    const updatedNotes = existingNotes ? `${feedbackText}\n${existingNotes}` : feedbackText;
+
+    updateLead({
+      ...activeLead,
+      catatan: updatedNotes
+    });
+    setInlineNotesValue(updatedNotes);
+
+    addFollowUp(
+      activeLead.id,
+      {
+        stage: activeLead.followUpStage,
+        note: `Catatan Cepat: "${feedbackText}"`,
+        status: activeLead.status,
+        type: "whatsapp",
+      },
+      activeLead.status,
+      activeLead.followUpStage
+    );
+
+    setQuickToast({
+      message: `✓ Catatan cepat ditambahkan: "${feedbackText}"`,
       type: "success"
     });
     setTimeout(() => {
@@ -1480,6 +1551,37 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     </div>
                   </div>
 
+                  {/* Fitur Catatan Cepat / Feedback Customer (Kotak Merah Screenshot 1) */}
+                  <div className="p-3 bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-amber-500/10 rounded-xl border border-amber-200/80 dark:border-amber-900/50 space-y-1.5 shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] text-amber-700 dark:text-amber-400 uppercase font-black flex items-center gap-1.5 tracking-wide">
+                        <Zap className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                        Catatan Cepat (Feedback / Alasan)
+                      </span>
+                      <span className="text-[9px] text-slate-500 dark:text-slate-400 font-medium">
+                        Otomatis isi ke Catatan Klien
+                      </span>
+                    </div>
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        handleQuickFeedbackAppend(val);
+                      }}
+                      className="w-full bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/70 p-2 px-3 rounded-lg font-bold text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-amber-500 shadow-sm cursor-pointer"
+                    >
+                      <option value="" disabled>⚡ Pilih Alasan / Feedback Cepat...</option>
+                      {QUICK_FEEDBACK_OPTIONS.map((grp) => (
+                        <optgroup key={grp.category} label={grp.category}>
+                          {grp.options.map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </div>
+
                   <div className="p-4 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-100 dark:border-slate-800 text-xs">
                     <div className="flex items-center justify-between mb-1.5">
                       <span className="text-[10px] text-slate-400 uppercase font-bold block">Catatan Klien</span>
@@ -2248,6 +2350,39 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     <option value="Booking">Booking</option>
                     <option value="Closing">Closing</option>
                     <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
+                  </select>
+                </div>
+
+                {/* Catatan Cepat (Feedback Customer) - Kotak Merah Screenshot 2 */}
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400 block mb-1 flex items-center justify-between">
+                    <span className="flex items-center gap-1 font-black">
+                      <Zap className="w-3 h-3 fill-amber-500 text-amber-500" /> Catatan Cepat (Feedback)
+                    </span>
+                    <span className="text-[9px] text-slate-400 font-normal">Auto-isi form bawah</span>
+                  </label>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      setLeadToEdit(prev => {
+                        if (!prev) return null;
+                        const existing = prev.catatan ? prev.catatan.trim() : "";
+                        const newCatatan = existing ? `${val}\n${existing}` : val;
+                        return { ...prev, catatan: newCatatan };
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700/60 bg-amber-50/40 dark:bg-amber-950/20 text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-amber-500 cursor-pointer"
+                  >
+                    <option value="" disabled>⚡ Pilih Feedback / Alasan...</option>
+                    {QUICK_FEEDBACK_OPTIONS.map((grp) => (
+                      <optgroup key={grp.category} label={grp.category}>
+                        {grp.options.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </optgroup>
+                    ))}
                   </select>
                 </div>
 
