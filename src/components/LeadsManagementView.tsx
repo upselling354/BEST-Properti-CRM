@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { 
   Plus, 
   Search, 
@@ -123,8 +123,20 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     bulkDeleteLeads
   } = useCRM();
 
-  // Search/Filter state
+  // Search/Filter state & Smart Pagination
+  const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(50);
+
+  // Debounce search input (150ms) to keep input fast and fluid
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearchTerm(searchInput);
+      setCurrentPage(1);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
   const [statusFilter, setStatusFilter] = useState("All");
   const [sourceFilter, setSourceFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
@@ -431,6 +443,16 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       return 0;
     });
   }, [leads, currentUser, searchTerm, currentFilterProject, statusFilter, sourceFilter, categoryFilter, paymentFilter, salesFilter, startDate, endDate, sortBy]);
+
+  // Smart Pagination computed values
+  const totalPages = Math.ceil(filteredList.length / (pageSize >= 9999 ? (filteredList.length || 1) : pageSize)) || 1;
+  const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
+
+  const paginatedLeads = useMemo(() => {
+    if (pageSize >= 9999) return filteredList;
+    const start = (safeCurrentPage - 1) * pageSize;
+    return filteredList.slice(start, start + pageSize);
+  }, [filteredList, safeCurrentPage, pageSize]);
 
   // Handlers for Add modal
   const handleCreateLeadSubmit = (e: React.FormEvent) => {
@@ -807,10 +829,20 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
           <input
             type="text"
             placeholder="Cari prospek atau nomor WA..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-lg text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            className="w-full pl-9 pr-8 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-lg text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
+          {searchInput && (
+            <button
+              type="button"
+              onClick={() => setSearchInput("")}
+              className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              title="Bersihkan Pencarian"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Dropdowns Filters List */}
@@ -980,18 +1012,18 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 <th className="py-3 px-4 pl-5 w-10 text-center">
                   <input
                     type="checkbox"
-                    checked={filteredList.length > 0 && filteredList.every(l => selectedLeadIds.includes(l.id))}
+                    checked={paginatedLeads.length > 0 && paginatedLeads.every(l => selectedLeadIds.includes(l.id))}
                     onChange={() => {
-                      const visibleIds = filteredList.map(l => l.id);
-                      const allSelected = visibleIds.every(id => selectedLeadIds.includes(id));
-                      if (allSelected) {
-                        setSelectedLeadIds(prev => prev.filter(id => !visibleIds.includes(id)));
+                      const pageIds = paginatedLeads.map(l => l.id);
+                      const allPageSelected = pageIds.length > 0 && pageIds.every(id => selectedLeadIds.includes(id));
+                      if (allPageSelected) {
+                        setSelectedLeadIds(prev => prev.filter(id => !pageIds.includes(id)));
                       } else {
-                        setSelectedLeadIds(prev => Array.from(new Set([...prev, ...visibleIds])));
+                        setSelectedLeadIds(prev => Array.from(new Set([...prev, ...pageIds])));
                       }
                     }}
                     className="rounded text-blue-600 focus:ring-blue-500 cursor-pointer w-4 h-4"
-                    title="Pilih Semua Prospek Terfilter"
+                    title="Pilih Prospek di Halaman Ini"
                   />
                 </th>
                 <th className="py-3 px-4">Tanggal</th>
@@ -1006,6 +1038,40 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+              {/* Master Select Across Pages Banner */}
+              {paginatedLeads.length > 0 && paginatedLeads.every(l => selectedLeadIds.includes(l.id)) && filteredList.length > paginatedLeads.length && (
+                <tr className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900/40 text-amber-900 dark:text-amber-200 text-xs text-center font-medium">
+                  <td colSpan={10} className="py-2.5 px-4">
+                    {filteredList.every(l => selectedLeadIds.includes(l.id)) ? (
+                      <span>
+                        Seluruh <strong>{filteredList.length}</strong> prospek telah terpilih.{" "}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLeadIds([])}
+                          className="text-blue-600 dark:text-blue-400 font-bold underline ml-1 cursor-pointer"
+                        >
+                          Batalkan pilihan
+                        </button>
+                      </span>
+                    ) : (
+                      <span>
+                        Semua <strong>{paginatedLeads.length}</strong> prospek di halaman ini terpilih.{" "}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const allFilteredIds = filteredList.map(l => l.id);
+                            setSelectedLeadIds(allFilteredIds);
+                          }}
+                          className="text-blue-600 dark:text-blue-400 font-bold underline ml-1.5 cursor-pointer bg-white dark:bg-slate-900 px-2 py-0.5 rounded border border-amber-300 dark:border-amber-800"
+                        >
+                          Pilih semua {filteredList.length} prospek di seluruh halaman
+                        </button>
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              )}
+
               {filteredList.length === 0 ? (
                 <tr>
                   <td colSpan={10} className="py-12 text-center text-slate-400">
@@ -1013,7 +1079,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                   </td>
                 </tr>
               ) : (
-                filteredList.map((lead, idx) => {
+                paginatedLeads.map((lead, idx) => {
                   const sAgent = teamMembers.find(t => t.id === lead.assignedSalesId || t.name.toLowerCase() === (lead.assignedSalesId || "").toLowerCase());
                   const assignedSalesDisplay = lead.assignedSalesName || sAgent?.name || (lead.assignedSalesId && lead.assignedSalesId !== "unassigned" ? lead.assignedSalesId : "Unassigned");
                   const inputSalesDisplay = lead.inputtedBySalesName || teamMembers.find(t => t.id === lead.inputtedBySalesId)?.name || "System";
@@ -1135,6 +1201,75 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
             </tbody>
           </table>
         </div>
+
+        {/* Desktop Pagination Bar */}
+        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-400">
+          <div className="flex items-center gap-2">
+            <span>Baris per halaman:</span>
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setCurrentPage(1);
+              }}
+              className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1 font-semibold text-slate-800 dark:text-slate-200 focus:outline-none cursor-pointer"
+            >
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+              <option value={9999}>Semua ({filteredList.length})</option>
+            </select>
+            <span className="text-slate-400 ml-2 font-mono">
+              {filteredList.length === 0 ? "0 data" : `${(safeCurrentPage - 1) * (pageSize >= 9999 ? filteredList.length : pageSize) + 1} - ${Math.min(safeCurrentPage * (pageSize >= 9999 ? filteredList.length : pageSize), filteredList.length)} dari ${filteredList.length} prospek`}
+            </span>
+          </div>
+
+          {totalPages > 1 && (
+            <div className="flex items-center gap-1 font-sans">
+              <button
+                type="button"
+                disabled={safeCurrentPage === 1}
+                onClick={() => setCurrentPage(1)}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 font-bold transition-colors cursor-pointer"
+                title="Halaman Pertama"
+              >
+                «
+              </button>
+              <button
+                type="button"
+                disabled={safeCurrentPage === 1}
+                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 font-bold transition-colors cursor-pointer"
+                title="Halaman Sebelumnya"
+              >
+                ‹
+              </button>
+
+              <span className="px-3 py-1 font-bold text-slate-800 dark:text-slate-100 font-mono">
+                Hal {safeCurrentPage} dari {totalPages}
+              </span>
+
+              <button
+                type="button"
+                disabled={safeCurrentPage === totalPages}
+                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 font-bold transition-colors cursor-pointer"
+                title="Halaman Selanjutnya"
+              >
+                ›
+              </button>
+              <button
+                type="button"
+                disabled={safeCurrentPage === totalPages}
+                onClick={() => setCurrentPage(totalPages)}
+                className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 disabled:opacity-30 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 font-bold transition-colors cursor-pointer"
+                title="Halaman Terakhir"
+              >
+                »
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Mobile / Responsive Card View (Ramah Handphone & Quick-Step) */}
@@ -1148,8 +1283,9 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
             Tidak menemukan prospek yang cocok dengan kueri filter pelacakan.
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {filteredList.map((lead, idx) => {
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {paginatedLeads.map((lead, idx) => {
               const sAgent = teamMembers.find(t => t.id === lead.assignedSalesId || t.name.toLowerCase() === (lead.assignedSalesId || "").toLowerCase());
               const assignedSalesDisplay = lead.assignedSalesName || sAgent?.name || (lead.assignedSalesId && lead.assignedSalesId !== "unassigned" ? lead.assignedSalesId : "Unassigned");
               const isChecked = selectedLeadIds.includes(lead.id);
@@ -1344,7 +1480,56 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               );
             })}
           </div>
-        )}
+
+          {/* Mobile Pagination Card */}
+          <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-col items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400">
+            <div className="flex items-center justify-between w-full">
+              <span className="text-[11px] font-medium">Tampilkan per halaman:</span>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
+                className="bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 font-semibold text-slate-800 dark:text-slate-200 focus:outline-none cursor-pointer"
+              >
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={9999}>Semua ({filteredList.length})</option>
+              </select>
+            </div>
+
+            <div className="text-[11px] text-slate-400 font-mono">
+              {filteredList.length === 0 ? "0 data" : `${(safeCurrentPage - 1) * (pageSize >= 9999 ? filteredList.length : pageSize) + 1} - ${Math.min(safeCurrentPage * (pageSize >= 9999 ? filteredList.length : pageSize), filteredList.length)} dari ${filteredList.length} prospek`}
+            </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-2 w-full justify-center pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                <button
+                  type="button"
+                  disabled={safeCurrentPage === 1}
+                  onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 disabled:opacity-30 disabled:cursor-not-allowed font-bold text-xs"
+                >
+                  ‹ Sebelumnya
+                </button>
+                <span className="px-2 font-bold text-slate-800 dark:text-slate-100 text-xs font-mono">
+                  {safeCurrentPage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeCurrentPage === totalPages}
+                  onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 disabled:opacity-30 disabled:cursor-not-allowed font-bold text-xs"
+                >
+                  Selanjutnya ›
+                </button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
       </div>
 
       {/* RIGHT SIDE DETAILS SLIDE-OVER DRAWER */}
