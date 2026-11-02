@@ -21,6 +21,7 @@ import {
   ExternalLink,
   Download,
   ChevronDown,
+  ChevronUp,
   ArrowUpDown,
   TrendingUp,
   Check,
@@ -136,6 +137,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   const [showImportModal, setShowImportModal] = useState(false);
   const [showPrintReportModal, setShowPrintReportModal] = useState(false);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const [isBulkBarMinimized, setIsBulkBarMinimized] = useState(false);
   
   // Modals state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -326,6 +328,36 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   const exportToPDF = () => {
     setShowExportDropdown(false);
     setShowPrintReportModal(true);
+  };
+
+  const handleBulkExportSelected = () => {
+    const selectedList = leads.filter(l => selectedLeadIds.includes(l.id));
+    const exportHeaders = ["Nama Prospek", "Nomor WhatsApp", "Pekerjaan", "Domisili", "Proyek", "Tipe/Unit", "Skema Pembayaran", "Status", "Kategori", "Catatan", "Tanggal Masuk"];
+    const rows = selectedList.map(lead => [
+      lead.nama,
+      `+${lead.nomorWa}`,
+      lead.pekerjaan || "-",
+      lead.domisili || "-",
+      lead.namaProyek,
+      lead.typeMinat,
+      lead.pembayaran,
+      lead.status,
+      lead.kategoriLeads,
+      (lead.catatan || "-").replace(/"/g, '""'),
+      lead.createdAt ? lead.createdAt.split("T")[0] : "-"
+    ]);
+    
+    const csvContent = "data:text/csv;charset=utf-8,\ufeff" 
+      + [exportHeaders.join(","), ...rows.map(e => e.map(val => `"${val}"`).join(","))].join("\n");
+    
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `best_crm_bulk_selected_leads_export_${Date.now()}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setSelectedLeadIds([]);
   };
 
   // Filter & Sort logic
@@ -937,6 +969,8 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
       {/* Main Table Card (Desktop) */}
       <div className={`bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800/80 shadow-sm overflow-hidden ${
+        selectedLeadIds.length > 0 ? "mb-16" : ""
+      } ${
         viewMode === "cards" ? "hidden" : viewMode === "table" ? "block" : "hidden md:block"
       }`}>
         <div className="overflow-x-auto">
@@ -1105,6 +1139,8 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
       {/* Mobile / Responsive Card View (Ramah Handphone & Quick-Step) */}
       <div className={`space-y-3.5 ${
+        selectedLeadIds.length > 0 ? "pb-28" : ""
+      } ${
         viewMode === "table" ? "hidden" : viewMode === "cards" ? "block" : "md:hidden"
       }`}>
         {filteredList.length === 0 ? (
@@ -2494,159 +2530,333 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         </div>
       )}
 
-      {/* FLOATING BULK ACTIONS PANEL (HubSpot/GoHighLevel Style) */}
+      {/* FLOATING BULK ACTIONS PANEL (High-Precision Modern UX: Desktop & Mobile Optimized) */}
       {selectedLeadIds.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-slate-900 border border-slate-800 text-white rounded-2xl shadow-2xl p-4 flex flex-col md:flex-row items-center gap-4 z-40 animate-bounce duration-500 max-w-4xl w-[90%]">
-          <div className="flex items-center gap-2.5 shrink-0 border-b md:border-b-0 md:border-r border-slate-800 pb-2 md:pb-0 pr-0 md:pr-4">
-            <span className="w-5 h-5 bg-blue-600 rounded-full flex items-center justify-center font-mono text-[10px] font-bold">{selectedLeadIds.length}</span>
-            <span className="text-[11px] font-bold whitespace-nowrap">Prospek Terpilih</span>
+        <>
+          {/* ======================================================== */}
+          {/* 1. DESKTOP VIEW (MD and UP)                              */}
+          {/* ======================================================== */}
+          <div className="hidden md:flex fixed bottom-5 left-1/2 -translate-x-1/2 z-50 transition-all duration-200">
+            {isBulkBarMinimized ? (
+              /* Minimized Floating Pill (Zero Obstruction) */
+              <div className="flex items-center gap-2.5 bg-slate-900/95 dark:bg-slate-950/95 backdrop-blur-md text-white border border-slate-700/80 px-4 py-2 rounded-full shadow-2xl animate-in fade-in zoom-in-95 duration-150">
+                <span className="w-5 h-5 bg-blue-600 rounded-full flex items-center justify-center font-mono text-[10px] font-bold text-white shadow-sm">
+                  {selectedLeadIds.length}
+                </span>
+                <span className="text-xs font-semibold text-slate-200">
+                  {selectedLeadIds.length} Prospek Terpilih
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsBulkBarMinimized(false)}
+                  className="ml-1.5 px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-full text-[11px] font-bold flex items-center gap-1 shadow-sm transition-transform active:scale-95 cursor-pointer"
+                  title="Buka Menu Aksi Massal"
+                >
+                  <Zap className="w-3 h-3 fill-white" />
+                  <span>Buka Aksi</span>
+                  <ChevronUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedLeadIds([])}
+                  className="p-1 hover:bg-slate-800 rounded-full text-slate-400 hover:text-white transition-colors cursor-pointer ml-1"
+                  title="Batalkan Seluruh Pilihan"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              /* Expanded Slim Horizontal Bar (Single Row, Never Blocks Rows) */
+              <div className="bg-slate-900/95 dark:bg-slate-950/95 backdrop-blur-md border border-slate-700/80 text-white rounded-2xl shadow-2xl px-4 py-2 flex items-center gap-2.5 max-w-5xl whitespace-nowrap animate-in fade-in slide-in-from-bottom-2 duration-150">
+                {/* Badge count */}
+                <div className="flex items-center gap-2 pr-3 border-r border-slate-800 shrink-0">
+                  <span className="w-5 h-5 bg-blue-600 rounded-full flex items-center justify-center font-mono text-[10px] font-bold text-white shadow-sm">
+                    {selectedLeadIds.length}
+                  </span>
+                  <span className="text-xs font-bold text-slate-100">Terpilih</span>
+                </div>
+
+                {/* Dropdown 1: Assign Sales */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <UserCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  <select
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        bulkAssignLeads(selectedLeadIds, e.target.value);
+                        setSelectedLeadIds([]);
+                      }
+                    }}
+                    defaultValue=""
+                    className="bg-slate-950 hover:bg-slate-900 text-xs text-slate-200 border border-slate-800 rounded-lg py-1.5 px-2.5 font-medium cursor-pointer focus:outline-none focus:border-blue-500 transition-colors"
+                  >
+                    <option value="" disabled>Assign Sales...</option>
+                    {activeTeamMembers.filter(t => t.role === "Sales" || t.role === "Manager").map(t => (
+                      <option key={t.id} value={t.id}>{t.name} ({t.role})</option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Dropdown 2: Ubah Kategori */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <select
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        bulkUpdateLeadsCategory(selectedLeadIds, e.target.value as any);
+                        setSelectedLeadIds([]);
+                      }
+                    }}
+                    defaultValue=""
+                    className="bg-slate-950 hover:bg-slate-900 text-xs text-slate-200 border border-slate-800 rounded-lg py-1.5 px-2.5 font-medium cursor-pointer focus:outline-none focus:border-amber-500 transition-colors"
+                  >
+                    <option value="" disabled>Ubah Kategori...</option>
+                    <option value="Database Baru">Database Baru</option>
+                    <option value="Database Lama">Database Lama</option>
+                    <option value="Walk-In">Walk-In</option>
+                    <option value="Event">Event</option>
+                  </select>
+                </div>
+
+                {/* Dropdown 3: Ubah Status */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <TrendingUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <select
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        bulkUpdateLeadsStatus(selectedLeadIds, e.target.value as any);
+                        setSelectedLeadIds([]);
+                      }
+                    }}
+                    defaultValue=""
+                    className="bg-slate-950 hover:bg-slate-900 text-xs text-slate-200 border border-slate-800 rounded-lg py-1.5 px-2.5 font-medium cursor-pointer focus:outline-none focus:border-emerald-500 transition-colors"
+                  >
+                    <option value="" disabled>Ubah Status...</option>
+                    <option value="Cold Leads">Cold Leads</option>
+                    <option value="Warm Leads">Warm Leads</option>
+                    <option value="Hot Leads">Hot Leads</option>
+                    <option value="Survey">Survey</option>
+                    <option value="Negosiasi">Negosiasi</option>
+                    <option value="Booking">Booking</option>
+                    <option value="Closing">Closing</option>
+                    <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
+                  </select>
+                </div>
+
+                <div className="h-5 w-px bg-slate-800 shrink-0 mx-0.5" />
+
+                {/* Button: Ekspor CSV */}
+                <button
+                  type="button"
+                  onClick={handleBulkExportSelected}
+                  className="text-xs font-semibold text-slate-200 hover:text-white bg-slate-800 hover:bg-slate-750 border border-slate-700 px-3 py-1.5 rounded-lg shrink-0 flex items-center gap-1.5 transition-colors active:scale-95 cursor-pointer shadow-xs"
+                  title="Ekspor CSV Seluruh Data Terpilih"
+                >
+                  <Download className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  <span>Ekspor ({selectedLeadIds.length})</span>
+                </button>
+
+                {/* Button: Hapus Massal */}
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmation({ isOpen: true, type: "bulk" })}
+                  className="text-xs font-semibold text-red-400 hover:text-red-300 bg-red-950/40 hover:bg-red-950/70 border border-red-500/30 px-3 py-1.5 rounded-lg shrink-0 flex items-center gap-1.5 transition-colors active:scale-95 cursor-pointer shadow-xs"
+                  title="Hapus Massal Seluruh Data Terpilih"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                  <span>Hapus</span>
+                </button>
+
+                <div className="h-5 w-px bg-slate-800 shrink-0 mx-0.5" />
+
+                {/* Minimize Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setIsBulkBarMinimized(true)}
+                  className="p-1.5 hover:bg-slate-800 text-slate-400 hover:text-white rounded-lg transition-colors shrink-0 cursor-pointer"
+                  title="Kecilkan Bar (Bebaskan Ruang Layar)"
+                >
+                  <ChevronDown className="w-4 h-4" />
+                </button>
+
+                {/* Close / Deselect All */}
+                <button
+                  type="button"
+                  onClick={() => setSelectedLeadIds([])}
+                  className="p-1.5 hover:bg-slate-800 text-slate-400 hover:text-white rounded-lg transition-colors shrink-0 cursor-pointer"
+                  title="Batalkan Seluruh Pilihan"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3.5 flex-1 justify-center md:justify-start">
-            {/* Quick action: Assign sales */}
-            <div className="flex items-center gap-1.5">
-              <span className="text-[9px] uppercase font-bold text-slate-400">Sales:</span>
-              <select
-                onChange={(e) => {
-                  if (e.target.value) {
-                    bulkAssignLeads(selectedLeadIds, e.target.value);
-                    setSelectedLeadIds([]);
-                  }
-                }}
-                defaultValue=""
-                className="bg-slate-950 text-xs text-white border border-slate-800 rounded p-1 font-semibold cursor-pointer max-w-[130px] focus:outline-none"
-              >
-                <option value="" disabled>-- Assign Sales --</option>
-                {activeTeamMembers.filter(t => t.role === "Sales" || t.role === "Manager").map(t => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </select>
-            </div>
+          {/* ======================================================== */}
+          {/* 2. MOBILE VIEW (< MD)                                    */}
+          {/* ======================================================== */}
+          <div className="block md:hidden fixed bottom-0 left-0 right-0 z-50 bg-slate-900/98 dark:bg-slate-950/98 backdrop-blur-xl border-t border-slate-800 shadow-2xl transition-all duration-200">
+            {isBulkBarMinimized ? (
+              /* Minimized Mobile Strip (Takes ~38px, zero obstruction) */
+              <div className="px-4 py-2 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 bg-blue-600 rounded-full flex items-center justify-center font-mono text-[10px] font-bold text-white shadow-sm">
+                    {selectedLeadIds.length}
+                  </span>
+                  <span className="text-xs font-semibold text-slate-200">
+                    {selectedLeadIds.length} Prospek Terpilih
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsBulkBarMinimized(false)}
+                    className="px-3 py-1 bg-blue-600 text-white rounded-full text-xs font-bold flex items-center gap-1 shadow-sm active:scale-95"
+                  >
+                    <span>Aksi Massal</span>
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedLeadIds([])}
+                    className="p-1 text-slate-400 hover:text-white"
+                    title="Batalkan Pilihan"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* Expanded Mobile Docked Panel (2 clean rows, full accessibility, no cut-off) */
+              <div className="p-3 space-y-2.5">
+                {/* Mobile Top Row: Info, Ekspor, Hapus, Minimize, Close */}
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-5 h-5 bg-blue-600 rounded-full flex items-center justify-center font-mono text-[10px] font-bold text-white shrink-0 shadow-sm">
+                      {selectedLeadIds.length}
+                    </span>
+                    <span className="text-xs font-bold text-slate-100 truncate">
+                      {selectedLeadIds.length} Terpilih
+                    </span>
+                  </div>
 
-            {/* Quick action: Ubah Kategori */}
-            <div className="flex items-center gap-1.5">
-              <span className="text-[9px] uppercase font-bold text-slate-400">Kategori:</span>
-              <select
-                onChange={(e) => {
-                  if (e.target.value) {
-                    bulkUpdateLeadsCategory(selectedLeadIds, e.target.value as any);
-                    setSelectedLeadIds([]);
-                  }
-                }}
-                defaultValue=""
-                className="bg-slate-950 text-xs text-white border border-slate-800 rounded p-1 font-semibold cursor-pointer max-w-[130px] focus:outline-none"
-              >
-                <option value="" disabled>-- Kategori --</option>
-                <option value="Database Baru">Database Baru</option>
-                <option value="Database Lama">Database Lama</option>
-                <option value="Walk-In">Walk-In</option>
-                <option value="Event">Event</option>
-              </select>
-            </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleBulkExportSelected}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 flex items-center gap-1 active:scale-95"
+                    >
+                      <Download className="w-3 h-3 text-blue-400" />
+                      <span>Ekspor</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteConfirmation({ isOpen: true, type: "bulk" })}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-red-950/50 hover:bg-red-900/60 text-red-300 rounded-lg border border-red-500/30 flex items-center gap-1 active:scale-95"
+                    >
+                      <Trash2 className="w-3 h-3 text-red-400" />
+                      <span>Hapus</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsBulkBarMinimized(true)}
+                      className="p-1 text-slate-400 hover:text-white rounded-lg"
+                      title="Sembunyikan Menu"
+                    >
+                      <ChevronDown className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedLeadIds([])}
+                      className="p-1 text-slate-400 hover:text-white rounded-lg border-l border-slate-800 pl-1.5"
+                      title="Batalkan Pilihan"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
 
-            {/* Quick action: Ubah Status */}
-            <div className="flex items-center gap-1.5">
-              <span className="text-[9px] uppercase font-bold text-slate-400">Status:</span>
-              <select
-                onChange={(e) => {
-                  if (e.target.value) {
-                    bulkUpdateLeadsStatus(selectedLeadIds, e.target.value as any);
-                    setSelectedLeadIds([]);
-                  }
-                }}
-                defaultValue=""
-                className="bg-slate-950 text-xs text-white border border-slate-800 rounded p-1 font-semibold cursor-pointer max-w-[130px] focus:outline-none"
-              >
-                <option value="" disabled>-- Status --</option>
-                <option value="Cold Leads">Cold Leads</option>
-                <option value="Warm Leads">Warm Leads</option>
-                <option value="Hot Leads">Hot Leads</option>
-                <option value="Survey">Survey</option>
-                <option value="Negosiasi">Negosiasi</option>
-                <option value="Booking">Booking</option>
-                <option value="Closing">Closing</option>
-                <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
-              </select>
-            </div>
+                {/* Mobile Bottom Row: 3 Equal Touch-Friendly Selects */}
+                <div className="grid grid-cols-3 gap-2">
+                  <select
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        bulkAssignLeads(selectedLeadIds, e.target.value);
+                        setSelectedLeadIds([]);
+                      }
+                    }}
+                    defaultValue=""
+                    className="w-full bg-slate-950 text-[11px] text-slate-200 border border-slate-800 rounded-lg p-2 font-medium focus:outline-none"
+                  >
+                    <option value="" disabled>👤 Sales...</option>
+                    {activeTeamMembers.filter(t => t.role === "Sales" || t.role === "Manager").map(t => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
+                    ))}
+                  </select>
 
-            {/* Quick action: Export Selected */}
-            <button
-              onClick={() => {
-                const selectedList = leads.filter(l => selectedLeadIds.includes(l.id));
-                const exportHeaders = ["Nama Prospek", "Nomor WhatsApp", "Pekerjaan", "Domisili", "Proyek", "Tipe/Unit", "Skema Pembayaran", "Status", "Kategori", "Catatan", "Tanggal Masuk"];
-                const rows = selectedList.map(lead => [
-                  lead.nama,
-                  `+${lead.nomorWa}`,
-                  lead.pekerjaan || "-",
-                  lead.domisili || "-",
-                  lead.namaProyek,
-                  lead.typeMinat,
-                  lead.pembayaran,
-                  lead.status,
-                  lead.kategoriLeads,
-                  lead.catatan || "-",
-                  lead.createdAt ? lead.createdAt.split("T")[0] : "-"
-                ]);
-                
-                const csvContent = "data:text/csv;charset=utf-8,\ufeff" 
-                  + [exportHeaders.join(","), ...rows.map(e => e.map(val => `"${val}"`).join(","))].join("\n");
-                
-                const encodedUri = encodeURI(csvContent);
-                const link = document.createElement("a");
-                link.setAttribute("href", encodedUri);
-                link.setAttribute("download", `best_crm_bulk_selected_leads_export_${Date.now()}.csv`);
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-                setSelectedLeadIds([]);
-              }}
-              className="text-[10px] font-bold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1 rounded-lg shrink-0 transition-transform hover:-translate-y-0.5 whitespace-nowrap"
-            >
-              Ekspor Massal ({selectedLeadIds.length})
-            </button>
+                  <select
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        bulkUpdateLeadsCategory(selectedLeadIds, e.target.value as any);
+                        setSelectedLeadIds([]);
+                      }
+                    }}
+                    defaultValue=""
+                    className="w-full bg-slate-950 text-[11px] text-slate-200 border border-slate-800 rounded-lg p-2 font-medium focus:outline-none"
+                  >
+                    <option value="" disabled>🏷️ Kategori...</option>
+                    <option value="Database Baru">Database Baru</option>
+                    <option value="Database Lama">Database Lama</option>
+                    <option value="Walk-In">Walk-In</option>
+                    <option value="Event">Event</option>
+                  </select>
 
-            {/* Quick action: Hapus Massal */}
-            <button
-              onClick={() => {
-                setDeleteConfirmation({
-                  isOpen: true,
-                  type: "bulk"
-                });
-              }}
-              className="text-[10px] font-bold text-red-400 hover:text-red-300 bg-red-950/45 hover:bg-red-950/70 border border-red-500/20 px-2.5 py-1 rounded-lg shrink-0 transition-transform hover:-translate-y-0.5 whitespace-nowrap"
-            >
-              Hapus Massal
-            </button>
+                  <select
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        bulkUpdateLeadsStatus(selectedLeadIds, e.target.value as any);
+                        setSelectedLeadIds([]);
+                      }
+                    }}
+                    defaultValue=""
+                    className="w-full bg-slate-950 text-[11px] text-slate-200 border border-slate-800 rounded-lg p-2 font-medium focus:outline-none"
+                  >
+                    <option value="" disabled>📊 Status...</option>
+                    <option value="Cold Leads">Cold Leads</option>
+                    <option value="Warm Leads">Warm Leads</option>
+                    <option value="Hot Leads">Hot Leads</option>
+                    <option value="Survey">Survey</option>
+                    <option value="Negosiasi">Negosiasi</option>
+                    <option value="Booking">Booking</option>
+                    <option value="Closing">Closing</option>
+                    <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
+                  </select>
+                </div>
+              </div>
+            )}
           </div>
-
-          <button
-            onClick={() => setSelectedLeadIds([])}
-            className="p-1 bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-400 hover:text-slate-200 transition-colors shrink-0 whitespace-nowrap border border-slate-700"
-            title="Sembunyikan Menu"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        </>
       )}
 
       {/* Floating Action Button for Mobile / Field Sales */}
-      <div className="fixed bottom-6 right-6 z-35 lg:hidden">
-        <button
-          onClick={() => {
-            setNewLead(prev => ({ 
-              ...prev, 
-              namaProyek: projects[0]?.name || "",
-              tanggalMasuk: getLocalDateString()
-            }));
-            setShowAddModal(true);
-          }}
-          className="bg-blue-800 hover:bg-blue-950 text-white font-bold p-3 px-4 rounded-full shadow-2xl flex items-center justify-center gap-1.5 transition-transform active:scale-95 border border-blue-700/50"
-          title="Tambah Lead Baru"
-        >
-          <Plus className="w-4.5 h-4.5 text-orange-400 shrink-0" />
-          <span className="text-[11px] font-extrabold pr-0.5">Tambah Lead</span>
-        </button>
-      </div>
+      {selectedLeadIds.length === 0 && (
+        <div className="fixed bottom-6 right-6 z-35 lg:hidden">
+          <button
+            onClick={() => {
+              setNewLead(prev => ({ 
+                ...prev, 
+                namaProyek: projects[0]?.name || "",
+                tanggalMasuk: getLocalDateString()
+              }));
+              setShowAddModal(true);
+            }}
+            className="bg-blue-800 hover:bg-blue-950 text-white font-bold p-3 px-4 rounded-full shadow-2xl flex items-center justify-center gap-1.5 transition-transform active:scale-95 border border-blue-700/50"
+            title="Tambah Lead Baru"
+          >
+            <Plus className="w-5 h-5" />
+            <span className="text-xs">Tambah Lead</span>
+          </button>
+        </div>
+      )}
 
       {/* Printable Sales Performance & Leads Report Modal (1 Page / Sheet) */}
       <PrintableSalesReportModal
