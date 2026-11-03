@@ -45,7 +45,10 @@ import {
   MessageCircle,
   ExternalLink,
   Phone,
-  SlidersHorizontal
+  SlidersHorizontal,
+  RotateCcw,
+  Edit3,
+  Check
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Lead, TeamMember, DailyActivity, PropertyProject } from "../types";
@@ -280,6 +283,35 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [lqSelectedSales, setLqSelectedSales] = useState<string>("All");
   const [lqSelectedSource, setLqSelectedSource] = useState<string>("All");
   const [lqSelectedCategory, setLqSelectedCategory] = useState<string>("All");
+
+  // Monthly Funnel Targets (Funnel Planning: Lead -> Contacted -> Qualified -> Appointment -> Survey -> Nego -> Booking -> Closing)
+  const [funnelTargets, setFunnelTargets] = useState<{
+    lead: number;
+    contacted: number;
+    qualified: number;
+    appointment: number;
+    survey: number;
+    negotiation: number;
+    booking: number;
+    closing: number;
+  }>(() => {
+    const saved = localStorage.getItem("best_crm_monthly_funnel_targets");
+    if (saved) {
+      try { return JSON.parse(saved); } catch (e) {}
+    }
+    return {
+      lead: 300,
+      contacted: 270,
+      qualified: 75,
+      appointment: 30,
+      survey: 18,
+      negotiation: 12,
+      booking: 8,
+      closing: 5,
+    };
+  });
+  const [showFunnelTargetModal, setShowFunnelTargetModal] = useState<boolean>(false);
+  const [tempFunnelTargets, setTempFunnelTargets] = useState(funnelTargets);
 
   const toggleCampaignOverride = (campaignName: string) => {
     setCampaignOverrides(prev => {
@@ -728,6 +760,120 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       sourceBreakdown
     };
   }, [leads, currentFilterProject, lqPeriodType, lqSelectedMonth, lqSelectedWeek, lqStartDate, lqEndDate, lqSelectedProject, lqSelectedSales, lqSelectedSource, lqSelectedCategory, teamMembers]);
+
+  // Calculation of Funnel Stages (Traffic -> Lead -> Contacted -> Qualified -> Appointment -> Survey -> Nego -> Booking -> Closing)
+  const funnelEvaluation = useMemo(() => {
+    const periodLeads = leadQualityAnalysis.periodLeads;
+    const realLeadCount = leadQualityAnalysis.totalCount;
+
+    const realContactedLeads = periodLeads.filter(l => 
+      hasEverReachedContacted(l) || 
+      (l.followUpStage && l.followUpStage > 0) || 
+      (l.followUpHistory && l.followUpHistory.length > 0) || 
+      l.status !== "Cold Leads" ||
+      (l.catatan && l.catatan.trim().length > 0)
+    );
+
+    const realQualifiedLeads = periodLeads.filter(l => 
+      ["Warm Leads", "Hot Leads", "Survey", "Negosiasi", "Booking", "Closing"].includes(l.status) || 
+      hasEverReachedSurvey(l)
+    );
+
+    const realAppointmentLeads = periodLeads.filter(l => 
+      (l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-") || 
+      ["Survey", "Negosiasi", "Booking", "Closing"].includes(l.status) || 
+      hasEverReachedSurvey(l)
+    );
+
+    const realSurveyLeads = leadQualityAnalysis.allSurveyLeadsInPeriod;
+
+    const realNegoLeads = periodLeads.filter(l => ["Negosiasi", "Booking", "Closing"].includes(l.status));
+
+    const realBookingLeads = periodLeads.filter(l => ["Booking", "Closing"].includes(l.status) || hasEverReachedBooking(l));
+
+    const realClosingLeads = periodLeads.filter(l => l.status === "Closing" || hasEverReachedClosing(l));
+
+    const realNqLeads = periodLeads.filter(l => l.status === "Not Qualified (NQ)");
+
+    // Conversion rates between stages
+    const leadToContactedRate = realLeadCount > 0 ? ((realContactedLeads.length / realLeadCount) * 100).toFixed(1) : "0.0";
+    const contactedToQualifiedRate = realContactedLeads.length > 0 ? ((realQualifiedLeads.length / realContactedLeads.length) * 100).toFixed(1) : "0.0";
+    const qualifiedToAppointmentRate = realQualifiedLeads.length > 0 ? ((realAppointmentLeads.length / realQualifiedLeads.length) * 100).toFixed(1) : "0.0";
+    const appointmentToSurveyRate = realAppointmentLeads.length > 0 ? ((realSurveyLeads.length / realAppointmentLeads.length) * 100).toFixed(1) : "0.0";
+    const surveyToNegoRate = realSurveyLeads.length > 0 ? ((realNegoLeads.length / realSurveyLeads.length) * 100).toFixed(1) : "0.0";
+    const negoToBookingRate = realNegoLeads.length > 0 ? ((realBookingLeads.length / realNegoLeads.length) * 100).toFixed(1) : "0.0";
+    const bookingToClosingRate = realBookingLeads.length > 0 ? ((realClosingLeads.length / realBookingLeads.length) * 100).toFixed(1) : "0.0";
+
+    // Target attainment percentages
+    const leadAttainment = funnelTargets.lead > 0 ? ((realLeadCount / funnelTargets.lead) * 100).toFixed(1) : "0.0";
+    const contactedAttainment = funnelTargets.contacted > 0 ? ((realContactedLeads.length / funnelTargets.contacted) * 100).toFixed(1) : "0.0";
+    const qualifiedAttainment = funnelTargets.qualified > 0 ? ((realQualifiedLeads.length / funnelTargets.qualified) * 100).toFixed(1) : "0.0";
+    const appointmentAttainment = funnelTargets.appointment > 0 ? ((realAppointmentLeads.length / funnelTargets.appointment) * 100).toFixed(1) : "0.0";
+    const surveyAttainment = funnelTargets.survey > 0 ? ((realSurveyLeads.length / funnelTargets.survey) * 100).toFixed(1) : "0.0";
+    const negoAttainment = funnelTargets.negotiation > 0 ? ((realNegoLeads.length / funnelTargets.negotiation) * 100).toFixed(1) : "0.0";
+    const bookingAttainment = funnelTargets.booking > 0 ? ((realBookingLeads.length / funnelTargets.booking) * 100).toFixed(1) : "0.0";
+    const closingAttainment = funnelTargets.closing > 0 ? ((realClosingLeads.length / funnelTargets.closing) * 100).toFixed(1) : "0.0";
+
+    // NQ reasons breakdown
+    const nqBreakdown = {
+      slik: { label: "BI Checking / SLIK Macet", count: 0, leads: [] as Lead[] },
+      budget: { label: "Budget Kurang / Cari Subsidi", count: 0, leads: [] as Lead[] },
+      lokasi: { label: "Lokasi Tidak Sesuai", count: 0, leads: [] as Lead[] },
+      fake: { label: "Nomor Palsu / Tidak Merespon", count: 0, leads: [] as Lead[] },
+      lainnya: { label: "Lainnya / Pertimbangan Keluarga", count: 0, leads: [] as Lead[] }
+    };
+
+    realNqLeads.forEach(l => {
+      const text = ((l.catatan || "") + " " + (l.followUpHistory || []).map(h => h.note).join(" ")).toLowerCase();
+      if (text.includes("slik") || text.includes("bi checking") || text.includes("kol") || text.includes("bank")) {
+        nqBreakdown.slik.count++;
+        nqBreakdown.slik.leads.push(l);
+      } else if (text.includes("budget") || text.includes("anggaran") || text.includes("kemahalan") || text.includes("subsidi") || text.includes("murah") || text.includes("dana")) {
+        nqBreakdown.budget.count++;
+        nqBreakdown.budget.leads.push(l);
+      } else if (text.includes("lokasi") || text.includes("jauh") || text.includes("kota lain") || text.includes("daerah")) {
+        nqBreakdown.lokasi.count++;
+        nqBreakdown.lokasi.leads.push(l);
+      } else if (text.includes("palsu") || text.includes("salah sambung") || text.includes("tidak aktif") || text.includes("fiktif") || text.includes("centang 1") || text.includes("tidak balas") || text.includes("uncontact")) {
+        nqBreakdown.fake.count++;
+        nqBreakdown.fake.leads.push(l);
+      } else {
+        nqBreakdown.lainnya.count++;
+        nqBreakdown.lainnya.leads.push(l);
+      }
+    });
+
+    const nqRate = realLeadCount > 0 ? ((realNqLeads.length / realLeadCount) * 100).toFixed(1) : "0.0";
+
+    return {
+      realLeadCount,
+      realContactedLeads,
+      realQualifiedLeads,
+      realAppointmentLeads,
+      realSurveyLeads,
+      realNegoLeads,
+      realBookingLeads,
+      realClosingLeads,
+      realNqLeads,
+      leadToContactedRate,
+      contactedToQualifiedRate,
+      qualifiedToAppointmentRate,
+      appointmentToSurveyRate,
+      surveyToNegoRate,
+      negoToBookingRate,
+      bookingToClosingRate,
+      leadAttainment,
+      contactedAttainment,
+      qualifiedAttainment,
+      appointmentAttainment,
+      surveyAttainment,
+      negoAttainment,
+      bookingAttainment,
+      closingAttainment,
+      nqBreakdown,
+      nqRate
+    };
+  }, [leadQualityAnalysis, funnelTargets]);
 
   // Unique list of Lead Sources across entire dataset for filter dropdown
   const allAvailableSources = useMemo(() => {
@@ -5560,11 +5706,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               </div>
 
               {/* Summary Metrics Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
                 {/* Total Leads */}
-                <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 p-3.5 rounded-xl">
-                  <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Leads In Period</span>
-                  <div className="text-2xl font-black text-slate-900 dark:text-white mt-1 font-mono">
+                <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 p-3 rounded-xl">
+                  <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Leads</span>
+                  <div className="text-xl font-black text-slate-900 dark:text-white mt-1 font-mono">
                     {leadQualityAnalysis.totalCount} <span className="text-xs font-normal text-slate-400">prospek</span>
                   </div>
                   <div className="text-[9.5px] text-slate-400 mt-1 truncate">
@@ -5592,19 +5738,19 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       });
                     }
                   }}
-                  className="bg-blue-500/5 border border-blue-500/20 p-3.5 rounded-xl cursor-pointer hover:border-blue-500/50 transition-all group"
+                  className="bg-blue-500/5 border border-blue-500/20 p-3 rounded-xl cursor-pointer hover:border-blue-500/50 transition-all group"
                 >
                   <div className="flex items-center justify-between text-blue-600 dark:text-blue-400 text-[10px] uppercase font-bold tracking-wider">
                     <span>Cold Leads</span>
-                    <span className="text-xs font-black bg-blue-500/10 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-black bg-blue-500/10 px-1.5 py-0.5 rounded">
                       {leadQualityAnalysis.coldPct}%
                     </span>
                   </div>
-                  <div className="text-2xl font-black text-blue-600 dark:text-blue-400 mt-1 font-mono">
+                  <div className="text-xl font-black text-blue-600 dark:text-blue-400 mt-1 font-mono">
                     {leadQualityAnalysis.breakdown.find(b => b.key === "Cold Leads")?.count || 0} <span className="text-xs font-normal text-slate-400">orang</span>
                   </div>
-                  <div className="text-[9.5px] text-blue-500 mt-1 font-bold flex items-center justify-between">
-                    <span>Klik Drill-down</span>
+                  <div className="text-[9px] text-blue-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Drill-down</span>
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
                   </div>
                 </div>
@@ -5623,19 +5769,19 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       });
                     }
                   }}
-                  className="bg-amber-500/5 border border-amber-500/20 p-3.5 rounded-xl cursor-pointer hover:border-amber-500/50 transition-all group"
+                  className="bg-amber-500/5 border border-amber-500/20 p-3 rounded-xl cursor-pointer hover:border-amber-500/50 transition-all group"
                 >
                   <div className="flex items-center justify-between text-amber-600 dark:text-amber-400 text-[10px] uppercase font-bold tracking-wider">
                     <span>Warm Leads</span>
-                    <span className="text-xs font-black bg-amber-500/10 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-black bg-amber-500/10 px-1.5 py-0.5 rounded">
                       {leadQualityAnalysis.warmPct}%
                     </span>
                   </div>
-                  <div className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1 font-mono">
+                  <div className="text-xl font-black text-amber-600 dark:text-amber-400 mt-1 font-mono">
                     {leadQualityAnalysis.breakdown.find(b => b.key === "Warm Leads")?.count || 0} <span className="text-xs font-normal text-slate-400">orang</span>
                   </div>
-                  <div className="text-[9.5px] text-amber-500 mt-1 font-bold flex items-center justify-between">
-                    <span>Klik Drill-down</span>
+                  <div className="text-[9px] text-amber-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Drill-down</span>
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
                   </div>
                 </div>
@@ -5654,19 +5800,19 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       });
                     }
                   }}
-                  className="bg-rose-500/5 border border-rose-500/20 p-3.5 rounded-xl cursor-pointer hover:border-rose-500/50 transition-all group"
+                  className="bg-rose-500/5 border border-rose-500/20 p-3 rounded-xl cursor-pointer hover:border-rose-500/50 transition-all group"
                 >
                   <div className="flex items-center justify-between text-rose-600 dark:text-rose-400 text-[10px] uppercase font-bold tracking-wider">
                     <span>Hot Leads</span>
-                    <span className="text-xs font-black bg-rose-500/10 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-black bg-rose-500/10 px-1.5 py-0.5 rounded">
                       {leadQualityAnalysis.hotPct}%
                     </span>
                   </div>
-                  <div className="text-2xl font-black text-rose-600 dark:text-rose-400 mt-1 font-mono">
+                  <div className="text-xl font-black text-rose-600 dark:text-rose-400 mt-1 font-mono">
                     {leadQualityAnalysis.breakdown.find(b => b.key === "Hot Leads")?.count || 0} <span className="text-xs font-normal text-slate-400">orang</span>
                   </div>
-                  <div className="text-[9.5px] text-rose-500 mt-1 font-bold flex items-center justify-between">
-                    <span>Klik Drill-down</span>
+                  <div className="text-[9px] text-rose-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Drill-down</span>
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
                   </div>
                 </div>
@@ -5685,25 +5831,56 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       });
                     }
                   }}
-                  className="bg-emerald-500/5 border border-emerald-500/20 p-3.5 rounded-xl cursor-pointer hover:border-emerald-500/50 transition-all group"
+                  className="bg-emerald-500/5 border border-emerald-500/20 p-3 rounded-xl cursor-pointer hover:border-emerald-500/50 transition-all group"
                 >
                   <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 text-[10px] uppercase font-bold tracking-wider">
                     <span>Leads Survei</span>
-                    <span className="text-xs font-black bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-black bg-emerald-500/10 px-1.5 py-0.5 rounded">
                       {leadQualityAnalysis.surveyPct}%
                     </span>
                   </div>
-                  <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1 font-mono">
+                  <div className="text-xl font-black text-emerald-600 dark:text-emerald-400 mt-1 font-mono">
                     {leadQualityAnalysis.surveyCount} <span className="text-xs font-normal text-slate-400">orang</span>
                   </div>
                   {leadQualityAnalysis.surveyCrossPeriodCount > 0 && (
-                    <div className="text-[9px] text-amber-600 dark:text-amber-400 font-bold mt-0.5 flex items-center gap-1">
+                    <div className="text-[8.5px] text-amber-600 dark:text-amber-400 font-bold mt-0.5 flex items-center gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-                      <span>+{leadQualityAnalysis.surveyCrossPeriodCount} follow-up bulan lalu</span>
+                      <span>+{leadQualityAnalysis.surveyCrossPeriodCount} cross-bulan</span>
                     </div>
                   )}
-                  <div className="text-[9.5px] text-emerald-500 mt-1 font-bold flex items-center justify-between">
-                    <span>Klik Drill-down</span>
+                  <div className="text-[9px] text-emerald-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Drill-down</span>
+                    <span className="group-hover:translate-x-1 transition-transform">→</span>
+                  </div>
+                </div>
+
+                {/* Not Qualified (NQ) Card */}
+                <div 
+                  onClick={() => {
+                    const nqData = leadQualityAnalysis.breakdown.find(b => b.key === "Not Qualified (NQ)");
+                    if (nqData) {
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Daftar Not Qualified (${nqData.percentage}%)`,
+                        subtitle: `Konsumen tidak memenuhi syarat transaksi (SLIK macet, budget kurang, salah lokasi, dll)`,
+                        metricType: "leads",
+                        leadsList: nqData.items
+                      });
+                    }
+                  }}
+                  className="bg-slate-500/5 border border-slate-400/20 p-3 rounded-xl cursor-pointer hover:border-slate-400/50 transition-all group"
+                >
+                  <div className="flex items-center justify-between text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold tracking-wider">
+                    <span>Not Qualified</span>
+                    <span className="text-[10px] font-black bg-slate-500/10 px-1.5 py-0.5 rounded">
+                      {leadQualityAnalysis.breakdown.find(b => b.key === "Not Qualified (NQ)")?.percentage || 0}%
+                    </span>
+                  </div>
+                  <div className="text-xl font-black text-slate-700 dark:text-slate-300 mt-1 font-mono">
+                    {leadQualityAnalysis.breakdown.find(b => b.key === "Not Qualified (NQ)")?.count || 0} <span className="text-xs font-normal text-slate-400">orang</span>
+                  </div>
+                  <div className="text-[9px] text-slate-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Audit Kualitas</span>
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
                   </div>
                 </div>
@@ -5722,20 +5899,691 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       });
                     }
                   }}
-                  className="bg-purple-500/5 border border-purple-500/20 p-3.5 rounded-xl cursor-pointer hover:border-purple-500/50 transition-all group"
+                  className="bg-purple-500/5 border border-purple-500/20 p-3 rounded-xl cursor-pointer hover:border-purple-500/50 transition-all group"
                 >
                   <div className="flex items-center justify-between text-purple-600 dark:text-purple-400 text-[10px] uppercase font-bold tracking-wider">
                     <span>Top Sumber</span>
-                    <span className="text-xs font-black bg-purple-500/10 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-black bg-purple-500/10 px-1.5 py-0.5 rounded">
                       {leadQualityAnalysis.sourceBreakdown[0]?.percentage || 0}%
                     </span>
                   </div>
-                  <div className="text-lg font-black text-purple-600 dark:text-purple-400 mt-1 font-mono truncate" title={leadQualityAnalysis.sourceBreakdown[0]?.source || "-"}>
+                  <div className="text-base font-black text-purple-600 dark:text-purple-400 mt-1 font-mono truncate" title={leadQualityAnalysis.sourceBreakdown[0]?.source || "-"}>
                     {leadQualityAnalysis.sourceBreakdown[0]?.source || "Belum Ada"}
                   </div>
-                  <div className="text-[9.5px] text-purple-500 mt-1 font-bold flex items-center justify-between">
-                    <span>{leadQualityAnalysis.sourceBreakdown[0]?.count || 0} prospek masuk</span>
+                  <div className="text-[9px] text-purple-500 mt-1 font-bold flex items-center justify-between">
+                    <span>{leadQualityAnalysis.sourceBreakdown[0]?.count || 0} prospek</span>
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* ========================================================================= */}
+              {/* EVALUASI FUNNEL TARGET VS REALISASI (PLANNING BULANAN & KPI AUDIT) */}
+              {/* ========================================================================= */}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
+                {/* Header Bar */}
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <div className="p-1.5 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-lg">
+                        <Target className="w-4 h-4" />
+                      </div>
+                      <h4 className="text-xs font-black uppercase text-slate-900 dark:text-white tracking-wider font-mono">
+                        Evaluasi Funnel Target vs Realisasi (Planning Bulanan)
+                      </h4>
+                      <span className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-md text-[9.5px] font-bold">
+                        Best Practice Properti
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      Alur: <span className="font-semibold text-slate-700 dark:text-slate-300">Traffic → Lead → Contacted → Qualified Lead → Appointment → Survey → Negotiation → Booking → Closing</span>
+                    </p>
+                  </div>
+
+                  {/* Actions */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTempFunnelTargets(funnelTargets);
+                        setShowFunnelTargetModal(true);
+                      }}
+                      className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Sesuaikan Target Planning</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const defaultTargets = {
+                          lead: 300,
+                          contacted: 270,
+                          qualified: 75,
+                          appointment: 30,
+                          survey: 18,
+                          negotiation: 12,
+                          booking: 8,
+                          closing: 5,
+                        };
+                        setFunnelTargets(defaultTargets);
+                        localStorage.setItem("best_crm_monthly_funnel_targets", JSON.stringify(defaultTargets));
+                      }}
+                      className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                      title="Kembalikan target ke standar perencanaan (Lead: 300, Closing: 5)"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Default</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Table: Target vs Realisasi */}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 dark:bg-slate-950/50 border-y border-slate-200 dark:border-slate-800 text-[10px] uppercase font-mono font-black text-slate-500 tracking-wider">
+                        <th className="py-2.5 px-3">Stage Funnel</th>
+                        <th className="py-2.5 px-3 text-center">Target</th>
+                        <th className="py-2.5 px-3 text-center">Konversi Planning</th>
+                        <th className="py-2.5 px-3 text-center">Realisasi CRM</th>
+                        <th className="py-2.5 px-3 text-center">Konversi Riil</th>
+                        <th className="py-2.5 px-3 text-center min-w-[120px]">Capaian Target</th>
+                        <th className="py-2.5 px-3 text-center">Status KPI</th>
+                        <th className="py-2.5 px-3 text-center">Validasi Data</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono text-[11px]">
+                      {/* 1. LEAD */}
+                      <tr className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
+                        <td className="py-2.5 px-3 font-sans font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-blue-500"></span>
+                          <span>1. Lead (Inflow Masuk)</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-300">
+                          {funnelTargets.lead}
+                        </td>
+                        <td className="py-2.5 px-3 text-center text-slate-400 font-sans italic">
+                          — (Baseline)
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-blue-600 dark:text-blue-400">
+                          {funnelEvaluation.realLeadCount} prospek
+                        </td>
+                        <td className="py-2.5 px-3 text-center text-slate-600 dark:text-slate-300">
+                          100%
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                              <div 
+                                className="bg-blue-500 h-full rounded-full transition-all"
+                                style={{ width: `${Math.min(parseFloat(funnelEvaluation.leadAttainment), 100)}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-[10px] text-blue-600 dark:text-blue-400">
+                              {funnelEvaluation.leadAttainment}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans font-bold">
+                          {parseFloat(funnelEvaluation.leadAttainment) >= 100 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              Tercapai 🎉
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                              On Track
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Daftar Seluruh Leads Inflow (${funnelEvaluation.realLeadCount} Prospek)`,
+                              subtitle: "Daftar total prospek masuk pada periode terfilter",
+                              metricType: "leads",
+                              leadsList: leadQualityAnalysis.periodLeads
+                            })}
+                            className="text-[10px] font-bold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 underline cursor-pointer"
+                          >
+                            Lihat Prospek
+                          </button>
+                        </td>
+                      </tr>
+
+                      {/* 2. CONTACTED */}
+                      <tr className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
+                        <td className="py-2.5 px-3 font-sans font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-teal-500"></span>
+                          <span>2. Contacted (Terhubung)</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-300">
+                          {funnelTargets.contacted}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-semibold text-slate-700 dark:text-slate-300">
+                          90,0%
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-teal-600 dark:text-teal-400">
+                          {funnelEvaluation.realContactedLeads.length} kontak
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-teal-600 dark:text-teal-400">
+                          {funnelEvaluation.leadToContactedRate}%
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                              <div 
+                                className="bg-teal-500 h-full rounded-full transition-all"
+                                style={{ width: `${Math.min(parseFloat(funnelEvaluation.contactedAttainment), 100)}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-[10px] text-teal-600 dark:text-teal-400">
+                              {funnelEvaluation.contactedAttainment}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans font-bold">
+                          {parseFloat(funnelEvaluation.contactedAttainment) >= 100 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              Tercapai 🎉
+                            </span>
+                          ) : parseFloat(funnelEvaluation.leadToContactedRate) >= 80 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+                              Bagus 🟢
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                              Perlu Boost 🔴
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Daftar Contacted Leads (${funnelEvaluation.realContactedLeads.length} Kontak)`,
+                              subtitle: "Daftar prospek yang telah dihubungi melalui Tangga Follow-Up / WhatsApp",
+                              metricType: "contacted",
+                              leadsList: funnelEvaluation.realContactedLeads
+                            })}
+                            className="text-[10px] font-bold text-teal-600 hover:text-teal-700 dark:text-teal-400 underline cursor-pointer"
+                          >
+                            Lihat Prospek
+                          </button>
+                        </td>
+                      </tr>
+
+                      {/* 3. QUALIFIED LEAD */}
+                      <tr className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
+                        <td className="py-2.5 px-3 font-sans font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                          <span>3. Qualified Lead (Warm & Hot)</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-300">
+                          {funnelTargets.qualified}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-semibold text-slate-700 dark:text-slate-300">
+                          27,8%
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-amber-600 dark:text-amber-400">
+                          {funnelEvaluation.realQualifiedLeads.length} orang
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-amber-600 dark:text-amber-400">
+                          {funnelEvaluation.contactedToQualifiedRate}%
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                              <div 
+                                className="bg-amber-500 h-full rounded-full transition-all"
+                                style={{ width: `${Math.min(parseFloat(funnelEvaluation.qualifiedAttainment), 100)}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-[10px] text-amber-600 dark:text-amber-400">
+                              {funnelEvaluation.qualifiedAttainment}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans font-bold">
+                          {parseFloat(funnelEvaluation.qualifiedAttainment) >= 100 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              Tercapai 🎉
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                              On Progress
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Daftar Qualified Leads (${funnelEvaluation.realQualifiedLeads.length} Orang)`,
+                              subtitle: "Daftar prospek dengan kualifikasi valid (Warm Leads, Hot Leads, Survei)",
+                              metricType: "leads",
+                              leadsList: funnelEvaluation.realQualifiedLeads
+                            })}
+                            className="text-[10px] font-bold text-amber-600 hover:text-amber-700 dark:text-amber-400 underline cursor-pointer"
+                          >
+                            Lihat Prospek
+                          </button>
+                        </td>
+                      </tr>
+
+                      {/* 4. APPOINTMENT */}
+                      <tr className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
+                        <td className="py-2.5 px-3 font-sans font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-cyan-500"></span>
+                          <span>4. Appointment (Jadwal Survei)</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-300">
+                          {funnelTargets.appointment}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-semibold text-slate-700 dark:text-slate-300">
+                          40,0%
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-cyan-600 dark:text-cyan-400">
+                          {funnelEvaluation.realAppointmentLeads.length} jadwal
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-cyan-600 dark:text-cyan-400">
+                          {funnelEvaluation.qualifiedToAppointmentRate}%
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                              <div 
+                                className="bg-cyan-500 h-full rounded-full transition-all"
+                                style={{ width: `${Math.min(parseFloat(funnelEvaluation.appointmentAttainment), 100)}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-[10px] text-cyan-600 dark:text-cyan-400">
+                              {funnelEvaluation.appointmentAttainment}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans font-bold">
+                          {parseFloat(funnelEvaluation.appointmentAttainment) >= 100 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              Tercapai 🎉
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-cyan-100 text-cyan-700 dark:bg-cyan-950/60 dark:text-cyan-300">
+                              On Track
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Daftar Appointment Terjadwal (${funnelEvaluation.realAppointmentLeads.length} Konsumen)`,
+                              subtitle: "Daftar prospek yang telah memiliki janji temu / tanggal survei lokasi",
+                              metricType: "survey",
+                              leadsList: funnelEvaluation.realAppointmentLeads
+                            })}
+                            className="text-[10px] font-bold text-cyan-600 hover:text-cyan-700 dark:text-cyan-400 underline cursor-pointer"
+                          >
+                            Lihat Prospek
+                          </button>
+                        </td>
+                      </tr>
+
+                      {/* 5. SURVEY */}
+                      <tr className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
+                        <td className="py-2.5 px-3 font-sans font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                          <span>5. Survey (Kunjungan Lokasi)</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-300">
+                          {funnelTargets.survey}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-semibold text-slate-700 dark:text-slate-300">
+                          60,0%
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-emerald-600 dark:text-emerald-400">
+                          {funnelEvaluation.realSurveyLeads.length} orang
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-emerald-600 dark:text-emerald-400">
+                          {funnelEvaluation.appointmentToSurveyRate}%
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                              <div 
+                                className="bg-emerald-500 h-full rounded-full transition-all"
+                                style={{ width: `${Math.min(parseFloat(funnelEvaluation.surveyAttainment), 100)}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-[10px] text-emerald-600 dark:text-emerald-400">
+                              {funnelEvaluation.surveyAttainment}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans font-bold">
+                          {parseFloat(funnelEvaluation.surveyAttainment) >= 100 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              Tercapai 🎉
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              {funnelEvaluation.surveyAttainment}% Capaian
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Daftar Kunjungan Survei (${funnelEvaluation.realSurveyLeads.length} Orang)`,
+                              subtitle: "Daftar prospek yang telah hadir langsung ke lokasi properti",
+                              metricType: "survey",
+                              leadsList: funnelEvaluation.realSurveyLeads
+                            })}
+                            className="text-[10px] font-bold text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 underline cursor-pointer"
+                          >
+                            Lihat Prospek
+                          </button>
+                        </td>
+                      </tr>
+
+                      {/* 6. NEGOTIATION */}
+                      <tr className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
+                        <td className="py-2.5 px-3 font-sans font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-violet-500"></span>
+                          <span>6. Negotiation (Tahap Negosiasi)</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-300">
+                          {funnelTargets.negotiation}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-semibold text-slate-700 dark:text-slate-300">
+                          67,0%
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-violet-600 dark:text-violet-400">
+                          {funnelEvaluation.realNegoLeads.length} unit
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-violet-600 dark:text-violet-400">
+                          {funnelEvaluation.surveyToNegoRate}%
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                              <div 
+                                className="bg-violet-500 h-full rounded-full transition-all"
+                                style={{ width: `${Math.min(parseFloat(funnelEvaluation.negoAttainment), 100)}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-[10px] text-violet-600 dark:text-violet-400">
+                              {funnelEvaluation.negoAttainment}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans font-bold">
+                          {parseFloat(funnelEvaluation.negoAttainment) >= 100 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              Tercapai 🎉
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
+                              On Progress
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Daftar Tahap Negosiasi (${funnelEvaluation.realNegoLeads.length} Prospek)`,
+                              subtitle: "Daftar konsumen dalam tahap negosiasi harga, diskon, dan skema bayar",
+                              metricType: "leads",
+                              leadsList: funnelEvaluation.realNegoLeads
+                            })}
+                            className="text-[10px] font-bold text-violet-600 hover:text-violet-700 dark:text-violet-400 underline cursor-pointer"
+                          >
+                            Lihat Prospek
+                          </button>
+                        </td>
+                      </tr>
+
+                      {/* 7. BOOKING */}
+                      <tr className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors">
+                        <td className="py-2.5 px-3 font-sans font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-indigo-500"></span>
+                          <span>7. Booking (Booking Fee / UTJ)</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-300">
+                          {funnelTargets.booking}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-semibold text-slate-700 dark:text-slate-300">
+                          67,0%
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-indigo-600 dark:text-indigo-400">
+                          {funnelEvaluation.realBookingLeads.length} unit
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-indigo-600 dark:text-indigo-400">
+                          {funnelEvaluation.negoToBookingRate}%
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                              <div 
+                                className="bg-indigo-500 h-full rounded-full transition-all"
+                                style={{ width: `${Math.min(parseFloat(funnelEvaluation.bookingAttainment), 100)}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-[10px] text-indigo-600 dark:text-indigo-400">
+                              {funnelEvaluation.bookingAttainment}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans font-bold">
+                          {parseFloat(funnelEvaluation.bookingAttainment) >= 100 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              Tercapai 🎉
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                              On Progress
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Daftar Booking Fee (${funnelEvaluation.realBookingLeads.length} Unit)`,
+                              subtitle: "Daftar konsumen yang telah membayar Uang Tanda Jadi (UTJ)",
+                              metricType: "booking",
+                              leadsList: funnelEvaluation.realBookingLeads
+                            })}
+                            className="text-[10px] font-bold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 underline cursor-pointer"
+                          >
+                            Lihat Prospek
+                          </button>
+                        </td>
+                      </tr>
+
+                      {/* 8. CLOSING */}
+                      <tr className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30 transition-colors bg-emerald-500/5">
+                        <td className="py-2.5 px-3 font-sans font-black text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 ring-2 ring-emerald-500/30"></span>
+                          <span>8. Closing (Akad Kredit / Lunas)</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-slate-800 dark:text-white">
+                          {funnelTargets.closing}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-emerald-700 dark:text-emerald-300">
+                          63,0%
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-emerald-600 dark:text-emerald-400 text-sm">
+                          {funnelEvaluation.realClosingLeads.length} unit
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-black text-emerald-600 dark:text-emerald-400">
+                          {funnelEvaluation.bookingToClosingRate}%
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 h-2 rounded-full overflow-hidden">
+                              <div 
+                                className="bg-emerald-600 h-full rounded-full transition-all"
+                                style={{ width: `${Math.min(parseFloat(funnelEvaluation.closingAttainment), 100)}%` }}
+                              />
+                            </div>
+                            <span className="font-black text-[10px] text-emerald-600 dark:text-emerald-400">
+                              {funnelEvaluation.closingAttainment}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans font-black">
+                          {parseFloat(funnelEvaluation.closingAttainment) >= 100 ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-[9.5px] bg-emerald-600 text-white shadow-xs">
+                              Target Tercapai! 🏆
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              {funnelEvaluation.closingAttainment}% Tercapai
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Daftar Closing / Akad (${funnelEvaluation.realClosingLeads.length} Unit)`,
+                              subtitle: "Daftar unit properti yang telah tuntas akad kredit / pembayaran lunas",
+                              metricType: "closing",
+                              leadsList: funnelEvaluation.realClosingLeads
+                            })}
+                            className="text-[10px] font-black text-emerald-700 hover:text-emerald-800 dark:text-emerald-300 underline cursor-pointer"
+                          >
+                            Lihat Unit
+                          </button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Strategic KPI & NQ Insights Deck (3 Columns) */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  {/* Card 1: NQ & Drop-off Rate (Marketing KPI) */}
+                  <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase text-slate-500 font-mono tracking-wider">
+                        1. Audit NQ & Drop-Off (KPI Iklan)
+                      </span>
+                      <span className="px-2 py-0.5 rounded text-[9.5px] font-mono font-bold bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        {funnelEvaluation.nqRate}% NQ Rate
+                      </span>
+                    </div>
+
+                    <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      Total <span className="font-bold text-slate-900 dark:text-white">{funnelEvaluation.realNqLeads.length} prospek</span> dinyatakan Not Qualified. Dipisahkan dari pipeline agar sales tidak terbebani database zombi.
+                    </div>
+
+                    {/* Breakdown Chips */}
+                    <div className="space-y-1 pt-1 font-mono text-[10px]">
+                      <div className="flex items-center justify-between text-slate-500">
+                        <span>• BI Checking / SLIK Macet:</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">{funnelEvaluation.nqBreakdown.slik.count}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-500">
+                        <span>• Budget Kurang / Cari Subsidi:</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">{funnelEvaluation.nqBreakdown.budget.count}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-500">
+                        <span>• Salah Lokasi / Terlalu Jauh:</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">{funnelEvaluation.nqBreakdown.lokasi.count}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-500">
+                        <span>• Palsu / Tidak Balas WA:</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">{funnelEvaluation.nqBreakdown.fake.count}</span>
+                      </div>
+                    </div>
+
+                    <div className="pt-1.5 border-t border-slate-200/60 dark:border-slate-800/60 text-[9.5px] text-indigo-600 dark:text-indigo-400 font-sans">
+                      💡 <strong>Saran Advertiser:</strong> Jika NQ Budget tinggi, cantumkan cicilan KPR (mulai Rp 4jt-an) di materi iklan.
+                    </div>
+                  </div>
+
+                  {/* Card 2: Contact Rate & Follow-Up SLA (Sales KPI) */}
+                  <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase text-slate-500 font-mono tracking-wider">
+                        2. Disiplin Follow-Up (KPI Sales)
+                      </span>
+                      <span className="px-2 py-0.5 rounded text-[9.5px] font-mono font-bold bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300">
+                        Target: 90,0%
+                      </span>
+                    </div>
+
+                    <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      Realisasi kontak tim sales: <span className="font-black text-teal-600 dark:text-teal-400">{funnelEvaluation.leadToContactedRate}%</span> ({funnelEvaluation.realContactedLeads.length} dari {funnelEvaluation.realLeadCount} leads masuk).
+                    </div>
+
+                    <div className="space-y-1.5 pt-1 text-[10.5px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Kecepatan Respons (SLA):</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">&lt; 15 Menit</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Tangga Follow-Up:</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">14 Hari Terjadwal</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Kualifikasi Cepat:</span>
+                        <span className="font-bold text-emerald-600 dark:text-emerald-400">Tombol Catatan Cepat</span>
+                      </div>
+                    </div>
+
+                    <div className="pt-1.5 border-t border-slate-200/60 dark:border-slate-800/60 text-[9.5px] text-teal-600 dark:text-teal-400 font-sans">
+                      ⚡ <strong>Saran Sales:</strong> Follow-up dalam 15 menit pertama meningkatkan konversi survei hingga 3x lipat.
+                    </div>
+                  </div>
+
+                  {/* Card 3: Closing Efficiency */}
+                  <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase text-slate-500 font-mono tracking-wider">
+                        3. Efisiensi Closing (Deal Won)
+                      </span>
+                      <span className="px-2 py-0.5 rounded text-[9.5px] font-mono font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        Target: {funnelTargets.closing} Unit
+                      </span>
+                    </div>
+
+                    <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                      Realisasi closing: <span className="font-black text-emerald-600 dark:text-emerald-400">{funnelEvaluation.realClosingLeads.length} unit</span> ({funnelEvaluation.closingAttainment}% dari target planning).
+                    </div>
+
+                    <div className="space-y-1.5 pt-1 text-[10.5px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Rasio Survei ke Nego:</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">{funnelEvaluation.surveyToNegoRate}%</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Rasio Nego ke Booking:</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">{funnelEvaluation.negoToBookingRate}%</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Rasio Booking ke Closing:</span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">{funnelEvaluation.bookingToClosingRate}%</span>
+                      </div>
+                    </div>
+
+                    <div className="pt-1.5 border-t border-slate-200/60 dark:border-slate-800/60 text-[9.5px] text-emerald-600 dark:text-emerald-400 font-sans">
+                      🎯 <strong>Kunci Sukses:</strong> Pastikan konsumen yang survei didampingi sales berpengalaman dan disodori promo unit.
+                    </div>
                   </div>
                 </div>
               </div>
@@ -7688,6 +8536,175 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               </button>
             </div>
 
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PENGATURAN TARGET FUNNEL PLANNING */}
+      {showFunnelTargetModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            {/* Modal Header */}
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950/50">
+              <div className="flex items-center gap-2">
+                <div className="p-1.5 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-lg">
+                  <Target className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-slate-800 dark:text-slate-100 uppercase tracking-wide font-mono">
+                    Atur Target Funnel Planning
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Sesuaikan angka target bulanan untuk mengukur rasio pencapaian riil
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowFunnelTargetModal(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <CloseXIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 overflow-y-auto space-y-4">
+              <div className="bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 rounded-xl p-3 text-xs text-indigo-800 dark:text-indigo-300 space-y-1">
+                <span className="font-bold block">💡 Panduan Target Standar Properti:</span>
+                <p className="text-[11px] leading-relaxed text-indigo-700/90 dark:text-indigo-300/80">
+                  Target default: <strong>300 Leads</strong> → <strong>270 Contacted</strong> (90%) → <strong>75 Qualified</strong> (27.8%) → <strong>30 Appointment</strong> (40%) → <strong>18 Survey</strong> (60%) → <strong>12 Nego</strong> (67%) → <strong>8 Booking</strong> (67%) → <strong>5 Closing</strong> (63%).
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3.5">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">
+                    1. Target Lead (Inflow)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={tempFunnelTargets.lead}
+                    onChange={(e) => setTempFunnelTargets({ ...tempFunnelTargets, lead: Math.max(1, parseInt(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">
+                    2. Target Contacted
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={tempFunnelTargets.contacted}
+                    onChange={(e) => setTempFunnelTargets({ ...tempFunnelTargets, contacted: Math.max(1, parseInt(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">
+                    3. Target Qualified Lead
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={tempFunnelTargets.qualified}
+                    onChange={(e) => setTempFunnelTargets({ ...tempFunnelTargets, qualified: Math.max(1, parseInt(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">
+                    4. Target Appointment (Jadwal)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={tempFunnelTargets.appointment}
+                    onChange={(e) => setTempFunnelTargets({ ...tempFunnelTargets, appointment: Math.max(1, parseInt(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">
+                    5. Target Survey (Kunjungan)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={tempFunnelTargets.survey}
+                    onChange={(e) => setTempFunnelTargets({ ...tempFunnelTargets, survey: Math.max(1, parseInt(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">
+                    6. Target Negotiation
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={tempFunnelTargets.negotiation}
+                    onChange={(e) => setTempFunnelTargets({ ...tempFunnelTargets, negotiation: Math.max(1, parseInt(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">
+                    7. Target Booking (UTJ)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={tempFunnelTargets.booking}
+                    onChange={(e) => setTempFunnelTargets({ ...tempFunnelTargets, booking: Math.max(1, parseInt(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">
+                    8. Target Closing (Akad / Lunas)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={tempFunnelTargets.closing}
+                    onChange={(e) => setTempFunnelTargets({ ...tempFunnelTargets, closing: Math.max(1, parseInt(e.target.value) || 0) })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono font-bold text-slate-800 dark:text-slate-200 focus:ring-1 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50 dark:bg-slate-950/50">
+              <button
+                type="button"
+                onClick={() => setShowFunnelTargetModal(false)}
+                className="px-4 py-2 bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold rounded-xl transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFunnelTargets(tempFunnelTargets);
+                  localStorage.setItem("best_crm_monthly_funnel_targets", JSON.stringify(tempFunnelTargets));
+                  setShowFunnelTargetModal(false);
+                }}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-colors shadow-xs cursor-pointer flex items-center gap-1.5"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Simpan Target</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
