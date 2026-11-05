@@ -71,11 +71,34 @@ const COLORS = ["#1E3A8A", "#22C55E", "#EAB308", "#F97316", "#EC4899", "#8B5CF6"
  * 4. Catatan / notes containing "survey" or "survei"
  */
 export const hasEverReachedSurvey = (lead: Lead): boolean => {
-  if (!lead) return false;
+  if (!lead || !lead.status) return false;
+  const st = lead.status.trim();
+  const lower = st.toLowerCase();
   
   // FOKUS STRICT PADA STATUS LEADS / STAGE PIPELINE (Hanya "Survey", "Negosiasi", "Booking", "Closing")
-  // Hot Leads, Warm Leads, Cold Leads, NQ, Database Baru DITOLAK (meskipun ada catatan/rencana survey)
-  return ["Survey", "Negosiasi", "Booking", "Closing"].includes(lead.status);
+  // Hot Leads, Warm Leads, Cold Leads, NQ, Database Baru DITOLAK MUTLAK
+  if (
+    lower.includes("not qualified") || 
+    lower.includes("nq") || 
+    lower.includes("cold") || 
+    lower.includes("warm") || 
+    lower.includes("hot") || 
+    lower.includes("database baru")
+  ) {
+    return false;
+  }
+
+  return (
+    st === "Survey" || 
+    st === "Survei" || 
+    st === "Negosiasi" || 
+    st === "Booking" || 
+    st === "Closing" || 
+    lower.includes("survey") || 
+    lower.includes("survei") || 
+    lower.includes("closing") || 
+    lower.includes("booking")
+  );
 };
 
 /**
@@ -113,6 +136,12 @@ export const hasEverReachedClosing = (lead: Lead): boolean => {
  */
 export const getSurveyDate = (lead: Lead): string => {
   if (!lead) return "-";
+
+  // Tanggal survei fisik valid HANYA berlaku untuk prospek yang telah mencapai tahap Survei / Negosiasi / Booking / Closing
+  // Prospek berstatus Cold Leads, Warm Leads, Hot Leads, dan Not Qualified (NQ) TIDAK BOLEH memiliki tanggal survei valid
+  if (!hasEverReachedSurvey(lead)) {
+    return "-";
+  }
 
   if (lead.surveyDate && lead.surveyDate.trim().length > 0) {
     return lead.surveyDate.split("T")[0];
@@ -558,11 +587,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     // Comprehensive survey identification across both period leads and cross-period leads
     const surveyLeadsMap = new Map<string, Lead>();
 
-    // A. Prospek yang masuk di periode ini dan mencapai status survei atau tanggal surveinya tercatat
+    // A. Prospek yang masuk di periode ini dan mencapai status survei fisik / valid
     periodLeads.forEach(l => {
-      const isSurveyStage = l.status === "Survey" || l.status === "Survei" || (l.status && (l.status.toLowerCase().includes("survei") || l.status.toLowerCase().includes("survey")));
-      const sDate = getSurveyDate(l);
-      if (isSurveyStage || (sDate !== "-" && isDateInFilterPeriod(sDate))) {
+      // Valid survey HANYA untuk prospek yang benar-benar berstatus Survey, Negosiasi, Booking, atau Closing
+      // Prospek Cold Leads, Warm Leads, Hot Leads, dan Not Qualified (NQ) DITOLAK MUTLAK
+      if (hasEverReachedSurvey(l)) {
         surveyLeadsMap.set(l.id, l);
       }
     });
@@ -571,7 +600,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     baseLeads.forEach(l => {
       const sDate = getSurveyDate(l);
       if (sDate !== "-" && isDateInFilterPeriod(sDate)) {
-        if (hasEverReachedSurvey(l) || (l.status && (l.status.toLowerCase().includes("survei") || l.status.toLowerCase().includes("survey")))) {
+        if (hasEverReachedSurvey(l)) {
           surveyLeadsMap.set(l.id, l);
         }
       }
