@@ -25,7 +25,8 @@ import {
   CheckSquare,
   Coins,
   FileCheck,
-  MessageSquare
+  MessageSquare,
+  KeyRound
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 
@@ -119,19 +120,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* User Mini Profile */}
+      {/* User Mini Profile with Quick PIN Access */}
       {currentUser && (
-        <div className={`p-4 border-b border-slate-800/80 bg-slate-950/40 shrink-0 ${collapsed ? "lg:text-center" : ""}`}>
-          <div className="flex items-center gap-3">
-            <img 
-              src={currentUser.avatar} 
-              alt={currentUser.name} 
-              referrerPolicy="no-referrer"
-              className="w-9 h-9 rounded-full object-cover border-2 border-orange-500/80 hover:scale-105 transition-transform shrink-0"
-            />
+        <div className={`p-3.5 border-b border-slate-800/80 bg-slate-950/40 shrink-0 ${collapsed ? "lg:text-center" : ""}`}>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent("open-change-pin-modal"))}
+              className="relative group shrink-0 cursor-pointer"
+              title="Klik untuk Ubah PIN Privat"
+            >
+              <img 
+                src={currentUser.avatar} 
+                alt={currentUser.name} 
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 rounded-full object-cover border-2 border-orange-500/80 group-hover:scale-105 group-hover:border-orange-400 transition-all shrink-0"
+              />
+              <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 bg-slate-900 border border-slate-700 rounded-full flex items-center justify-center text-orange-400 group-hover:bg-orange-500 group-hover:text-white transition-colors">
+                <KeyRound className="w-2 h-2" />
+              </span>
+            </button>
             {(!collapsed || (collapsed && window.innerWidth < 1024)) && (
               <div className="min-w-0 flex-1 text-left">
-                <p className="text-sm font-semibold truncate text-slate-200">{currentUser.name}</p>
+                <div className="flex items-center justify-between gap-1">
+                  <p className="text-sm font-semibold truncate text-slate-200">{currentUser.name}</p>
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent("open-change-pin-modal"))}
+                    className="p-1 text-slate-400 hover:text-orange-400 hover:bg-slate-850 rounded-md transition-colors cursor-pointer"
+                    title="Ubah PIN Privat Anda"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-orange-400" />
+                  </button>
+                </div>
                 <div className="flex items-center gap-1.5 mt-0.5">
                   <span className={`text-[10px] uppercase tracking-wider px-1.5 py-0.2 rounded font-bold ${
                     currentUser.role === "Admin" || currentUser.role === "Owner" ? "bg-red-500/20 text-red-400 border border-red-500/30" :

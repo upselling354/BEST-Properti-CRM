@@ -126,6 +126,7 @@ export const UserManagementView: React.FC = () => {
   const [newUserTargetClosings, setNewUserTargetClosings] = useState(3);
   const [newUserTargetWhatsappBlast, setNewUserTargetWhatsappBlast] = useState(100);
   const [newUserTargetPostingSosmed, setNewUserTargetPostingSosmed] = useState(10);
+  const [newUserPin, setNewUserPin] = useState("");
 
   // Form states - Edit User
   const [editName, setEditName] = useState("");
@@ -139,9 +140,11 @@ export const UserManagementView: React.FC = () => {
   const [editTargetClosings, setEditTargetClosings] = useState(3);
   const [editTargetWhatsappBlast, setEditTargetWhatsappBlast] = useState(100);
   const [editTargetPostingSosmed, setEditTargetPostingSosmed] = useState(10);
+  const [editPin, setEditPin] = useState("");
 
   // Reset Password states
   const [newResetPassword, setNewResetPassword] = useState("");
+  const [newResetPin, setNewResetPin] = useState("");
   const [showResetNotifier, setShowResetNotifier] = useState(false);
   const [notifierChannel, setNotifierChannel] = useState<"whatsapp" | "email">("whatsapp");
 
@@ -190,6 +193,7 @@ export const UserManagementView: React.FC = () => {
       email: newUserEmail.trim().toLowerCase(),
       phone: newUserPhone.trim(),
       password: newUserPassword,
+      pin: newUserPin.trim() || undefined,
       role: newUserRole,
       avatar: `https://images.unsplash.com/photo-${1500000000000 + Math.floor(Math.random() * 900000)}?w=150&auto=format&fit=crop&q=80`,
       assignedProject: "Arcadia Townhouse",
@@ -215,6 +219,7 @@ export const UserManagementView: React.FC = () => {
     setNewUserEmail("");
     setNewUserPhone("");
     setNewUserPassword("");
+    setNewUserPin("");
     setNewUserRole("Sales");
     setNewUserStatus("active");
     setNewUserPermissions(DEFAULT_PERMISSIONS["Sales"]);
@@ -231,6 +236,7 @@ export const UserManagementView: React.FC = () => {
     setEditName(user.name);
     setEditEmail(user.email);
     setEditPhone(user.phone);
+    setEditPin(user.pin || (user.phone ? user.phone.replace(/\D/g, "").slice(-4) || "1234" : "1234"));
     setEditRole(user.role);
     setEditStatus(user.status || "active");
     setEditPermissions(user.permissions || DEFAULT_PERMISSIONS[user.role] || []);
@@ -257,6 +263,7 @@ export const UserManagementView: React.FC = () => {
       name: editName.trim(),
       email: editEmail.trim().toLowerCase(),
       phone: editPhone.trim(),
+      pin: editPin.trim() || undefined,
       role: editRole,
       status: editStatus,
       permissions: editPermissions,
@@ -334,6 +341,7 @@ export const UserManagementView: React.FC = () => {
     let pass = "";
     for (let i = 0; i < 8; i++) pass += vocab.charAt(Math.floor(Math.random() * vocab.length));
     setNewResetPassword(pass);
+    setNewResetPin(user.pin || (user.phone ? user.phone.replace(/\D/g, "").slice(-4) || "1234" : "1234"));
     setShowResetNotifier(false);
     setIsResetOpen(true);
   };
@@ -350,7 +358,8 @@ export const UserManagementView: React.FC = () => {
 
     const updated: TeamMember = {
       ...selectedUser,
-      password: newResetPassword
+      password: newResetPassword,
+      pin: newResetPin.trim() || undefined
     };
 
     updateTeamMember(updated);
@@ -369,7 +378,7 @@ export const UserManagementView: React.FC = () => {
   // Copy notification string helper
   const getSimulatedNotificationString = (): string => {
     if (!selectedUser) return "";
-    return `Yth. Rekan BEST Property: *${selectedUser.name}* (Role: ${selectedUser.role}).\nAdministrator Anda telah melakukan perubahan/reset kata sandi baru untuk akses masuk ke Aplikasi CRM BEST Property:\n\n🔑 *Email*: ${selectedUser.email}\n🔑 *Sandi*: ${newResetPassword}\n\nSilakan masuk melalui portal web CRM secara aman. Terima kasih!\n_https://bestproperty.co.id/_`;
+    return `Yth. Rekan BEST Property: *${selectedUser.name}* (Role: ${selectedUser.role}).\nAdministrator Anda telah melakukan perubahan/reset kredensial baru untuk akses masuk ke Aplikasi CRM BEST Property:\n\n🔑 *Email*: ${selectedUser.email}\n🔑 *Sandi*: ${newResetPassword}\n🔒 *PIN Cepat (4-Digit)*: ${newResetPin || selectedUser.pin || (selectedUser.phone ? selectedUser.phone.replace(/\D/g, "").slice(-4) || "1234" : "1234")}\n\nSilakan masuk melalui portal web CRM secara aman. Anda juga dapat mengubah PIN privat secara mandiri kapan saja di menu profil akun Anda. Terima kasih!\n_https://bestproperty.co.id/_`;
   };
 
   const handleCopyNotificationText = () => {
@@ -740,9 +749,14 @@ export const UserManagementView: React.FC = () => {
                               <Smartphone className="w-3.5 h-3.5 text-slate-400" />
                               <span>{user.phone || "-"}</span>
                             </div>
-                            <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-mono text-[10px] font-semibold">
+                            <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold flex-wrap">
                               <Key className="w-3 h-3 text-amber-500 shrink-0" />
-                              <span>PIN Cepat: {user.pin || (user.phone ? user.phone.replace(/\D/g, "").slice(-4) || "1234" : "1234")}</span>
+                              <span className="text-amber-600 dark:text-amber-400">PIN: {user.pin || (user.phone ? user.phone.replace(/\D/g, "").slice(-4) || "1234" : "1234")}</span>
+                              {user.pin ? (
+                                <span className="text-[8.5px] px-1.5 py-0.2 rounded font-sans font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">Privat</span>
+                              ) : (
+                                <span className="text-[8.5px] px-1.5 py-0.2 rounded font-sans font-medium bg-slate-100 dark:bg-slate-800 text-slate-400 border border-slate-200 dark:border-slate-700">Default WA</span>
+                              )}
                             </div>
                           </td>
 
@@ -1078,6 +1092,25 @@ export const UserManagementView: React.FC = () => {
                     <option value="inactive">Nonaktif (Sandi Ditangguhkan)</option>
                   </select>
                 </div>
+
+                {/* 4 Digit PIN Cepat (Opsional) */}
+                <div className="space-y-1.5 md:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <Key className="w-3.5 h-3.5 text-amber-500" />
+                      <span>PIN Cepat 4-Digit (Opsional)</span>
+                    </label>
+                    <span className="text-[10px] text-slate-400">Default: 4 digit nomor WA</span>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    placeholder="Kosongkan jika ingin default 4 digit no. WA"
+                    value={newUserPin}
+                    onChange={(e) => setNewUserPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    className="w-full p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono tracking-widest font-bold"
+                  />
+                </div>
               </div>
 
               {/* Individual KPI Targets for New User */}
@@ -1298,6 +1331,37 @@ export const UserManagementView: React.FC = () => {
                     <option value="CS">Customer Service (CS)</option>
                   </select>
                 </div>
+
+                {/* 4 Digit PIN Cepat */}
+                <div className="space-y-1.5 md:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                      <Key className="w-3.5 h-3.5 text-amber-500" />
+                      <span>PIN Cepat Privat (4 Digit Angka)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleanDigits = (editPhone || "").replace(/\D/g, "");
+                        setEditPin(cleanDigits.length >= 4 ? cleanDigits.slice(-4) : "1234");
+                      }}
+                      className="text-[10.5px] text-orange-600 dark:text-orange-400 hover:underline font-semibold cursor-pointer"
+                    >
+                      Reset ke 4 Digit No. WA
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    placeholder="Contoh: 1234"
+                    value={editPin}
+                    onChange={(e) => setEditPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    className="w-full p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs rounded-xl focus:outline-none font-mono tracking-widest font-black text-slate-800 dark:text-slate-100"
+                  />
+                  <p className="text-[10px] text-slate-400">
+                    PIN 4 digit privat yang dipakai oleh user ini saat login cepat. User juga dapat menggantinya secara mandiri kapan saja di area profil Topbar.
+                  </p>
+                </div>
               </div>
 
               {/* Individual KPI Targets */}
@@ -1475,6 +1539,32 @@ export const UserManagementView: React.FC = () => {
                     </button>
                   </div>
                   <p className="text-[10px] text-slate-400">Password disarankan minimal 4 karakter kombinasi huruf & angka.</p>
+                </div>
+
+                {/* 4 Digit PIN Login Cepat */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-500 dark:text-slate-400 block">4 Digit PIN Login Cepat</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleanDigits = (selectedUser.phone || "").replace(/\D/g, "");
+                        setNewResetPin(cleanDigits.length >= 4 ? cleanDigits.slice(-4) : "1234");
+                      }}
+                      className="text-[10px] text-orange-600 dark:text-orange-400 font-bold hover:underline cursor-pointer"
+                    >
+                      Reset ke No. WA
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    placeholder="4 digit angka"
+                    value={newResetPin}
+                    onChange={(e) => setNewResetPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    className="w-full p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono font-bold tracking-widest rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                  <p className="text-[10px] text-slate-400">PIN 4-digit yang dipakai sales untuk login cepat.</p>
                 </div>
 
                 <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800 mt-5">

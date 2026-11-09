@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { 
   Menu, 
   Bell, 
@@ -16,7 +16,16 @@ import {
   CloudOff,
   Cloud,
   RefreshCw,
-  Trash2
+  Trash2,
+  KeyRound,
+  Lock,
+  LogOut,
+  Eye,
+  EyeOff,
+  User,
+  Smartphone,
+  Shield,
+  Check
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { UserRole } from "../types";
@@ -47,12 +56,100 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
     syncNow,
     clearFailed,
     retryFailed,
-    lastSyncTime
+    lastSyncTime,
+    updateTeamMember,
+    logout,
+    addActivityLog
   } = useCRM();
 
   const [showSyncPopover, setShowSyncPopover] = useState(false);
   const [showRoleDropdown, setShowRoleDropdown] = useState(false);
   const [showNotifPopover, setShowNotifPopover] = useState(false);
+  const [showProfileDropdown, setShowProfileDropdown] = useState(false);
+  const [isPinModalOpen, setIsPinModalOpen] = useState(false);
+  const [currentPinInput, setCurrentPinInput] = useState("");
+  const [newPinInput, setNewPinInput] = useState("");
+  const [confirmPinInput, setConfirmPinInput] = useState("");
+  const [showPinPlain, setShowPinPlain] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [pinSuccess, setPinSuccess] = useState<string | null>(null);
+  const [isSavingPin, setIsSavingPin] = useState(false);
+
+  useEffect(() => {
+    const handleOpenPin = () => {
+      setShowProfileDropdown(false);
+      setIsPinModalOpen(true);
+      setPinError(null);
+      setPinSuccess(null);
+      setCurrentPinInput("");
+      setNewPinInput("");
+      setConfirmPinInput("");
+    };
+    window.addEventListener("open-change-pin-modal", handleOpenPin);
+    return () => window.removeEventListener("open-change-pin-modal", handleOpenPin);
+  }, []);
+
+  const getCurrentExpectedPin = (): string => {
+    if (!currentUser) return "1234";
+    if (currentUser.pin && currentUser.pin.trim()) {
+      return currentUser.pin.trim();
+    }
+    const cleanDigits = (currentUser.phone || "").replace(/\D/g, "");
+    return cleanDigits.length >= 4 ? cleanDigits.slice(-4) : "1234";
+  };
+
+  const handleSaveNewPin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    setPinError(null);
+    setPinSuccess(null);
+
+    const expectedPin = getCurrentExpectedPin();
+    if (currentPinInput.trim() !== expectedPin) {
+      setPinError("PIN Lama salah! Jika belum pernah diubah, ketik 4 digit terakhir nomor WhatsApp Anda.");
+      return;
+    }
+
+    const cleanNewPin = newPinInput.replace(/\D/g, "");
+    if (cleanNewPin.length !== 4) {
+      setPinError("PIN Baru harus tepat 4 digit angka (0-9)!");
+      return;
+    }
+
+    if (cleanNewPin !== confirmPinInput.replace(/\D/g, "")) {
+      setPinError("Konfirmasi PIN Baru tidak cocok!");
+      return;
+    }
+
+    setIsSavingPin(true);
+    try {
+      const updatedUser = {
+        ...currentUser,
+        pin: cleanNewPin
+      };
+      updateTeamMember(updatedUser);
+      if (addActivityLog) {
+        addActivityLog(
+          currentUser.id,
+          currentUser.name,
+          "Ubah PIN Privat",
+          `${currentUser.name} berhasil memperbarui 4 digit PIN privat login mandiri.`
+        );
+      }
+      setPinSuccess("PIN privat Anda berhasil diperbarui 100%! Mulai sekarang, gunakan PIN baru ini untuk login.");
+      setTimeout(() => {
+        setIsPinModalOpen(false);
+        setPinSuccess(null);
+        setCurrentPinInput("");
+        setNewPinInput("");
+        setConfirmPinInput("");
+      }, 1500);
+    } catch (err: any) {
+      setPinError(err?.message || "Gagal menyimpan PIN baru. Silakan coba kembali.");
+    } finally {
+      setIsSavingPin(false);
+    }
+  };
   const [isSyncing, setIsSyncing] = useState(false);
 
   const handleManualSync = async () => {
@@ -329,17 +426,283 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
           )}
         </div>
 
-        {/* Profile Avatar / Quick Details */}
-        <div className="flex items-center gap-2 pl-2 border-l border-slate-200 dark:border-slate-800 hidden md:flex">
+        {/* Profile Avatar & Interactive Account Dropdown */}
+        <div className="relative pl-2 border-l border-slate-200 dark:border-slate-800">
           {currentUser && (
-            <div className="text-right">
-              <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{currentUser.name}</p>
-              <p className="text-[10px] text-slate-400 leading-none">{currentUser.role === 'Admin' ? 'Direktur Penjualan' : currentUser.role}</p>
-            </div>
+            <button
+              onClick={() => setShowProfileDropdown(!showProfileDropdown)}
+              className="flex items-center gap-2 p-1 sm:px-2 sm:py-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-left group cursor-pointer"
+              title="Profil & Pengaturan PIN Privat"
+            >
+              <div className="relative">
+                <img 
+                  src={currentUser.avatar || "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=100&auto=format&fit=crop&q=80"} 
+                  alt={currentUser.name} 
+                  referrerPolicy="no-referrer"
+                  className="w-8 h-8 rounded-full object-cover border-2 border-orange-500/80 group-hover:scale-105 transition-transform shrink-0"
+                />
+                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 border-2 border-white dark:border-slate-900 rounded-full" />
+              </div>
+              <div className="hidden md:block text-left">
+                <p className="text-xs font-bold text-slate-800 dark:text-slate-200 group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors">
+                  {currentUser.name}
+                </p>
+                <p className="text-[10px] text-slate-400 leading-none">
+                  {currentUser.role === 'Admin' ? 'Direktur Penjualan' : currentUser.role}
+                </p>
+              </div>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 transition-transform" />
+            </button>
+          )}
+
+          {/* Profile Dropdown Menu */}
+          {showProfileDropdown && currentUser && (
+            <>
+              <div 
+                className="fixed inset-0 z-40" 
+                onClick={() => setShowProfileDropdown(false)} 
+              />
+              <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-slate-950 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 z-50 animate-fade-in font-sans">
+                {/* User Identity Card */}
+                <div className="flex items-center gap-3 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+                  <img 
+                    src={currentUser.avatar || "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=100&auto=format&fit=crop&q=80"} 
+                    alt={currentUser.name} 
+                    referrerPolicy="no-referrer"
+                    className="w-11 h-11 rounded-full object-cover border-2 border-orange-500/80 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                      {currentUser.name}
+                    </h4>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {currentUser.email}
+                    </p>
+                    <div className="flex items-center gap-1.5 mt-1">
+                      <span className={`text-[9.5px] uppercase tracking-wider font-extrabold px-1.5 py-0.2 rounded border ${
+                        currentUser.role === "Admin" || currentUser.role === "Owner" ? "bg-red-500/10 text-red-500 border-red-500/30" :
+                        currentUser.role === "Manager" ? "bg-purple-500/10 text-purple-500 border-purple-500/30" :
+                        "bg-blue-500/10 text-blue-500 border-blue-500/30"
+                      }`}>
+                        {currentUser.role}
+                      </span>
+                      {currentUser.phone && (
+                        <span className="text-[10px] text-slate-400 font-mono truncate">
+                          WA: {currentUser.phone}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* PIN Security Badge Status */}
+                <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+                  currentUser.pin 
+                    ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300"
+                    : "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300"
+                }`}>
+                  {currentUser.pin ? (
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  )}
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-[11px]">
+                      {currentUser.pin ? "PIN Privat Kustom Aktif" : "PIN Masih Standar Default"}
+                    </p>
+                    <p className="text-[10px] opacity-80 leading-relaxed">
+                      {currentUser.pin 
+                        ? "Data leads dan komisi Anda aman terlindungi."
+                        : "Saat ini memakai 4 digit no. WA. Segera ubah ke PIN rahasia Anda!"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Action Buttons */}
+                <div className="space-y-1.5 pt-1">
+                  <button
+                    onClick={() => {
+                      setShowProfileDropdown(false);
+                      setIsPinModalOpen(true);
+                      setPinError(null);
+                      setPinSuccess(null);
+                      setCurrentPinInput("");
+                      setNewPinInput("");
+                      setConfirmPinInput("");
+                    }}
+                    className="w-full flex items-center justify-between p-2.5 rounded-xl bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/40 dark:hover:bg-orange-900/50 text-orange-700 dark:text-orange-300 font-bold text-xs border border-orange-200 dark:border-orange-800/60 transition-all cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-orange-500 group-hover:rotate-12 transition-transform" />
+                      <span>Ubah 4 Digit PIN Privat</span>
+                    </div>
+                    <span className="text-[10px] bg-orange-200/60 dark:bg-orange-800/60 px-1.5 py-0.5 rounded font-mono">
+                      Keamanan
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setShowProfileDropdown(false);
+                      logout();
+                    }}
+                    className="w-full flex items-center gap-2 p-2.5 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 font-semibold text-xs transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Keluar dari Akun</span>
+                  </button>
+                </div>
+              </div>
+            </>
           )}
         </div>
 
       </div>
+
+      {/* ========================================================= */}
+      {/* MODAL UBAH 4 DIGIT PIN PRIVAT MANDIRI UNTUK SEMUA USER   */}
+      {/* ========================================================= */}
+      {isPinModalOpen && currentUser && (
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in font-sans">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 sm:p-7 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl relative space-y-5">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center text-orange-600 dark:text-orange-400 shrink-0">
+                  <KeyRound className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    Ubah 4 Digit PIN Privat
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Akun: <span className="font-semibold text-slate-700 dark:text-slate-300">{currentUser.name}</span> ({currentUser.role})
+                  </p>
+                </div>
+              </div>
+              <button 
+                type="button"
+                onClick={() => setIsPinModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Notification alert states */}
+            {pinError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2 animate-shake">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
+                <span>{pinError}</span>
+              </div>
+            )}
+
+            {pinSuccess && (
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-xs flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />
+                <span>{pinSuccess}</span>
+              </div>
+            )}
+
+            {/* Form Fields */}
+            <form onSubmit={handleSaveNewPin} className="space-y-4">
+              {/* Field 1: PIN Saat Ini */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    PIN Lama / Saat Ini *
+                  </label>
+                  <span className="text-[10px] text-slate-400 italic">
+                    (Default: 4 digit no. WA)
+                  </span>
+                </div>
+                <input
+                  type={showPinPlain ? "text" : "password"}
+                  maxLength={4}
+                  required
+                  placeholder="Ketik 4 digit PIN lama"
+                  value={currentPinInput}
+                  onChange={(e) => setCurrentPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                  className="w-full p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-center font-mono text-base tracking-widest font-black text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
+                />
+                <p className="text-[10px] text-slate-400">
+                  Jika belum pernah diubah, ketik 4 digit terakhir nomor WhatsApp terdaftar Anda.
+                </p>
+              </div>
+
+              {/* Field 2: PIN Baru */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    4 Digit PIN Baru *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowPinPlain(!showPinPlain)}
+                    className="text-[11px] text-orange-600 dark:text-orange-400 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    {showPinPlain ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    <span>{showPinPlain ? "Sembunyikan" : "Perlihatkan"}</span>
+                  </button>
+                </div>
+                <input
+                  type={showPinPlain ? "text" : "password"}
+                  maxLength={4}
+                  required
+                  placeholder="Ketik 4 digit angka baru (0-9)"
+                  value={newPinInput}
+                  onChange={(e) => setNewPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                  className="w-full p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-center font-mono text-base tracking-widest font-black text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
+                />
+              </div>
+
+              {/* Field 3: Konfirmasi PIN Baru */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Ulangi Konfirmasi PIN Baru *
+                </label>
+                <input
+                  type={showPinPlain ? "text" : "password"}
+                  maxLength={4}
+                  required
+                  placeholder="Ketik ulang 4 digit PIN baru"
+                  value={confirmPinInput}
+                  onChange={(e) => setConfirmPinInput(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                  className="w-full p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-center font-mono text-base tracking-widest font-black text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
+                />
+              </div>
+
+              {/* Modal Buttons */}
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsPinModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingPin || newPinInput.length !== 4 || confirmPinInput.length !== 4}
+                  className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white text-xs font-bold shadow-lg shadow-orange-600/20 transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isSavingPin ? (
+                    <>
+                      <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Menyimpan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Simpan PIN Baru</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </header>
   );
 };
