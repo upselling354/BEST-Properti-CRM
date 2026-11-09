@@ -587,12 +587,20 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     // Comprehensive survey identification across both period leads and cross-period leads
     const surveyLeadsMap = new Map<string, Lead>();
 
-    // A. Prospek yang masuk di periode ini dan mencapai status survei fisik / valid
+    // A. Prospek yang masuk di periode ini dan mencapai status survei fisik / valid di periode ini
     periodLeads.forEach(l => {
       // Valid survey HANYA untuk prospek yang benar-benar berstatus Survey, Negosiasi, Booking, atau Closing
       // Prospek Cold Leads, Warm Leads, Hot Leads, dan Not Qualified (NQ) DITOLAK MUTLAK
       if (hasEverReachedSurvey(l)) {
-        surveyLeadsMap.set(l.id, l);
+        const sDate = getSurveyDate(l);
+        // Anti-Duplikasi & Sinkronisasi Tanggal Kunjungan Fisik:
+        // Jika prospek memiliki tanggal survei spesifik, pastikan tanggal surveinya jatuh pada periode ini.
+        // Jika tanggal surveinya di masa depan/bulan lain (misal: lead masuk Okt, survei Nov),
+        // JANGAN dihitung di periode ini agar tidak dihitung ganda! Prospek tersebut
+        // akan dihitung secara sah dan tepat pada periode pelaksanaan survei fisiknya.
+        if (sDate === "-" || isDateInFilterPeriod(sDate)) {
+          surveyLeadsMap.set(l.id, l);
+        }
       }
     });
 
@@ -732,10 +740,10 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       sourceMap[src].count++;
       sourceMap[src].leads.push(lead);
 
-      const st = (lead.status || "").toLowerCase();
-      if (st.includes("survei") || st.includes("survey")) {
+      if (surveyLeadsMap.has(lead.id)) {
         sourceMap[src].surveyCount++;
       }
+      const st = (lead.status || "").toLowerCase();
       if (st.includes("closing") || st.includes("akad")) {
         sourceMap[src].closingCount++;
       }
