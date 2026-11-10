@@ -788,6 +788,37 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const closingPeriodInflowCount = allClosingLeadsInPeriod.filter(l => isDateInFilterPeriod(l.createdAt)).length;
     const closingCrossPeriodCount = allClosingLeadsInPeriod.filter(l => !isDateInFilterPeriod(l.createdAt)).length;
 
+    // Comprehensive refund identification across period inflow and cross-period status
+    const refundLeadsMap = new Map<string, Lead>();
+
+    periodLeads.forEach(l => {
+      if (l.status === "Refund") {
+        refundLeadsMap.set(l.id, l);
+      }
+    });
+
+    baseLeads.forEach(l => {
+      if (!isDateInFilterPeriod(l.createdAt) && l.status === "Refund") {
+        const sDate = getSurveyDate(l);
+        const uDate = l.updatedAt ? l.updatedAt.split("T")[0] : "";
+        const hasActivityInPeriod = (sDate !== "-" && isDateInFilterPeriod(sDate)) || 
+          (uDate && isDateInFilterPeriod(uDate)) ||
+          (l.followUpHistory || []).some(h => {
+            const hDate = h.date ? h.date.split("T")[0] : "";
+            const hStatus = (h.status || "").toLowerCase();
+            return isDateInFilterPeriod(hDate) && (hStatus === "refund" || hStatus.includes("batal") || hStatus.includes("reject"));
+          });
+
+        if (hasActivityInPeriod) {
+          refundLeadsMap.set(l.id, l);
+        }
+      }
+    });
+
+    const allRefundLeadsInPeriod = Array.from(refundLeadsMap.values());
+    const refundPeriodInflowCount = allRefundLeadsInPeriod.filter(l => isDateInFilterPeriod(l.createdAt)).length;
+    const refundCrossPeriodCount = allRefundLeadsInPeriod.filter(l => !isDateInFilterPeriod(l.createdAt)).length;
+
     // Status categories
     const categories = [
       { key: "Cold Leads", label: "Cold Leads", color: "#3B82F6", bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30", desc: "Konsumen baru, respon pasif / belum ada minat beli mendesak" },
@@ -807,6 +838,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         items = allSurveyLeadsInPeriod;
       } else if (cat.key === "Booking") {
         items = allBookingLeadsInPeriod;
+      } else if (cat.key === "Refund") {
+        items = allRefundLeadsInPeriod;
       } else if (cat.key === "Closing") {
         items = allClosingLeadsInPeriod;
       } else {
@@ -827,12 +860,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const warmItem = breakdown.find(b => b.key === "Warm Leads");
     const hotItem = breakdown.find(b => b.key === "Hot Leads");
     const surveyItem = breakdown.find(b => b.key === "Survey");
+    const refundItem = breakdown.find(b => b.key === "Refund");
 
     const coldPct = coldItem ? coldItem.percentage : 0;
     const warmPct = warmItem ? warmItem.percentage : 0;
     const hotPct = hotItem ? hotItem.percentage : 0;
     const surveyPct = surveyItem ? surveyItem.percentage : 0;
     const surveyCount = surveyItem ? surveyItem.count : 0;
+    const refundPct = refundItem ? refundItem.percentage : 0;
+    const refundCount = refundItem ? refundItem.count : 0;
 
     // Monthly historical trends for Cold, Warm, Hot over last 6 months
     const monthlyTrends = [];
@@ -973,6 +1009,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       allClosingLeadsInPeriod,
       closingPeriodInflowCount,
       closingCrossPeriodCount,
+      allRefundLeadsInPeriod,
+      refundPeriodInflowCount,
+      refundCrossPeriodCount,
+      refundPct,
+      refundCount,
       monthlyTrends,
       weeklyTrends,
       sourceBreakdown
@@ -1021,6 +1062,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
     const realBookingLeads = leadQualityAnalysis.allBookingLeadsInPeriod;
 
+    const realRefundLeads = leadQualityAnalysis.allRefundLeadsInPeriod;
+
     const realClosingLeads = leadQualityAnalysis.allClosingLeadsInPeriod;
 
     const realNqLeads = periodLeads.filter(l => l.status === "Not Qualified (NQ)");
@@ -1033,6 +1076,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const surveyToNegoRate = realSurveyLeads.length > 0 ? ((realNegoLeads.length / realSurveyLeads.length) * 100).toFixed(1) : "0.0";
     const negoToBookingRate = realNegoLeads.length > 0 ? ((realBookingLeads.length / realNegoLeads.length) * 100).toFixed(1) : "0.0";
     const bookingToClosingRate = realBookingLeads.length > 0 ? ((realClosingLeads.length / realBookingLeads.length) * 100).toFixed(1) : "0.0";
+    const refundRate = (realBookingLeads.length + realRefundLeads.length) > 0 
+      ? ((realRefundLeads.length / (realBookingLeads.length + realRefundLeads.length)) * 100).toFixed(1) 
+      : "0.0";
 
     // Target attainment percentages
     const leadAttainment = funnelTargets.lead > 0 ? ((realLeadCount / funnelTargets.lead) * 100).toFixed(1) : "0.0";
@@ -1084,6 +1130,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       realSurveyLeads,
       realNegoLeads,
       realBookingLeads,
+      realRefundLeads,
       realClosingLeads,
       realNqLeads,
       leadToContactedRate,
@@ -1093,6 +1140,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       surveyToNegoRate,
       negoToBookingRate,
       bookingToClosingRate,
+      refundRate,
       leadAttainment,
       contactedAttainment,
       qualifiedAttainment,
@@ -5674,19 +5722,63 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               {/* Header & Controls Bar */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="p-1.5 rounded-lg bg-rose-500/10 text-rose-500">
                       <Target className="w-4 h-4" />
                     </span>
                     <h4 className="text-xs font-black uppercase text-slate-800 dark:text-slate-100 tracking-wider">
-                      Analisis Persentase & Distribusi Kualitas Leads (Cold, Warm, Hot, Survei)
+                      Analisis Persentase & Distribusi Kualitas Leads (Cold, Warm, Hot, Survei, Booking, Closing)
                     </h4>
                     <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                       CRM Quality Audit
                     </span>
+                    {/* Interactive Not Qualified Quick Audit Badge */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nqData = leadQualityAnalysis.breakdown.find(b => b.key === "Not Qualified (NQ)");
+                        if (nqData) {
+                          setDrillDownModal({
+                            isOpen: true,
+                            title: `Daftar Not Qualified (${nqData.percentage}%)`,
+                            subtitle: `Konsumen tidak memenuhi syarat transaksi (SLIK macet, budget kurang, salah lokasi, dll)`,
+                            metricType: "leads",
+                            leadsList: nqData.items
+                          });
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700 flex items-center gap-1 cursor-pointer transition-colors"
+                      title="Klik untuk Audit Prospek Not Qualified (NQ)"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+                      <span>NQ: <strong>{leadQualityAnalysis.breakdown.find(b => b.key === "Not Qualified (NQ)")?.count || 0} orang</strong> ({leadQualityAnalysis.breakdown.find(b => b.key === "Not Qualified (NQ)")?.percentage || 0}%)</span>
+                      <span className="text-slate-400 text-[9px]">Audit →</span>
+                    </button>
+                    {/* Interactive Top Sumber Quick View Badge */}
+                    {leadQualityAnalysis.sourceBreakdown.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const topSrc = leadQualityAnalysis.sourceBreakdown[0];
+                          setDrillDownModal({
+                            isOpen: true,
+                            title: `Daftar Leads: ${topSrc.source} (${topSrc.percentage}%)`,
+                            subtitle: `Menampilkan seluruh ${topSrc.count} prospek dari saluran ${topSrc.source} di periode terfilter`,
+                            metricType: "leads",
+                            leadsList: topSrc.leads
+                          });
+                        }}
+                        className="px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:hover:bg-purple-900/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 flex items-center gap-1 cursor-pointer transition-colors"
+                        title="Klik untuk Lihat Prospek Sumber Terbanyak"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-purple-500"></span>
+                        <span>Top Sumber: <strong>{leadQualityAnalysis.sourceBreakdown[0]?.source}</strong> ({leadQualityAnalysis.sourceBreakdown[0]?.percentage}%)</span>
+                        <span className="text-purple-400 text-[9px]">Lihat →</span>
+                      </button>
+                    )}
                   </div>
                   <p className="text-[10px] text-slate-450 mt-1">
-                    Metrik persentase kualitas leads per periode mingguan atau bulanan untuk memantau performa prospek masuk.
+                    Metrik persentase kualitas leads per periode mingguan atau bulanan untuk memantau performa prospek masuk hingga closing riil.
                   </p>
                 </div>
 
@@ -5936,8 +6028,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                 </div>
               </div>
 
-              {/* Summary Metrics Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
+              {/* Summary Metrics Cards (4x2 Grid Layout) */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-3">
                 {/* Total Leads */}
                 <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 p-3 rounded-xl">
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Leads</span>
@@ -6085,64 +6177,104 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   </div>
                 </div>
 
-                {/* Not Qualified (NQ) Card */}
+                {/* 6. BOOKING FEE (UTJ) CARD */}
                 <div 
                   onClick={() => {
-                    const nqData = leadQualityAnalysis.breakdown.find(b => b.key === "Not Qualified (NQ)");
-                    if (nqData) {
-                      setDrillDownModal({
-                        isOpen: true,
-                        title: `Daftar Not Qualified (${nqData.percentage}%)`,
-                        subtitle: `Konsumen tidak memenuhi syarat transaksi (SLIK macet, budget kurang, salah lokasi, dll)`,
-                        metricType: "leads",
-                        leadsList: nqData.items
-                      });
-                    }
+                    setDrillDownModal({
+                      isOpen: true,
+                      title: `Daftar Booking Fee (${leadQualityAnalysis.allBookingLeadsInPeriod.length} Unit)`,
+                      subtitle: `Daftar konsumen yang telah membayar Uang Tanda Jadi (UTJ) di periode terfilter (${leadQualityAnalysis.bookingPeriodInflowCount} prospek periode ini + ${leadQualityAnalysis.bookingCrossPeriodCount} follow-up lalu)`,
+                      metricType: "booking",
+                      leadsList: leadQualityAnalysis.allBookingLeadsInPeriod
+                    });
                   }}
-                  className="bg-slate-500/5 border border-slate-400/20 p-3 rounded-xl cursor-pointer hover:border-slate-400/50 transition-all group"
+                  className="bg-indigo-500/5 border border-indigo-500/20 p-3 rounded-xl cursor-pointer hover:border-indigo-500/50 transition-all group"
                 >
-                  <div className="flex items-center justify-between text-slate-600 dark:text-slate-400 text-[10px] uppercase font-bold tracking-wider">
-                    <span>Not Qualified</span>
-                    <span className="text-[10px] font-black bg-slate-500/10 px-1.5 py-0.5 rounded">
-                      {leadQualityAnalysis.breakdown.find(b => b.key === "Not Qualified (NQ)")?.percentage || 0}%
+                  <div className="flex items-center justify-between text-indigo-600 dark:text-indigo-400 text-[10px] uppercase font-bold tracking-wider">
+                    <span>Booking Fee</span>
+                    <span className="text-[10px] font-black bg-indigo-500/10 px-1.5 py-0.5 rounded">
+                      {leadQualityAnalysis.breakdown.find(b => b.key === "Booking")?.percentage || 0}%
                     </span>
                   </div>
-                  <div className="text-xl font-black text-slate-700 dark:text-slate-300 mt-1 font-mono">
-                    {leadQualityAnalysis.breakdown.find(b => b.key === "Not Qualified (NQ)")?.count || 0} <span className="text-xs font-normal text-slate-400">orang</span>
+                  <div className="text-xl font-black text-indigo-600 dark:text-indigo-400 mt-1 font-mono">
+                    {leadQualityAnalysis.allBookingLeadsInPeriod.length} <span className="text-xs font-normal text-slate-400">unit</span>
                   </div>
-                  <div className="text-[9px] text-slate-500 mt-1 font-bold flex items-center justify-between">
-                    <span>Audit Kualitas</span>
+                  {leadQualityAnalysis.bookingCrossPeriodCount > 0 && (
+                    <div className="text-[8.5px] text-indigo-600 dark:text-indigo-400 font-bold mt-0.5 flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
+                      <span>+{leadQualityAnalysis.bookingCrossPeriodCount} follow-up lalu</span>
+                    </div>
+                  )}
+                  <div className="text-[9px] text-indigo-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Validasi UTJ</span>
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
                   </div>
                 </div>
 
-                {/* Top Sumber Leads Card */}
+                {/* 7. REFUND (BATAL / REJECT) CARD */}
                 <div 
                   onClick={() => {
-                    if (leadQualityAnalysis.sourceBreakdown.length > 0) {
-                      const topSrc = leadQualityAnalysis.sourceBreakdown[0];
-                      setDrillDownModal({
-                        isOpen: true,
-                        title: `Daftar Leads: ${topSrc.source} (${topSrc.percentage}%)`,
-                        subtitle: `Menampilkan seluruh ${topSrc.count} prospek dari saluran ${topSrc.source} di periode terfilter`,
-                        metricType: "leads",
-                        leadsList: topSrc.leads
-                      });
-                    }
+                    setDrillDownModal({
+                      isOpen: true,
+                      title: `Daftar Refund / Batal (${leadQualityAnalysis.allRefundLeadsInPeriod.length} Unit)`,
+                      subtitle: `Konsumen batal booking / tolak perbankan di periode terfilter (${leadQualityAnalysis.refundPeriodInflowCount} prospek periode ini + ${leadQualityAnalysis.refundCrossPeriodCount} follow-up lalu)`,
+                      metricType: "booking",
+                      leadsList: leadQualityAnalysis.allRefundLeadsInPeriod
+                    });
                   }}
-                  className="bg-purple-500/5 border border-purple-500/20 p-3 rounded-xl cursor-pointer hover:border-purple-500/50 transition-all group"
+                  className="bg-rose-500/5 border border-rose-500/20 p-3 rounded-xl cursor-pointer hover:border-rose-500/50 transition-all group"
                 >
-                  <div className="flex items-center justify-between text-purple-600 dark:text-purple-400 text-[10px] uppercase font-bold tracking-wider">
-                    <span>Top Sumber</span>
-                    <span className="text-[10px] font-black bg-purple-500/10 px-1.5 py-0.5 rounded">
-                      {leadQualityAnalysis.sourceBreakdown[0]?.percentage || 0}%
+                  <div className="flex items-center justify-between text-rose-600 dark:text-rose-400 text-[10px] uppercase font-bold tracking-wider">
+                    <span>Refund (Batal)</span>
+                    <span className="text-[10px] font-black bg-rose-500/10 px-1.5 py-0.5 rounded">
+                      {leadQualityAnalysis.refundPct}%
                     </span>
                   </div>
-                  <div className="text-base font-black text-purple-600 dark:text-purple-400 mt-1 font-mono truncate" title={leadQualityAnalysis.sourceBreakdown[0]?.source || "-"}>
-                    {leadQualityAnalysis.sourceBreakdown[0]?.source || "Belum Ada"}
+                  <div className="text-xl font-black text-rose-600 dark:text-rose-400 mt-1 font-mono">
+                    {leadQualityAnalysis.allRefundLeadsInPeriod.length} <span className="text-xs font-normal text-slate-400">unit</span>
                   </div>
-                  <div className="text-[9px] text-purple-500 mt-1 font-bold flex items-center justify-between">
-                    <span>{leadQualityAnalysis.sourceBreakdown[0]?.count || 0} prospek</span>
+                  {leadQualityAnalysis.refundCrossPeriodCount > 0 && (
+                    <div className="text-[8.5px] text-amber-600 dark:text-amber-400 font-bold mt-0.5 flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                      <span>+{leadQualityAnalysis.refundCrossPeriodCount} cross-bulan</span>
+                    </div>
+                  )}
+                  <div className="text-[9px] text-rose-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Audit Batal</span>
+                    <span className="group-hover:translate-x-1 transition-transform">→</span>
+                  </div>
+                </div>
+
+                {/* 8. CLOSING / AKAD CARD */}
+                <div 
+                  onClick={() => {
+                    setDrillDownModal({
+                      isOpen: true,
+                      title: `Daftar Closing / Akad (${leadQualityAnalysis.allClosingLeadsInPeriod.length} Unit)`,
+                      subtitle: `Daftar konsumen yang telah menyelesaikan akad kredit atau lunas cash di periode terfilter (${leadQualityAnalysis.closingPeriodInflowCount} prospek periode ini + ${leadQualityAnalysis.closingCrossPeriodCount} follow-up lalu)`,
+                      metricType: "closing",
+                      leadsList: leadQualityAnalysis.allClosingLeadsInPeriod
+                    });
+                  }}
+                  className="bg-emerald-600/5 border border-emerald-600/20 p-3 rounded-xl cursor-pointer hover:border-emerald-600/50 transition-all group"
+                >
+                  <div className="flex items-center justify-between text-emerald-700 dark:text-emerald-300 text-[10px] uppercase font-bold tracking-wider">
+                    <span>Closing / Akad</span>
+                    <span className="text-[10px] font-black bg-emerald-600/10 px-1.5 py-0.5 rounded text-emerald-700 dark:text-emerald-300">
+                      {leadQualityAnalysis.breakdown.find(b => b.key === "Closing")?.percentage || 0}%
+                    </span>
+                  </div>
+                  <div className="text-xl font-black text-emerald-700 dark:text-emerald-400 mt-1 font-mono">
+                    {leadQualityAnalysis.allClosingLeadsInPeriod.length} <span className="text-xs font-normal text-slate-400">unit</span>
+                  </div>
+                  {leadQualityAnalysis.closingCrossPeriodCount > 0 && (
+                    <div className="text-[8.5px] text-emerald-700 dark:text-emerald-400 font-bold mt-0.5 flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                      <span>+{leadQualityAnalysis.closingCrossPeriodCount} follow-up lalu</span>
+                    </div>
+                  )}
+                  <div className="text-[9px] text-emerald-600 mt-1 font-bold flex items-center justify-between">
+                    <span>Realisasi Unit</span>
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
                   </div>
                 </div>
@@ -6638,6 +6770,68 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               leadsList: funnelEvaluation.realBookingLeads
                             })}
                             className="text-[10px] font-bold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 underline cursor-pointer"
+                          >
+                            Lihat Prospek
+                          </button>
+                        </td>
+                      </tr>
+
+                      {/* 7b. REFUND / BATAL BOOKING */}
+                      <tr className="hover:bg-rose-50/50 dark:hover:bg-rose-950/30 transition-colors bg-rose-50/20 dark:bg-rose-950/10 border-l-2 border-l-rose-500">
+                        <td className="py-2 px-3 font-sans font-medium text-rose-700 dark:text-rose-300 flex items-center gap-2 pl-6">
+                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                          <span className="text-xs">↳ 7b. Refund / Batal Booking</span>
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-200 rounded">
+                            Re-Marketing
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 text-center text-xs text-slate-400">
+                          —
+                        </td>
+                        <td className="py-2 px-3 text-center text-xs text-rose-600 dark:text-rose-400 font-semibold">
+                          Toleransi &lt;20%
+                        </td>
+                        <td className="py-2 px-3 text-center font-black text-rose-600 dark:text-rose-400">
+                          {funnelEvaluation.realRefundLeads.length} unit
+                        </td>
+                        <td className="py-2 px-3 text-center font-bold text-rose-600 dark:text-rose-400 text-xs">
+                          {funnelEvaluation.refundRate}% batal
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          <div className="flex items-center gap-1.5 justify-center">
+                            <div className="w-16 bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                              <div 
+                                className="bg-rose-500 h-full rounded-full transition-all"
+                                style={{ width: `${Math.min(parseFloat(funnelEvaluation.refundRate), 100)}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-[10px] text-rose-600 dark:text-rose-400">
+                              {funnelEvaluation.refundRate}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2 px-3 text-center font-sans font-bold">
+                          {parseFloat(funnelEvaluation.refundRate) <= 20 ? (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                              Aman (&lt;20%)
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[9px] bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                              Waspada Bank ⚠️
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-center font-sans">
+                          <button
+                            type="button"
+                            onClick={() => setDrillDownModal({
+                              isOpen: true,
+                              title: `Daftar Refund / Batal (${funnelEvaluation.realRefundLeads.length} Unit)`,
+                              subtitle: "Daftar konsumen yang membatalkan booking / ditolak bank (Unit otomatis dikembalikan ke inventori proyek)",
+                              metricType: "booking",
+                              leadsList: funnelEvaluation.realRefundLeads
+                            })}
+                            className="text-[10px] font-bold text-rose-600 hover:text-rose-700 dark:text-rose-400 underline cursor-pointer"
                           >
                             Lihat Prospek
                           </button>
