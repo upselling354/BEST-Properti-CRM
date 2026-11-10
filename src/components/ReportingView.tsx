@@ -113,21 +113,84 @@ export const hasEverReachedContacted = (lead: Lead): boolean => {
 
 /**
  * Checks whether a lead has ever reached the Booking milestone.
+ * Strictly excludes Cold, Warm, Hot, and Not Qualified leads unless their current status is Booking/Closing.
  */
 export const hasEverReachedBooking = (lead: Lead): boolean => {
-  if (!lead) return false;
-  if (["Booking", "Closing"].includes(lead.status)) return true;
-  if (lead.followUpHistory && lead.followUpHistory.some(h => (h.stage || 0) >= 8 || (h.status || "").toLowerCase().includes("booking"))) return true;
+  if (!lead || !lead.status) return false;
+  const st = lead.status.trim();
+  const lower = st.toLowerCase();
+
+  // 1. Prospek berstatus Cold, Warm, Hot, dan NQ DITOLAK MUTLAK dari tahap Booking
+  if (
+    lower.includes("not qualified") || 
+    lower.includes("nq") || 
+    lower.includes("cold") || 
+    lower.includes("warm") || 
+    lower.includes("hot") || 
+    lower.includes("database baru")
+  ) {
+    return false;
+  }
+
+  // 2. Sah jika status pipeline saat ini adalah Booking atau Closing
+  if (
+    st === "Booking" || 
+    st === "Closing" || 
+    lower.includes("booking") || 
+    lower.includes("closing") || 
+    lower.includes("akad")
+  ) {
+    return true;
+  }
+
+  // 3. Jika status pipeline saat ini Survey/Negosiasi tapi memiliki catatan riwayat mutasi resmi ke tahap Booking
+  if (lead.followUpHistory && Array.isArray(lead.followUpHistory)) {
+    return lead.followUpHistory.some(h => {
+      const hStatus = (h.status || "").trim().toLowerCase();
+      return hStatus === "booking" || hStatus === "closing" || hStatus === "akad";
+    });
+  }
+
   return false;
 };
 
 /**
  * Checks whether a lead has ever reached the Closing / Akad milestone.
+ * Strictly excludes non-closing leads.
  */
 export const hasEverReachedClosing = (lead: Lead): boolean => {
-  if (!lead) return false;
-  if (lead.status === "Closing") return true;
-  if (lead.followUpHistory && lead.followUpHistory.some(h => (h.stage || 0) >= 14 || (h.status || "").toLowerCase().includes("closing") || (h.status || "").toLowerCase().includes("akad"))) return true;
+  if (!lead || !lead.status) return false;
+  const st = lead.status.trim();
+  const lower = st.toLowerCase();
+
+  // 1. Tolak mutlak status selain closing
+  if (
+    lower.includes("not qualified") || 
+    lower.includes("nq") || 
+    lower.includes("cold") || 
+    lower.includes("warm") || 
+    lower.includes("hot") || 
+    lower.includes("survey") || 
+    lower.includes("survei") || 
+    lower.includes("negosiasi") || 
+    lower.includes("database baru")
+  ) {
+    return false;
+  }
+
+  // 2. Sah jika status pipeline saat ini adalah Closing / Akad
+  if (st === "Closing" || lower.includes("closing") || lower.includes("akad")) {
+    return true;
+  }
+
+  // 3. Log riwayat mutasi resmi ke Closing / Akad
+  if (lead.followUpHistory && Array.isArray(lead.followUpHistory)) {
+    return lead.followUpHistory.some(h => {
+      const hStatus = (h.status || "").trim().toLowerCase();
+      return hStatus === "closing" || hStatus === "akad";
+    });
+  }
+
   return false;
 };
 
