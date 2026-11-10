@@ -55,11 +55,74 @@ const statusColors: Record<LeadStatus, string> = {
   "Survey": "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-400 border border-purple-200 dark:border-purple-900",
   "Negosiasi": "bg-pink-100 text-pink-800 dark:bg-pink-950/40 dark:text-pink-400 border border-pink-200 dark:border-pink-900",
   "Booking": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900",
+  "Refund": "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-300 dark:border-rose-900 font-bold",
   "Closing": "bg-green-100 text-green-800 dark:bg-green-950/40 dark:text-green-400 border border-green-200 dark:border-green-900",
   "Not Qualified (NQ)": "bg-red-100 text-red-800 dark:bg-red-950/40 dark:text-red-400 border border-red-300 dark:border-red-900 font-bold",
 };
 
+/**
+ * Automatically classifies Not Qualified (NQ) leads into Hot NQ vs Cold NQ
+ * based on real historical engagement and banking/survey milestones.
+ */
+export const getLeadNqTier = (lead: Lead): "hot" | "cold" => {
+  if (lead.status !== "Not Qualified (NQ)") return "cold";
+  
+  // 1. Pernah mencapai survei / memiliki tanggal survei spesifik
+  if (lead.surveyDate && lead.surveyDate.trim().length > 0 && lead.surveyDate !== "-") {
+    return "hot";
+  }
+  
+  // 2. Memiliki riwayat follow-up dengan kunjungan/survei/booking/perbankan
+  if (lead.followUpHistory && lead.followUpHistory.length > 0) {
+    const hasHotActivity = lead.followUpHistory.some(h => {
+      const text = ((h.status || "") + " " + (h.note || "")).toLowerCase();
+      return (
+        h.type === "visit" ||
+        text.includes("survey") || 
+        text.includes("survei") || 
+        text.includes("booking") || 
+        text.includes("slik") || 
+        text.includes("bi checking") || 
+        text.includes("kpr") || 
+        text.includes("bank")
+      );
+    });
+    if (hasHotActivity) return "hot";
+    // Interaksi intensif >= 3 kali follow-up
+    if (lead.followUpHistory.length >= 3) return "hot";
+  }
+
+  // 3. Catatan mengandung kata kunci perbankan / booking / negosiasi
+  const notes = (lead.catatan || "").toLowerCase();
+  if (
+    notes.includes("slik") || 
+    notes.includes("bi checking") || 
+    notes.includes("kpr") || 
+    notes.includes("bank") || 
+    notes.includes("survei") || 
+    notes.includes("survey") || 
+    notes.includes("booking") ||
+    notes.includes("mundur") ||
+    notes.includes("batal") ||
+    notes.includes("refund")
+  ) {
+    return "hot";
+  }
+
+  return "cold";
+};
+
 export const QUICK_FEEDBACK_OPTIONS = [
+  {
+    category: "🛑 Refund & Batal Booking",
+    options: [
+      "Reject KPR / BI Checking ditolak Bank",
+      "Batal booking atas permintaan konsumen",
+      "Refund UTJ dalam proses pengembalian",
+      "UTJ hangus sesuai ketentuan batas waktu",
+      "Pindah ke proyek / unit lain",
+    ],
+  },
   {
     category: "💰 Budget & Keuangan",
     options: [
@@ -864,6 +927,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               <option value="Survey">Survey</option>
               <option value="Negosiasi">Negosiasi</option>
               <option value="Booking">Booking</option>
+              <option value="Refund">Refund (Batal/Reject)</option>
               <option value="Closing">Closing</option>
               <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
             </select>
@@ -1153,9 +1217,27 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         </div>
                       </td>
                       <td className="py-3 px-4">
-                        <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${statusColors[lead.status] || "bg-slate-100"}`}>
-                          {lead.status}
-                        </span>
+                        {lead.status === "Not Qualified (NQ)" ? (
+                          getLeadNqTier(lead) === "hot" ? (
+                            <span 
+                              className="px-2 py-0.5 text-[9.5px] font-extrabold rounded-full bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 flex items-center gap-1 inline-flex shadow-xs"
+                              title="🔥 HOT NQ: Pernah survei / minat tinggi / kendala KPR perbankan. Prioritas tinggi untuk dialihkan ke bank lain atau tipe rumah lain."
+                            >
+                              <span>🔥 Hot NQ</span>
+                            </span>
+                          ) : (
+                            <span 
+                              className="px-2 py-0.5 text-[9.5px] font-bold rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30 flex items-center gap-1 inline-flex"
+                              title="❄️ COLD NQ: Spam / nomor tidak aktif / cari subsidi jauh di bawah harga."
+                            >
+                              <span>❄️ Cold NQ</span>
+                            </span>
+                          )
+                        ) : (
+                          <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${statusColors[lead.status] || "bg-slate-100"}`}>
+                            {lead.status}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         <span className="text-slate-500 dark:text-slate-400 text-[10px] font-semibold">{lead.sumberLeads}</span>
@@ -1334,9 +1416,27 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     </div>
 
                     {/* Status badge */}
-                    <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full shrink-0 ${statusColors[lead.status] || "bg-slate-100"}`}>
-                      {lead.status}
-                    </span>
+                    {lead.status === "Not Qualified (NQ)" ? (
+                      getLeadNqTier(lead) === "hot" ? (
+                        <span 
+                          className="px-2 py-0.5 text-[9.5px] font-extrabold rounded-full bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 flex items-center gap-1 shrink-0"
+                          title="🔥 HOT NQ: Pernah survei / minat tinggi / kendala KPR perbankan"
+                        >
+                          🔥 Hot NQ
+                        </span>
+                      ) : (
+                        <span 
+                          className="px-2 py-0.5 text-[9.5px] font-bold rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30 flex items-center gap-1 shrink-0"
+                          title="❄️ COLD NQ: Spam / nomor tidak aktif / bukan target pasar"
+                        >
+                          ❄️ Cold NQ
+                        </span>
+                      )
+                    ) : (
+                      <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full shrink-0 ${statusColors[lead.status] || "bg-slate-100"}`}>
+                        {lead.status}
+                      </span>
+                    )}
                   </div>
 
                   {/* Project and Unit Info */}
@@ -1765,6 +1865,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                           <option value="Survey">Survey 📍</option>
                           <option value="Negosiasi">Negosiasi 💬</option>
                           <option value="Booking">Booking 💰</option>
+                          <option value="Refund">Refund (Batal / Reject) 🛑</option>
                           <option value="Closing">Closing 🎉</option>
                           <option value="Not Qualified (NQ)">Not Qualified (NQ) 🚫</option>
                         </select>
@@ -1936,6 +2037,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                       <option value="Survey">Pindahkan ke Survey</option>
                       <option value="Negosiasi">Pindahkan ke Negosiasi</option>
                       <option value="Booking">Pindahkan ke Booking</option>
+                      <option value="Refund">Pindahkan ke Refund (Batal / Reject)</option>
                       <option value="Closing">Pindahkan ke Closing</option>
                       <option value="Not Qualified (NQ)">Pindahkan ke Not Qualified (NQ)</option>
                     </select>
@@ -2301,6 +2403,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         <option value="Hot Leads">Hot Leads</option>
                         <option value="Survey">Survey</option>
                         <option value="Booking">Booking</option>
+                        <option value="Refund">Refund (Batal Booking / Reject)</option>
                         <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
                       </select>
                     </div>
@@ -2569,6 +2672,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     <option value="Survey">Survey</option>
                     <option value="Negosiasi">Negosiasi</option>
                     <option value="Booking">Booking</option>
+                    <option value="Refund">Refund (Batal Booking / Reject)</option>
                     <option value="Closing">Closing</option>
                     <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
                   </select>
@@ -2822,6 +2926,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     <option value="Survey">Survey</option>
                     <option value="Negosiasi">Negosiasi</option>
                     <option value="Booking">Booking</option>
+                    <option value="Refund">Refund</option>
                     <option value="Closing">Closing</option>
                     <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
                   </select>
@@ -3012,6 +3117,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     <option value="Survey">Survey</option>
                     <option value="Negosiasi">Negosiasi</option>
                     <option value="Booking">Booking</option>
+                    <option value="Refund">Refund</option>
                     <option value="Closing">Closing</option>
                     <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
                   </select>

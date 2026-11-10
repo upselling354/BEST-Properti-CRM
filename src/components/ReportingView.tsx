@@ -120,13 +120,14 @@ export const hasEverReachedBooking = (lead: Lead): boolean => {
   const st = lead.status.trim();
   const lower = st.toLowerCase();
 
-  // 1. Prospek berstatus Cold, Warm, Hot, dan NQ DITOLAK MUTLAK dari tahap Booking
+  // 1. Prospek berstatus Cold, Warm, Hot, NQ, dan Refund DITOLAK MUTLAK dari tahap Booking
   if (
     lower.includes("not qualified") || 
     lower.includes("nq") || 
     lower.includes("cold") || 
     lower.includes("warm") || 
     lower.includes("hot") || 
+    lower.includes("refund") || 
     lower.includes("database baru")
   ) {
     return false;
@@ -192,6 +193,45 @@ export const hasEverReachedClosing = (lead: Lead): boolean => {
   }
 
   return false;
+};
+
+/**
+ * Automatically determines if an NQ lead is Hot NQ (prior high engagement / bank rejection)
+ * vs Cold NQ (spam / unqualified).
+ */
+export const isHotNq = (lead: Lead): boolean => {
+  if (!lead) return false;
+  if (lead.surveyDate && lead.surveyDate.trim().length > 0 && lead.surveyDate !== "-") return true;
+  if (lead.followUpHistory && lead.followUpHistory.length > 0) {
+    const hasHotActivity = lead.followUpHistory.some(h => {
+      const text = ((h.status || "") + " " + (h.note || "")).toLowerCase();
+      return (
+        h.type === "visit" ||
+        text.includes("survey") || 
+        text.includes("survei") || 
+        text.includes("booking") || 
+        text.includes("slik") || 
+        text.includes("bi checking") || 
+        text.includes("kpr") || 
+        text.includes("bank")
+      );
+    });
+    if (hasHotActivity) return true;
+    if (lead.followUpHistory.length >= 3) return true;
+  }
+  const notes = (lead.catatan || "").toLowerCase();
+  return (
+    notes.includes("slik") || 
+    notes.includes("bi checking") || 
+    notes.includes("kpr") || 
+    notes.includes("bank") || 
+    notes.includes("survei") || 
+    notes.includes("survey") || 
+    notes.includes("booking") ||
+    notes.includes("mundur") ||
+    notes.includes("batal") ||
+    notes.includes("refund")
+  );
 };
 
 /**
@@ -681,6 +721,73 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const surveyPeriodInflowCount = allSurveyLeadsInPeriod.filter(l => isDateInFilterPeriod(l.createdAt)).length;
     const surveyCrossPeriodCount = allSurveyLeadsInPeriod.filter(l => !isDateInFilterPeriod(l.createdAt)).length;
 
+    // Comprehensive booking identification across period inflow and cross-period conversions
+    const bookingLeadsMap = new Map<string, Lead>();
+
+    // A. Prospek yang masuk di periode ini dan mencapai status Booking
+    periodLeads.forEach(l => {
+      if (hasEverReachedBooking(l)) {
+        const sDate = getSurveyDate(l);
+        if (sDate === "-" || isDateInFilterPeriod(sDate)) {
+          bookingLeadsMap.set(l.id, l);
+        }
+      }
+    });
+
+    // B. Prospek Cross-Period: Prospek masuk di bulan sebelumnya, tapi realisasi survei / transaksi booking jatuh di periode ini
+    baseLeads.forEach(l => {
+      if (!isDateInFilterPeriod(l.createdAt) && hasEverReachedBooking(l)) {
+        const sDate = getSurveyDate(l);
+        const uDate = l.updatedAt ? l.updatedAt.split("T")[0] : "";
+        const hasActivityInPeriod = (sDate !== "-" && isDateInFilterPeriod(sDate)) || 
+          (uDate && isDateInFilterPeriod(uDate)) ||
+          (l.followUpHistory || []).some(h => {
+            const hDate = h.date ? h.date.split("T")[0] : "";
+            const hStatus = (h.status || "").toLowerCase();
+            return isDateInFilterPeriod(hDate) && (hStatus === "booking" || hStatus === "closing" || hStatus === "akad");
+          });
+
+        if (hasActivityInPeriod) {
+          bookingLeadsMap.set(l.id, l);
+        }
+      }
+    });
+
+    const allBookingLeadsInPeriod = Array.from(bookingLeadsMap.values());
+    const bookingPeriodInflowCount = allBookingLeadsInPeriod.filter(l => isDateInFilterPeriod(l.createdAt)).length;
+    const bookingCrossPeriodCount = allBookingLeadsInPeriod.filter(l => !isDateInFilterPeriod(l.createdAt)).length;
+
+    // Comprehensive closing identification across period inflow and cross-period conversions
+    const closingLeadsMap = new Map<string, Lead>();
+
+    periodLeads.forEach(l => {
+      if (hasEverReachedClosing(l)) {
+        closingLeadsMap.set(l.id, l);
+      }
+    });
+
+    baseLeads.forEach(l => {
+      if (!isDateInFilterPeriod(l.createdAt) && hasEverReachedClosing(l)) {
+        const sDate = getSurveyDate(l);
+        const uDate = l.updatedAt ? l.updatedAt.split("T")[0] : "";
+        const hasActivityInPeriod = (sDate !== "-" && isDateInFilterPeriod(sDate)) || 
+          (uDate && isDateInFilterPeriod(uDate)) ||
+          (l.followUpHistory || []).some(h => {
+            const hDate = h.date ? h.date.split("T")[0] : "";
+            const hStatus = (h.status || "").toLowerCase();
+            return isDateInFilterPeriod(hDate) && (hStatus === "closing" || hStatus === "akad");
+          });
+
+        if (hasActivityInPeriod) {
+          closingLeadsMap.set(l.id, l);
+        }
+      }
+    });
+
+    const allClosingLeadsInPeriod = Array.from(closingLeadsMap.values());
+    const closingPeriodInflowCount = allClosingLeadsInPeriod.filter(l => isDateInFilterPeriod(l.createdAt)).length;
+    const closingCrossPeriodCount = allClosingLeadsInPeriod.filter(l => !isDateInFilterPeriod(l.createdAt)).length;
+
     // Status categories
     const categories = [
       { key: "Cold Leads", label: "Cold Leads", color: "#3B82F6", bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30", desc: "Konsumen baru, respon pasif / belum ada minat beli mendesak" },
@@ -689,6 +796,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       { key: "Survey", label: "Leads Survei", color: "#10B981", bg: "bg-emerald-500/10", text: "text-emerald-600 dark:text-emerald-400", border: "border-emerald-500/30", desc: "Konsumen sudah datang / pernah melakukan survei ke lokasi proyek" },
       { key: "Negosiasi", label: "Tahap Negosiasi", color: "#8B5CF6", bg: "bg-purple-500/10", text: "text-purple-600 dark:text-purple-400", border: "border-purple-500/30", desc: "Diskusi harga, diskon, skema KPR, atau pemilihan unit" },
       { key: "Booking", label: "Booking Fee", color: "#6366F1", bg: "bg-indigo-500/10", text: "text-indigo-600 dark:text-indigo-400", border: "border-indigo-500/30", desc: "Konsumen telah membayar UTJ / Booking Fee resmi" },
+      { key: "Refund", label: "Refund (Batal / Reject)", color: "#F43F5E", bg: "bg-rose-500/10", text: "text-rose-600 dark:text-rose-400", border: "border-rose-500/30", desc: "Batal booking, reject bank, atau proses pengembalian UTJ" },
       { key: "Closing", label: "Closing / Akad", color: "#059669", bg: "bg-emerald-600/10", text: "text-emerald-700 dark:text-emerald-300", border: "border-emerald-600/30", desc: "Pemberkasan lengkap / Akad kredit / Lunas Cash" },
       { key: "Not Qualified (NQ)", label: "Not Qualified (NQ)", color: "#64748B", bg: "bg-slate-500/10", text: "text-slate-600 dark:text-slate-400", border: "border-slate-500/30", desc: "Tidak sesuai kriteria, salah sambung, atau di luar anggaran" },
     ];
@@ -697,6 +805,10 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       let items: Lead[] = [];
       if (cat.key === "Survey") {
         items = allSurveyLeadsInPeriod;
+      } else if (cat.key === "Booking") {
+        items = allBookingLeadsInPeriod;
+      } else if (cat.key === "Closing") {
+        items = allClosingLeadsInPeriod;
       } else {
         items = periodLeads.filter(l => l.status === cat.key);
       }
@@ -855,6 +967,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       surveyPeriodInflowCount,
       surveyCrossPeriodCount,
       allSurveyLeadsInPeriod,
+      allBookingLeadsInPeriod,
+      bookingPeriodInflowCount,
+      bookingCrossPeriodCount,
+      allClosingLeadsInPeriod,
+      closingPeriodInflowCount,
+      closingCrossPeriodCount,
       monthlyTrends,
       weeklyTrends,
       sourceBreakdown
@@ -901,9 +1019,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
     const realNegoLeads = periodLeads.filter(l => ["Negosiasi", "Booking", "Closing"].includes(l.status));
 
-    const realBookingLeads = periodLeads.filter(l => ["Booking", "Closing"].includes(l.status) || hasEverReachedBooking(l));
+    const realBookingLeads = leadQualityAnalysis.allBookingLeadsInPeriod;
 
-    const realClosingLeads = periodLeads.filter(l => l.status === "Closing" || hasEverReachedClosing(l));
+    const realClosingLeads = leadQualityAnalysis.allClosingLeadsInPeriod;
 
     const realNqLeads = periodLeads.filter(l => l.status === "Not Qualified (NQ)");
 
@@ -8535,11 +8653,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         const sales = resolveSalesPic(lead);
                         const createdDateStr = lead.createdAt ? lead.createdAt.split("T")[0] : "-";
                         
-                        // Check if lead was created in a previous month but surveyed in a later month
+                        // Check if lead was created in a previous month but surveyed or transacted in a later month
                         const isCrossPeriod = Boolean(
-                          createdDateStr !== "-" &&
-                          surveyDateStr !== "-" &&
-                          createdDateStr.slice(0, 7) !== surveyDateStr.slice(0, 7)
+                          createdDateStr !== "-" && (
+                            (surveyDateStr !== "-" && createdDateStr.slice(0, 7) !== surveyDateStr.slice(0, 7)) ||
+                            (lqSelectedMonth && createdDateStr.slice(0, 7) !== lqSelectedMonth)
+                          )
                         );
 
                         return (
@@ -8548,11 +8667,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               <span className="block font-bold text-slate-700 dark:text-slate-300">{lead.id}</span>
                               <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                                 <span>{createdDateStr}</span>
-                                {drillDownModal.metricType === "survey" && (
+                                {["survey", "booking", "closing"].includes(drillDownModal.metricType) && (
                                   isCrossPeriod ? (
                                     <span 
                                       className="inline-block px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30"
-                                      title="Prospek masuk di bulan sebelumnya, baru berkunjung survei di periode ini"
+                                      title="Prospek masuk di bulan sebelumnya, realisasi tercapai di periode ini"
                                     >
                                       Follow-up Lalu
                                     </span>
@@ -8612,17 +8731,39 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               {lead.namaProyek || "-"}
                             </td>
                             <td className="py-2.5 px-3 text-center">
-                              <span className={`px-2 py-0.5 rounded text-[9.5px] font-black uppercase ${
-                                lead.status === "Closing" ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400" :
-                                lead.status === "Booking" ? "bg-purple-500/20 text-purple-600 dark:text-purple-400" :
-                                lead.status === "Negosiasi" ? "bg-blue-500/20 text-blue-600 dark:text-blue-400" :
-                                lead.status === "Survey" ? "bg-amber-500/20 text-amber-600 dark:text-amber-400" :
-                                /hot/i.test(lead.status) ? "bg-orange-500/20 text-orange-600 dark:text-orange-400" :
-                                /warm/i.test(lead.status) ? "bg-yellow-500/20 text-yellow-600 dark:text-yellow-400" :
-                                "bg-slate-100 dark:bg-slate-800 text-slate-500"
-                              }`}>
-                                {lead.status}
-                              </span>
+                              {lead.status === "Not Qualified (NQ)" ? (
+                                isHotNq(lead) ? (
+                                  <span 
+                                    className="px-2 py-0.5 rounded text-[9px] font-black uppercase bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/30 inline-flex items-center gap-1"
+                                    title="🔥 Hot NQ: Pernah survei / kendala KPR perbankan"
+                                  >
+                                    🔥 Hot NQ
+                                  </span>
+                                ) : (
+                                  <span 
+                                    className="px-2 py-0.5 rounded text-[9px] font-bold uppercase bg-slate-500/15 text-slate-500 dark:text-slate-400 border border-slate-500/20 inline-flex items-center gap-1"
+                                    title="❄️ Cold NQ: Spam / nomor tidak aktif"
+                                  >
+                                    ❄️ Cold NQ
+                                  </span>
+                                )
+                              ) : lead.status === "Refund" ? (
+                                <span className="px-2 py-0.5 rounded text-[9.5px] font-black uppercase bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30">
+                                  Refund
+                                </span>
+                              ) : (
+                                <span className={`px-2 py-0.5 rounded text-[9.5px] font-black uppercase ${
+                                  lead.status === "Closing" ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400" :
+                                  lead.status === "Booking" ? "bg-purple-500/20 text-purple-600 dark:text-purple-400" :
+                                  lead.status === "Negosiasi" ? "bg-blue-500/20 text-blue-600 dark:text-blue-400" :
+                                  lead.status === "Survey" ? "bg-amber-500/20 text-amber-600 dark:text-amber-400" :
+                                  /hot/i.test(lead.status) ? "bg-orange-500/20 text-orange-600 dark:text-orange-400" :
+                                  /warm/i.test(lead.status) ? "bg-yellow-500/20 text-yellow-600 dark:text-yellow-400" :
+                                  "bg-slate-100 dark:bg-slate-800 text-slate-500"
+                                }`}>
+                                  {lead.status}
+                                </span>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
                               <span className="block">{surveyDateStr}</span>

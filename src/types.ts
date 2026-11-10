@@ -40,6 +40,7 @@ export type LeadStatus =
   | "Survey"
   | "Negosiasi"
   | "Booking"
+  | "Refund"
   | "Closing"
   | "Not Qualified (NQ)";
 

@@ -54,6 +54,7 @@ export const KanbanPipelineView: React.FC = () => {
     { status: "Survey", label: "Survey Show Unit", bg: "bg-blue-50/30 dark:bg-blue-950/5", text: "text-blue-850 dark:text-blue-400", dot: "bg-blue-600" },
     { status: "Negosiasi", label: "Negosiasi Harga", bg: "bg-pink-50/30 dark:bg-pink-950/5", text: "text-pink-850 dark:text-pink-400", dot: "bg-pink-500" },
     { status: "Booking", label: "UTJ Booking", bg: "bg-emerald-50/30 dark:bg-emerald-950/5", text: "text-emerald-850 dark:text-emerald-400", dot: "bg-emerald-500" },
+    { status: "Refund", label: "Refund (Batal / Reject)", bg: "bg-rose-50/40 dark:bg-rose-950/10", text: "text-rose-800 dark:text-rose-400", dot: "bg-rose-500" },
     { status: "Closing", label: "Closing / Akad", bg: "bg-green-100/30 dark:bg-green-950/10", text: "text-green-850 dark:text-green-450", dot: "bg-green-600" },
     { status: "Not Qualified (NQ)", label: "Not Qualified (NQ)", bg: "bg-red-50/30 dark:bg-red-950/5", text: "text-red-850 dark:text-red-400", dot: "bg-red-500" },
   ];
