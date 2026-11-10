@@ -234,6 +234,134 @@ export const isHotNq = (lead: Lead): boolean => {
   );
 };
 
+export interface SmartTag {
+  label: string;
+  bg: string;
+  text: string;
+  border: string;
+  icon?: string;
+}
+
+export const extractSmartTags = (text: string): SmartTag[] => {
+  if (!text) return [];
+  const lower = text.toLowerCase();
+  const tags: SmartTag[] = [];
+
+  // 1. BI Checking / SLIK OJK (Tolak/Kendala Bank)
+  if (
+    lower.includes("bi checking") || lower.includes("checking") ||
+    lower.includes("slik") || lower.includes("kolek") || lower.includes("kol ") ||
+    lower.includes("blacklist") || lower.includes("pinjol") || lower.includes("angsuran macet")
+  ) {
+    tags.push({
+      label: "SLIK / BI Checking",
+      bg: "bg-red-500/10",
+      text: "text-red-700 dark:text-red-300",
+      border: "border-red-500/30",
+      icon: "🔴"
+    });
+  }
+
+  // 2. Potensial Cash / Siap UTJ (High Intent)
+  if (
+    lower.includes("cash keras") || lower.includes("bayar cash") ||
+    lower.includes("tunai") || lower.includes("siap booking") ||
+    lower.includes("keep unit") || lower.includes("booking fee") ||
+    lower.includes("pilih unit")
+  ) {
+    tags.push({
+      label: "Potensial Cash / UTJ",
+      bg: "bg-emerald-500/10",
+      text: "text-emerald-700 dark:text-emerald-300",
+      border: "border-emerald-500/30",
+      icon: "🟢"
+    });
+  }
+
+  // 3. Kendala Usia / Limit Plafon KPR
+  if (
+    lower.includes("usia") || lower.includes("umur") ||
+    lower.includes("tenor pendek") || lower.includes("angsuran tinggi") ||
+    lower.includes("angsuran sudah tinggi") || lower.includes("turun plafon") ||
+    lower.includes("plafon turun") || lower.includes("reject kpr") ||
+    lower.includes("tolak kpr") || lower.includes("kpr ditolak")
+  ) {
+    tags.push({
+      label: "Kendala KPR / Usia",
+      bg: "bg-orange-500/10",
+      text: "text-orange-700 dark:text-orange-300",
+      border: "border-orange-500/30",
+      icon: "🟠"
+    });
+  }
+
+  // 4. Low Budget / Dana Terbatas
+  if (
+    lower.includes("low budget") || lower.includes("budget") ||
+    lower.includes("anggaran") || lower.includes("kemahalan") ||
+    lower.includes("gaji hanya") || lower.includes("dana belum") ||
+    lower.includes("cari subsidi") || lower.includes("dp belum")
+  ) {
+    tags.push({
+      label: "Low Budget",
+      bg: "bg-amber-500/10",
+      text: "text-amber-700 dark:text-amber-300",
+      border: "border-amber-500/30",
+      icon: "🟡"
+    });
+  }
+
+  // 5. Mundur / Skip / Batal
+  if (
+    lower.includes("skip") || lower.includes("batal") ||
+    lower.includes("mundur") || lower.includes("tidak jadi") ||
+    lower.includes("cancel") || lower.includes("gagal") ||
+    lower.includes("tidak minat")
+  ) {
+    tags.push({
+      label: "Mundur / Batal",
+      bg: "bg-rose-500/10",
+      text: "text-rose-700 dark:text-rose-300",
+      border: "border-rose-500/30",
+      icon: "⚪"
+    });
+  }
+
+  // 6. Rembuk Keluarga / Diskusi Suami-Istri-Anak
+  if (
+    lower.includes("rembuk") || lower.includes("keluarga") ||
+    lower.includes("ajak anak") || lower.includes("ajak suami") ||
+    lower.includes("ajak istri") || lower.includes("tanya suami") ||
+    lower.includes("tanya istri") || lower.includes("tanya orang tua")
+  ) {
+    tags.push({
+      label: "Rembuk Keluarga",
+      bg: "bg-blue-500/10",
+      text: "text-blue-700 dark:text-blue-300",
+      border: "border-blue-500/30",
+      icon: "🔵"
+    });
+  }
+
+  // 7. Follow-Up Belum Respon
+  if (
+    lower.includes("ceklis 2") || lower.includes("ceklis 1") ||
+    lower.includes("belum respon") || lower.includes("belum balas") ||
+    lower.includes("belum bales") || lower.includes("tidak aktif") ||
+    lower.includes("centang 1")
+  ) {
+    tags.push({
+      label: "Belum Respon",
+      bg: "bg-purple-500/10",
+      text: "text-purple-700 dark:text-purple-300",
+      border: "border-purple-500/30",
+      icon: "🟣"
+    });
+  }
+
+  return tags;
+};
+
 /**
  * Returns formatted date when the lead conducted survey, or '-' if no valid survey recorded.
  */
@@ -738,16 +866,18 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     baseLeads.forEach(l => {
       if (!isDateInFilterPeriod(l.createdAt) && hasEverReachedBooking(l)) {
         const sDate = getSurveyDate(l);
-        const uDate = l.updatedAt ? l.updatedAt.split("T")[0] : "";
-        const hasActivityInPeriod = (sDate !== "-" && isDateInFilterPeriod(sDate)) || 
-          (uDate && isDateInFilterPeriod(uDate)) ||
+        // Transaksi Booking lintas periode HANYA sah dihitung jika:
+        // 1. Kunjungan fisik survei dilaksanakan pada periode ini (seperti kasus Aden deni: survei & lanjut booking di bulan berjalan)
+        // 2. ATAU ada riwayat log perubahan status ke 'Booking'/'Closing' yang tercatat resmi pada periode ini
+        // PERINGATAN: 'updatedAt' TIDAK DIGUNAKAN di sini karena updatedAt berubah setiap kali sales mengedit catatan
+        const hasBookingTransactionInPeriod = (sDate !== "-" && isDateInFilterPeriod(sDate)) || 
           (l.followUpHistory || []).some(h => {
             const hDate = h.date ? h.date.split("T")[0] : "";
             const hStatus = (h.status || "").toLowerCase();
             return isDateInFilterPeriod(hDate) && (hStatus === "booking" || hStatus === "closing" || hStatus === "akad");
           });
 
-        if (hasActivityInPeriod) {
+        if (hasBookingTransactionInPeriod) {
           bookingLeadsMap.set(l.id, l);
         }
       }
@@ -769,16 +899,14 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     baseLeads.forEach(l => {
       if (!isDateInFilterPeriod(l.createdAt) && hasEverReachedClosing(l)) {
         const sDate = getSurveyDate(l);
-        const uDate = l.updatedAt ? l.updatedAt.split("T")[0] : "";
-        const hasActivityInPeriod = (sDate !== "-" && isDateInFilterPeriod(sDate)) || 
-          (uDate && isDateInFilterPeriod(uDate)) ||
+        const hasClosingTransactionInPeriod = (sDate !== "-" && isDateInFilterPeriod(sDate)) || 
           (l.followUpHistory || []).some(h => {
             const hDate = h.date ? h.date.split("T")[0] : "";
             const hStatus = (h.status || "").toLowerCase();
             return isDateInFilterPeriod(hDate) && (hStatus === "closing" || hStatus === "akad");
           });
 
-        if (hasActivityInPeriod) {
+        if (hasClosingTransactionInPeriod) {
           closingLeadsMap.set(l.id, l);
         }
       }
@@ -799,17 +927,14 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
     baseLeads.forEach(l => {
       if (!isDateInFilterPeriod(l.createdAt) && l.status === "Refund") {
-        const sDate = getSurveyDate(l);
-        const uDate = l.updatedAt ? l.updatedAt.split("T")[0] : "";
-        const hasActivityInPeriod = (sDate !== "-" && isDateInFilterPeriod(sDate)) || 
-          (uDate && isDateInFilterPeriod(uDate)) ||
-          (l.followUpHistory || []).some(h => {
-            const hDate = h.date ? h.date.split("T")[0] : "";
-            const hStatus = (h.status || "").toLowerCase();
-            return isDateInFilterPeriod(hDate) && (hStatus === "refund" || hStatus.includes("batal") || hStatus.includes("reject"));
-          });
+        const hasRefundInPeriod = (l.followUpHistory || []).some(h => {
+          const hDate = h.date ? h.date.split("T")[0] : "";
+          const hStatus = (h.status || "").toLowerCase();
+          const hNote = (h.note || "").toLowerCase();
+          return isDateInFilterPeriod(hDate) && (hStatus === "refund" || hStatus.includes("batal") || hStatus.includes("reject") || hNote.includes("refund") || hNote.includes("batal"));
+        });
 
-        if (hasActivityInPeriod) {
+        if (hasRefundInPeriod) {
           refundLeadsMap.set(l.id, l);
         }
       }
@@ -8878,7 +9003,32 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               </div>
                             </td>
                             <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-slate-100">
-                              {lead.nama}
+                              <span className="block font-bold">{lead.nama}</span>
+                              {(() => {
+                                const rawNote = lead.catatan || (lead.followUpHistory && lead.followUpHistory.length > 0 ? lead.followUpHistory[lead.followUpHistory.length - 1].note : "");
+                                if (!rawNote || rawNote.startsWith("Lead ditambahkan")) return null;
+                                const tags = extractSmartTags(rawNote);
+                                return (
+                                  <div className="mt-1 space-y-0.5">
+                                    {tags.length > 0 && (
+                                      <div className="flex items-center gap-1 flex-wrap">
+                                        {tags.map((t, idx) => (
+                                          <span
+                                            key={idx}
+                                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[7.5px] font-bold border ${t.bg} ${t.text} ${t.border}`}
+                                          >
+                                            <span>{t.icon}</span>
+                                            <span>{t.label}</span>
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    <p className="text-[9px] font-normal text-slate-500 dark:text-slate-400 line-clamp-1 max-w-[220px]" title={rawNote}>
+                                      {rawNote}
+                                    </p>
+                                  </div>
+                                );
+                              })()}
                             </td>
                             <td className="py-2.5 px-3 font-mono text-slate-600 dark:text-slate-300">
                               {contact.cleanWaUrl ? (

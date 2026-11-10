@@ -504,13 +504,164 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
     return "bg-slate-100 text-slate-700 border-slate-300";
   };
 
-  // Helper to sanitize lead progress notes: filter out raw system boilerplate
+  // Smart Tagging Interface & Detection Engine for Rapid Lead Quality Audits
+  interface SmartTag {
+    label: string;
+    bg: string;
+    text: string;
+    border: string;
+    icon?: string;
+  }
+
+  const extractSmartTags = (text: string): SmartTag[] => {
+    if (!text) return [];
+    const lower = text.toLowerCase();
+    const tags: SmartTag[] = [];
+
+    // 1. BI Checking / SLIK OJK (Tolak/Kendala Bank)
+    if (
+      lower.includes("bi checking") || lower.includes("checking") ||
+      lower.includes("slik") || lower.includes("kolek") || lower.includes("kol ") ||
+      lower.includes("blacklist") || lower.includes("pinjol") || lower.includes("angsuran macet")
+    ) {
+      tags.push({
+        label: "SLIK / BI Checking",
+        bg: "bg-red-50",
+        text: "text-red-700",
+        border: "border-red-300",
+        icon: "🔴"
+      });
+    }
+
+    // 2. Potensial Cash / Siap UTJ (High Intent)
+    if (
+      lower.includes("cash keras") || lower.includes("bayar cash") ||
+      lower.includes("tunai") || lower.includes("siap booking") ||
+      lower.includes("keep unit") || lower.includes("booking fee") ||
+      lower.includes("pilih unit")
+    ) {
+      tags.push({
+        label: "Potensial Cash / UTJ",
+        bg: "bg-emerald-50",
+        text: "text-emerald-700",
+        border: "border-emerald-300",
+        icon: "🟢"
+      });
+    }
+
+    // 3. Kendala Usia / Limit Plafon KPR
+    if (
+      lower.includes("usia") || lower.includes("umur") ||
+      lower.includes("tenor pendek") || lower.includes("angsuran tinggi") ||
+      lower.includes("angsuran sudah tinggi") || lower.includes("turun plafon") ||
+      lower.includes("plafon turun") || lower.includes("reject kpr") ||
+      lower.includes("tolak kpr") || lower.includes("kpr ditolak")
+    ) {
+      tags.push({
+        label: "Kendala KPR / Usia",
+        bg: "bg-orange-50",
+        text: "text-orange-700",
+        border: "border-orange-300",
+        icon: "🟠"
+      });
+    }
+
+    // 4. Low Budget / Dana Terbatas
+    if (
+      lower.includes("low budget") || lower.includes("budget") ||
+      lower.includes("anggaran") || lower.includes("kemahalan") ||
+      lower.includes("gaji hanya") || lower.includes("dana belum") ||
+      lower.includes("cari subsidi") || lower.includes("dp belum")
+    ) {
+      tags.push({
+        label: "Low Budget",
+        bg: "bg-amber-50",
+        text: "text-amber-700",
+        border: "border-amber-300",
+        icon: "🟡"
+      });
+    }
+
+    // 5. Mundur / Skip / Batal
+    if (
+      lower.includes("skip") || lower.includes("batal") ||
+      lower.includes("mundur") || lower.includes("tidak jadi") ||
+      lower.includes("cancel") || lower.includes("gagal") ||
+      lower.includes("tidak minat")
+    ) {
+      tags.push({
+        label: "Mundur / Batal",
+        bg: "bg-rose-50",
+        text: "text-rose-700",
+        border: "border-rose-300",
+        icon: "⚪"
+      });
+    }
+
+    // 6. Rembuk Keluarga / Diskusi Suami-Istri-Anak
+    if (
+      lower.includes("rembuk") || lower.includes("keluarga") ||
+      lower.includes("ajak anak") || lower.includes("ajak suami") ||
+      lower.includes("ajak istri") || lower.includes("tanya suami") ||
+      lower.includes("tanya istri") || lower.includes("tanya orang tua")
+    ) {
+      tags.push({
+        label: "Rembuk Keluarga",
+        bg: "bg-blue-50",
+        text: "text-blue-700",
+        border: "border-blue-300",
+        icon: "🔵"
+      });
+    }
+
+    // 7. Follow-Up Belum Respon
+    if (
+      lower.includes("ceklis 2") || lower.includes("ceklis 1") ||
+      lower.includes("belum respon") || lower.includes("belum balas") ||
+      lower.includes("belum bales") || lower.includes("tidak aktif") ||
+      lower.includes("centang 1")
+    ) {
+      tags.push({
+        label: "Belum Respon",
+        bg: "bg-purple-50",
+        text: "text-purple-700",
+        border: "border-purple-300",
+        icon: "🟣"
+      });
+    }
+
+    return tags;
+  };
+
+  // Helper to sanitize lead progress notes and prepend Smart Tagging badges
   const renderCleanNote = (lead: Lead) => {
     const rawNote = lead.catatan || (lead.followUpHistory && lead.followUpHistory.length > 0 ? lead.followUpHistory[lead.followUpHistory.length - 1].note : "");
     if (!rawNote || rawNote.startsWith("Lead ditambahkan ke dalam sistem CRM")) {
       return <span className="text-slate-400 italic font-mono text-[8px]">Menunggu kontak pertama sales</span>;
     }
-    return <span className="text-slate-800 font-semibold text-[8.5px]">{rawNote}</span>;
+
+    const tags = extractSmartTags(rawNote);
+
+    return (
+      <div className="space-y-1">
+        {tags.length > 0 && (
+          <div className="flex items-center gap-1 flex-wrap">
+            {tags.map((t, idx) => (
+              <span
+                key={idx}
+                className={`inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[7px] font-bold border print:border print:text-black ${t.bg} ${t.text} ${t.border}`}
+              >
+                <span>{t.icon}</span>
+                <span>{t.label}</span>
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="text-slate-800 font-semibold text-[8.5px] leading-snug">
+          {rawNote}
+        </div>
+      </div>
+    );
   };
 
   if (!isOpen) return null;
