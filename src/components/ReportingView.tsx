@@ -251,7 +251,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     isOpen: boolean;
     title: string;
     subtitle: string;
-    metricType: "leads" | "contacted" | "survey" | "booking" | "closing";
+    metricType: "leads" | "contacted" | "appointment" | "survey" | "booking" | "closing";
     sourceName?: string;
     leadsList: Lead[];
   } | null>(null);
@@ -816,8 +816,20 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       hasEverReachedSurvey(l)
     );
 
+    // MURNI Rencana Jadwal / Appointment Aktif (Belum hadir fisik):
+    // Memiliki tanggal survei tapi statusnya BELUM Survey/Negosiasi/Booking/Closing
+    // Memisahkan secara tegas dan bebas duplikasi:
+    // Poin 4 = Rencana Janji Temu (Upcoming Appointment)
+    // Poin 5 = Realisasi Kunjungan (Visited Survey)
     const realAppointmentLeads = periodLeads.filter(l => 
-      (l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-") || 
+      Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-") && 
+      !["Survey", "Negosiasi", "Booking", "Closing"].includes(l.status) &&
+      !hasEverReachedSurvey(l)
+    );
+
+    // Total kumulatif prospek yang pernah memiliki janji temu (baik yang sedang menunggu maupun yang sudah hadir)
+    const totalEverAppointmentLeads = periodLeads.filter(l => 
+      Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-") || 
       ["Survey", "Negosiasi", "Booking", "Closing"].includes(l.status) || 
       hasEverReachedSurvey(l)
     );
@@ -835,8 +847,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     // Conversion rates between stages
     const leadToContactedRate = realLeadCount > 0 ? ((realContactedLeads.length / realLeadCount) * 100).toFixed(1) : "0.0";
     const contactedToQualifiedRate = realContactedLeads.length > 0 ? ((realQualifiedLeads.length / realContactedLeads.length) * 100).toFixed(1) : "0.0";
-    const qualifiedToAppointmentRate = realQualifiedLeads.length > 0 ? ((realAppointmentLeads.length / realQualifiedLeads.length) * 100).toFixed(1) : "0.0";
-    const appointmentToSurveyRate = realAppointmentLeads.length > 0 ? ((realSurveyLeads.length / realAppointmentLeads.length) * 100).toFixed(1) : "0.0";
+    const qualifiedToAppointmentRate = realQualifiedLeads.length > 0 ? ((totalEverAppointmentLeads.length / realQualifiedLeads.length) * 100).toFixed(1) : "0.0";
+    const appointmentToSurveyRate = totalEverAppointmentLeads.length > 0 ? ((realSurveyLeads.length / totalEverAppointmentLeads.length) * 100).toFixed(1) : "0.0";
     const surveyToNegoRate = realSurveyLeads.length > 0 ? ((realNegoLeads.length / realSurveyLeads.length) * 100).toFixed(1) : "0.0";
     const negoToBookingRate = realNegoLeads.length > 0 ? ((realBookingLeads.length / realNegoLeads.length) * 100).toFixed(1) : "0.0";
     const bookingToClosingRate = realBookingLeads.length > 0 ? ((realClosingLeads.length / realBookingLeads.length) * 100).toFixed(1) : "0.0";
@@ -845,7 +857,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const leadAttainment = funnelTargets.lead > 0 ? ((realLeadCount / funnelTargets.lead) * 100).toFixed(1) : "0.0";
     const contactedAttainment = funnelTargets.contacted > 0 ? ((realContactedLeads.length / funnelTargets.contacted) * 100).toFixed(1) : "0.0";
     const qualifiedAttainment = funnelTargets.qualified > 0 ? ((realQualifiedLeads.length / funnelTargets.qualified) * 100).toFixed(1) : "0.0";
-    const appointmentAttainment = funnelTargets.appointment > 0 ? ((realAppointmentLeads.length / funnelTargets.appointment) * 100).toFixed(1) : "0.0";
+    const appointmentAttainment = funnelTargets.appointment > 0 ? ((totalEverAppointmentLeads.length / funnelTargets.appointment) * 100).toFixed(1) : "0.0";
     const surveyAttainment = funnelTargets.survey > 0 ? ((realSurveyLeads.length / funnelTargets.survey) * 100).toFixed(1) : "0.0";
     const negoAttainment = funnelTargets.negotiation > 0 ? ((realNegoLeads.length / funnelTargets.negotiation) * 100).toFixed(1) : "0.0";
     const bookingAttainment = funnelTargets.booking > 0 ? ((realBookingLeads.length / funnelTargets.booking) * 100).toFixed(1) : "0.0";
@@ -887,6 +899,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       realContactedLeads,
       realQualifiedLeads,
       realAppointmentLeads,
+      totalEverAppointmentLeads,
       realSurveyLeads,
       realNegoLeads,
       realBookingLeads,
@@ -6227,6 +6240,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         </td>
                         <td className="py-2.5 px-3 text-center font-black text-cyan-600 dark:text-cyan-400">
                           {funnelEvaluation.realAppointmentLeads.length} jadwal
+                          <span className="text-[9px] text-slate-400 block font-normal">(Rencana Aktif)</span>
                         </td>
                         <td className="py-2.5 px-3 text-center font-bold text-cyan-600 dark:text-cyan-400">
                           {funnelEvaluation.qualifiedToAppointmentRate}%
@@ -6260,9 +6274,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             type="button"
                             onClick={() => setDrillDownModal({
                               isOpen: true,
-                              title: `Daftar Appointment Terjadwal (${funnelEvaluation.realAppointmentLeads.length} Konsumen)`,
-                              subtitle: "Daftar prospek yang telah memiliki janji temu / tanggal survei lokasi",
-                              metricType: "survey",
+                              title: `Daftar Rencana Appointment (${funnelEvaluation.realAppointmentLeads.length} Konsumen)`,
+                              subtitle: "Daftar prospek yang memiliki janji temu terjadwal dan menunggu kunjungan lokasi",
+                              metricType: "appointment",
                               leadsList: funnelEvaluation.realAppointmentLeads
                             })}
                             className="text-[10px] font-bold text-cyan-600 hover:text-cyan-700 dark:text-cyan-400 underline cursor-pointer"
@@ -8440,12 +8454,20 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         <th className="py-2.5 px-3">Sumber Leads</th>
                         <th className="py-2.5 px-3">Proyek</th>
                         <th className="py-2.5 px-3 text-center">Status Saat Ini</th>
-                        <th className="py-2.5 px-3 text-center">Tgl Survei Valid</th>
+                        <th className="py-2.5 px-3 text-center">
+                          {drillDownModal.metricType === "appointment" || drillDownModal.title.toLowerCase().includes("appointment") 
+                            ? "Tgl Rencana Survei" 
+                            : "Tgl Survei Valid"}
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {filtered.map((lead, idx) => {
-                        const surveyDateStr = getSurveyDate(lead);
+                        const isAppointmentModal = drillDownModal.metricType === "appointment" || drillDownModal.title.toLowerCase().includes("appointment");
+                        const rawSurveyDate = lead.surveyDate ? lead.surveyDate.split("T")[0] : "-";
+                        const surveyDateStr = isAppointmentModal 
+                          ? (rawSurveyDate !== "-" ? rawSurveyDate : getSurveyDate(lead))
+                          : getSurveyDate(lead);
                         const contact = resolveContact(lead);
                         const sales = resolveSalesPic(lead);
                         const createdDateStr = lead.createdAt ? lead.createdAt.split("T")[0] : "-";
@@ -8541,11 +8563,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             </td>
                             <td className="py-2.5 px-3 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
                               <span className="block">{surveyDateStr}</span>
-                              {isCrossPeriod && (
+                              {isAppointmentModal ? (
+                                <span className="text-[8.5px] text-cyan-600 dark:text-cyan-400 block font-normal">
+                                  (Rencana Jadwal)
+                                </span>
+                              ) : isCrossPeriod ? (
                                 <span className="text-[8.5px] text-amber-600 dark:text-amber-400 block font-normal">
                                   (Kunjungan Riil)
                                 </span>
-                              )}
+                              ) : null}
                             </td>
                           </tr>
                         );
