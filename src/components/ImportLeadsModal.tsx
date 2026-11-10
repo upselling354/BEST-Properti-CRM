@@ -37,7 +37,8 @@ interface CRMTargetField {
 
 const TARGET_FIELDS: CRMTargetField[] = [
   { key: "nama", label: "Nama Konsumen", required: true, patterns: ["nama", "nama konsumen", "customer name", "nama lengkap", "name"] },
-  { key: "nomorWa", label: "Nomor WhatsApp", required: true, patterns: ["no hp", "no wa", "whatsapp", "telepon", "mobile number", "no telp", "phone", "wa"] },
+  { key: "nomorWa", label: "Nomor WhatsApp", required: true, patterns: ["no. whatsapp", "no whatsapp", "nomor whatsapp", "no hp", "no wa", "whatsapp", "telepon", "mobile number", "no telp", "phone", "wa"] },
+  { key: "assignedSales", label: "Sales PIC / Ditugaskan", required: false, patterns: ["sales", "sales pic", "assigned", "petugas", "agent", "pic", "sales person", "nama sales", "penanggung jawab"] },
   { key: "domisili", label: "Domisili", required: false, patterns: ["domisili", "kota", "alamat", "city", "address"] },
   { key: "pekerjaan", label: "Pekerjaan", required: false, patterns: ["pekerjaan", "profesi", "job", "occupation"] },
   { key: "namaProyek", label: "Nama Proyek", required: false, patterns: ["nama proyek", "proyek", "project", "nama residence", "cluster"] },
@@ -45,8 +46,10 @@ const TARGET_FIELDS: CRMTargetField[] = [
   { key: "sumberLeads", label: "Sumber Leads", required: false, patterns: ["sumber leads", "sumber", "source", "sumber lead", "channel"] },
   { key: "kategoriLeads", label: "Kategori Leads", required: false, patterns: ["kategori leads", "kategori", "lead category", "kategori lead", "category"] },
   { key: "status", label: "Status Leads", required: false, patterns: ["status", "status lead", "lead status"] },
-  { key: "tanggalMasuk", label: "Tanggal Masuk / Registrasi", required: false, patterns: ["tanggal", "tgl", "tanggal masuk", "tgl masuk", "date", "created at", "created_at", "tanggal lead", "entry date"] },
-  { key: "catatan", label: "Catatan", required: false, patterns: ["catatan", "keterangan", "notes", "catatan tambahan"] },
+  { key: "tanggalMasuk", label: "Tanggal / Waktu Masuk", required: false, patterns: ["waktu masuk", "tanggal masuk", "tgl masuk", "waktu", "tanggal", "tgl", "date", "created at", "created_at", "tanggal lead", "entry date", "timestamp"] },
+  { key: "catatan", label: "Catatan Sales / Progres", required: false, patterns: ["catatan sales", "catatan", "keterangan sales", "keterangan", "notes", "catatan tambahan", "progres", "progress"] },
+  { key: "updateTerakhir", label: "Update Terakhir", required: false, patterns: ["update terakhir", "updated at", "terakhir update", "last update", "update"] },
+  { key: "tagPsikologi", label: "Tag / Profil Psikologi", required: false, patterns: ["tag psikologi", "tag", "tags", "profil", "psikologi", "kategori minat"] },
   { key: "email", label: "Email", required: false, patterns: ["email", "alamat email", "mail"] }
 ];
 
@@ -186,6 +189,32 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
     }
     const str = String(val).trim();
     if (!str) return new Date().toISOString();
+
+    // Match YYYY-MM-DD HH:mm:ss or YYYY-MM-DD HH:mm
+    const ymdWithTime = str.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/);
+    if (ymdWithTime) {
+      const year = parseInt(ymdWithTime[1], 10);
+      const month = parseInt(ymdWithTime[2], 10) - 1;
+      const day = parseInt(ymdWithTime[3], 10);
+      const hour = parseInt(ymdWithTime[4], 10);
+      const min = parseInt(ymdWithTime[5], 10);
+      const sec = ymdWithTime[6] ? parseInt(ymdWithTime[6], 10) : 0;
+      const parsed = new Date(year, month, day, hour, min, sec);
+      if (!isNaN(parsed.getTime())) return parsed.toISOString();
+    }
+
+    // Match DD/MM/YYYY HH:mm:ss or DD-MM-YYYY HH:mm
+    const dmyWithTime = str.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/);
+    if (dmyWithTime) {
+      const day = parseInt(dmyWithTime[1], 10);
+      const month = parseInt(dmyWithTime[2], 10) - 1;
+      const year = parseInt(dmyWithTime[3], 10);
+      const hour = parseInt(dmyWithTime[4], 10);
+      const min = parseInt(dmyWithTime[5], 10);
+      const sec = dmyWithTime[6] ? parseInt(dmyWithTime[6], 10) : 0;
+      const parsed = new Date(year, month, day, hour, min, sec);
+      if (!isNaN(parsed.getTime())) return parsed.toISOString();
+    }
 
     // Match DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
     const dmyMatch = str.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})/);
@@ -358,33 +387,101 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
       const statusInput = getFileCellValue("status");
       let status: LeadStatus = "Cold Leads";
       if (statusInput) {
-        const lowerStatus = statusInput.toLowerCase();
-        if (lowerStatus.includes("hot")) status = "Hot Leads";
-        else if (lowerStatus.includes("warm")) status = "Warm Leads";
-        else if (lowerStatus.includes("cold")) status = "Cold Leads";
-        else if (lowerStatus.includes("survey")) status = "Survey";
+        const lowerStatus = statusInput.toLowerCase().trim();
+        if (lowerStatus === "hot" || lowerStatus.includes("hot")) status = "Hot Leads";
+        else if (lowerStatus === "warm" || lowerStatus.includes("warm")) status = "Warm Leads";
+        else if (lowerStatus === "cold" || lowerStatus.includes("cold")) status = "Cold Leads";
+        else if (lowerStatus.includes("survey") || lowerStatus.includes("visit")) status = "Survey";
         else if (lowerStatus.includes("nego")) status = "Negosiasi";
-        else if (lowerStatus.includes("booking")) status = "Booking";
-        else if (lowerStatus.includes("closing")) status = "Closing";
-        else if (lowerStatus.includes("not qualified") || lowerStatus.includes("nq")) status = "Not Qualified (NQ)";
+        else if (lowerStatus.includes("booking") || lowerStatus.includes("utj")) status = "Booking";
+        else if (lowerStatus.includes("refund") || lowerStatus.includes("batal")) status = "Refund";
+        else if (lowerStatus.includes("closing") || lowerStatus.includes("akad")) status = "Closing";
+        else if (lowerStatus.includes("not qualified") || lowerStatus.includes("nq") || lowerStatus.includes("reject") || lowerStatus.includes("tolak")) status = "Not Qualified (NQ)";
       }
 
-      const catatan = getFileCellValue("catatan") || "-";
+      let catatan = getFileCellValue("catatan") || "-";
+      const tagPsikologi = getFileCellValue("tagPsikologi");
+      if (tagPsikologi && tagPsikologi.trim() !== "") {
+        catatan = catatan !== "-" ? `${catatan} | [Profil: ${tagPsikologi.trim()}]` : `[Profil: ${tagPsikologi.trim()}]`;
+      }
+
+      // Check survey date extraction from notes (e.g. "[HASIL VISIT] Tgl: 2026-11-14 | Kesan: Sangat Tertarik")
+      let surveyDate: string | undefined = undefined;
+      const visitDateMatch = catatan.match(/(?:\[HASIL VISIT\]|\bvisit\b|\bsurvey\b)[^\d]*(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})/i) || 
+                             catatan.match(/(?:Tgl|Tanggal)[:\s]*(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})/i);
+      if (visitDateMatch) {
+        surveyDate = visitDateMatch[1].replace(/\//g, "-");
+      }
+
+      // Check Follow-Up stage from notes (e.g. "[FU 2/7]")
+      let followUpStage = 1;
+      const fuMatch = catatan.match(/\[(?:FU|Follow[\s-]?Up)\s*(\d+)(?:\/(\d+))?\]/i);
+      if (fuMatch) {
+        followUpStage = Math.max(1, Math.min(14, parseInt(fuMatch[1], 10)));
+      }
+
       const rawTanggal = getFileCellValue("tanggalMasuk");
       const resolvedCreatedAt = rawTanggal ? parseDateToISO(rawTanggal) : new Date().toISOString();
 
-      const getFallbackSalesId = () => {
-        const activeSales = teamMembers.find(m => m.role === "Sales" && !m.isDeleted && (m.status || "active") === "active");
-        if (activeSales) return activeSales.id;
-        const activeManager = teamMembers.find(m => (m.role === "Manager" || m.role === "Admin") && !m.isDeleted && (m.status || "active") === "active");
-        if (activeManager) return activeManager.id;
-        const anyActive = teamMembers.find(m => !m.isDeleted && (m.status || "active") === "active");
-        return anyActive ? anyActive.id : (teamMembers[0]?.id || "member-1782082458776");
-      };
+      const rawUpdate = getFileCellValue("updateTerakhir");
+      const resolvedUpdatedAt = rawUpdate ? parseDateToISO(rawUpdate) : resolvedCreatedAt;
 
-      const assignedSalesIdByRole = (currentUser?.role === "Sales")
-        ? currentUser.id
-        : (teamMembers.find(m => m.role === "Sales" && !m.isDeleted && (m.status || "active") === "active")?.id || getFallbackSalesId());
+      // Smart Sales PIC matching from Excel file
+      const salesInput = getFileCellValue("assignedSales");
+      let assignedSalesId = "";
+      let assignedSalesName = "";
+
+      if (salesInput && salesInput.trim() !== "") {
+        const trimmedSales = salesInput.trim();
+        const lowerSales = trimmedSales.toLowerCase();
+
+        // 1. Exact match with teamMembers
+        const exactMember = teamMembers.find(m => m.name.toLowerCase() === lowerSales);
+        if (exactMember) {
+          assignedSalesId = exactMember.id;
+          assignedSalesName = exactMember.name;
+        } else {
+          // 2. Partial/fuzzy match
+          const partialMember = teamMembers.find(m => 
+            m.name.toLowerCase().includes(lowerSales) || lowerSales.includes(m.name.toLowerCase())
+          );
+          if (partialMember) {
+            assignedSalesId = partialMember.id;
+            assignedSalesName = partialMember.name;
+          } else if (lowerSales.includes("admin") || lowerSales.includes("best")) {
+            // 3. Admin / Admin BEST match
+            const adminMember = teamMembers.find(m => m.role === "Admin" || m.name.toLowerCase().includes("best") || m.name.toLowerCase().includes("admin"));
+            if (adminMember) {
+              assignedSalesId = adminMember.id;
+              assignedSalesName = adminMember.name;
+            } else {
+              assignedSalesId = trimmedSales;
+              assignedSalesName = trimmedSales;
+            }
+          } else {
+            // 4. Preserved as is (e.g. Skillbrick, Haqqi) so no data is lost
+            assignedSalesId = trimmedSales;
+            assignedSalesName = trimmedSales;
+          }
+        }
+      } else {
+        // Fallback if no Sales column in file
+        const getFallbackSalesId = () => {
+          const activeSales = teamMembers.find(m => m.role === "Sales" && !m.isDeleted && (m.status || "active") === "active");
+          if (activeSales) return { id: activeSales.id, name: activeSales.name };
+          const activeManager = teamMembers.find(m => (m.role === "Manager" || m.role === "Admin") && !m.isDeleted && (m.status || "active") === "active");
+          if (activeManager) return { id: activeManager.id, name: activeManager.name };
+          const anyActive = teamMembers.find(m => !m.isDeleted && (m.status || "active") === "active");
+          return anyActive ? { id: anyActive.id, name: anyActive.name } : { id: "member-1782082458776", name: "BEST Properti" };
+        };
+
+        const defaultSales = (currentUser?.role === "Sales")
+          ? { id: currentUser.id, name: currentUser.name }
+          : getFallbackSalesId();
+        
+        assignedSalesId = defaultSales.id;
+        assignedSalesName = defaultSales.name;
+      }
 
       const mappedLead = {
         index: idx + 1,
@@ -399,10 +496,13 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
         kategoriLeads,
         pembayaran: "KPR" as const, // default payment
         status,
-        followUpStage: 1,
+        followUpStage,
         catatan,
+        surveyDate,
         createdAt: resolvedCreatedAt,
-        assignedSalesId: assignedSalesIdByRole,
+        updatedAt: resolvedUpdatedAt,
+        assignedSalesId,
+        assignedSalesName,
         inputtedBySalesId: currentUser?.id || "system",
         inputtedBySalesName: currentUser?.name || "System Importer"
       };
@@ -453,20 +553,22 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
         pembayaran: row.pembayaran,
         status: row.status,
         kategoriLeads: row.kategoriLeads,
-        followUpStage: 1,
+        followUpStage: row.followUpStage || 1,
         catatan: row.catatan,
+        surveyDate: row.surveyDate,
         assignedSalesId: row.assignedSalesId,
+        assignedSalesName: row.assignedSalesName,
         inputtedBySalesId: row.inputtedBySalesId || "system",
         inputtedBySalesName: row.inputtedBySalesName || "System Importer",
         createdAt: itemCreatedAt,
-        updatedAt: new Date().toISOString(),
+        updatedAt: row.updatedAt || itemCreatedAt,
         followUpHistory: [
           {
             id: `hist-import-${Date.now()}-${i}`,
             date: itemCreatedAt,
-            stage: 1,
-            note: `Diimpor secara massal dari berkas ${file?.name || "database"}. Sumber data: ${row.sumberLeads}`,
-            status: "Database Baru",
+            stage: row.followUpStage || 1,
+            note: `Diimpor secara massal dari berkas ${file?.name || "database"}. PIC: ${row.assignedSalesName || "-"}. Sumber: ${row.sumberLeads}${row.surveyDate ? ` (Tgl Visit: ${row.surveyDate})` : ""}`,
+            status: row.status,
             type: "system",
             performedBy: currentUser?.name || "System Importer"
           }
@@ -495,20 +597,22 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
           pembayaran: row.pembayaran,
           status: row.status,
           kategoriLeads: row.kategoriLeads,
-          followUpStage: 1,
+          followUpStage: row.followUpStage || 1,
           catatan: row.catatan,
+          surveyDate: row.surveyDate,
           assignedSalesId: row.assignedSalesId,
+          assignedSalesName: row.assignedSalesName,
           inputtedBySalesId: row.inputtedBySalesId || "system",
           inputtedBySalesName: row.inputtedBySalesName || "System Importer",
           createdAt: itemCreatedAt,
-          updatedAt: new Date().toISOString(),
+          updatedAt: row.updatedAt || itemCreatedAt,
           followUpHistory: [
             {
               id: `hist-import-dup-${Date.now()}-${i}`,
               date: itemCreatedAt,
-              stage: 1,
-              note: `Diimpor ganda atas permintaan user dari berkas ${file?.name || "database"}.`,
-              status: "Database Baru",
+              stage: row.followUpStage || 1,
+              note: `Diimpor ganda atas permintaan user dari berkas ${file?.name || "database"}. PIC: ${row.assignedSalesName || "-"}.`,
+              status: row.status,
               type: "system",
               performedBy: currentUser?.name || "System Importer"
             }
@@ -533,8 +637,11 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
             sumberLeads: row.sumberLeads || oldLead.sumberLeads,
             status: row.status || oldLead.status,
             kategoriLeads: row.kategoriLeads || oldLead.kategoriLeads,
+            surveyDate: row.surveyDate || oldLead.surveyDate,
+            assignedSalesId: row.assignedSalesId || oldLead.assignedSalesId,
+            assignedSalesName: row.assignedSalesName || oldLead.assignedSalesName,
             catatan: `${oldLead.catatan}\n[Update Massal ${new Date().toLocaleDateString('id-ID')}]: ${row.catatan}`,
-            updatedAt: new Date().toISOString()
+            updatedAt: row.updatedAt || new Date().toISOString()
           };
           bulkUpdateLeads([updatedLead]); // trigger context single or chunk updates
           updatedCount++;
@@ -913,11 +1020,13 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
                     <thead className="bg-slate-100/50 dark:bg-slate-950/80 sticky top-0 text-slate-500 font-bold border-b border-slate-150">
                       <tr>
                         <th className="py-2 px-3 pl-4"># Row</th>
+                        <th className="py-2 px-3">Waktu Masuk</th>
                         <th className="py-2 px-3">Nama Konsumen</th>
                         <th className="py-2 px-3">Nomor WA</th>
-                        <th className="py-2 px-3">Proyek & Tipe</th>
-                        <th className="py-2 px-3">Sumber Leads</th>
+                        <th className="py-2 px-3">Sales PIC</th>
+                        <th className="py-2 px-3">Sumber</th>
                         <th className="py-2 px-3">Status</th>
+                        <th className="py-2 px-3">Catatan / Keterangan</th>
                         <th className="py-2 px-3">Status Diagnosa</th>
                       </tr>
                     </thead>
@@ -925,18 +1034,32 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
                       {processedData.all.slice(0, 15).map((row, i) => {
                         const isErr = processedData.errors.some(e => e.index === row.index);
                         const isDup = processedData.duplicates.some(d => d.index === row.index);
+                        const displayDate = row.createdAt ? row.createdAt.replace("T", " ").substring(0, 16) : "-";
                         
                         return (
                           <tr key={row.index} className="hover:bg-slate-55 dark:hover:bg-slate-850/20 text-slate-600 dark:text-slate-400">
                             <td className="py-2 px-3 pl-4 font-mono font-bold text-slate-400">{row.index}</td>
-                            <td className="py-2 px-3 font-semibold text-slate-800 dark:text-slate-100">{row.nama}</td>
-                            <td className="py-2 px-3 font-mono">+{row.nomorWa}</td>
-                            <td className="py-2 px-3">{row.namaProyek} ({row.typeMinat})</td>
-                            <td className="py-2 px-3">{row.sumberLeads}</td>
-                            <td className="py-2 px-3">
-                              <span className="text-[10px] font-bold text-slate-500">{row.status}</span>
+                            <td className="py-2 px-3 font-mono text-[10px] text-slate-500 whitespace-nowrap">{displayDate}</td>
+                            <td className="py-2 px-3 font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">{row.nama}</td>
+                            <td className="py-2 px-3 font-mono text-[10px]">+{row.nomorWa}</td>
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300">
+                                {row.assignedSalesName || "Unassigned"}
+                              </span>
                             </td>
-                            <td className="py-2 px-3">
+                            <td className="py-2 px-3 whitespace-nowrap">{row.sumberLeads}</td>
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300">{row.status}</span>
+                            </td>
+                            <td className="py-2 px-3 max-w-xs truncate text-[10px]">
+                              <span title={row.catatan}>{row.catatan}</span>
+                              {row.surveyDate && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                                  📍 Visit: {row.surveyDate}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap">
                               {isErr ? (
                                 <span className="px-1.5 py-0.5 rounded text-[8.5px] font-bold bg-red-100 text-red-800">EMPTY PHONE</span>
                               ) : isDup ? (
@@ -950,7 +1073,7 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
                       })}
                       {processedData.all.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="py-10 text-center text-slate-400">Berkas tidak memiliki data valid yang bisa terbaca.</td>
+                          <td colSpan={9} className="py-10 text-center text-slate-400">Berkas tidak memiliki data valid yang bisa terbaca.</td>
                         </tr>
                       )}
                     </tbody>

@@ -623,10 +623,18 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [adFilterEndDate, setAdFilterEndDate] = useState<string>("");
 
   // Executive Marketing Funnel (CPL Meta, CPL WA, CPS, CPA) Period Filtering States
-  const [funnelPeriodMode, setFunnelPeriodMode] = useState<"all" | "current-month" | "selected-month">("all");
+  const [funnelPeriodMode, setFunnelPeriodMode] = useState<"all" | "current-month" | "selected-month" | "custom">("all");
   const [funnelSelectedMonth, setFunnelSelectedMonth] = useState<string>(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  });
+  const [funnelStartDate, setFunnelStartDate] = useState<string>(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+  });
+  const [funnelEndDate, setFunnelEndDate] = useState<string>(() => {
+    const d = new Date();
+    return d.toISOString().split("T")[0];
   });
 
   // KPI Targets Local States
@@ -2279,9 +2287,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     return Array.from(set).sort().reverse();
   }, [adMetrics, filteredLeads]);
 
-  // Active Funnel Month String (null if 'all')
+  // Active Funnel Month String (null if 'all' or 'custom')
   const activeFunnelMonth = useMemo(() => {
-    if (funnelPeriodMode === "all") return null;
+    if (funnelPeriodMode === "all" || funnelPeriodMode === "custom") return null;
     if (funnelPeriodMode === "current-month") {
       const now = new Date();
       return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -2292,33 +2300,54 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   // Human-readable Label for the selected Funnel Period
   const funnelPeriodLabel = useMemo(() => {
     if (funnelPeriodMode === "all") return "Semua Waktu (All-Time Akumulatif)";
+    if (funnelPeriodMode === "custom") {
+      if (funnelStartDate && funnelEndDate) return `${funnelStartDate} s/d ${funnelEndDate}`;
+      if (funnelStartDate) return `Mulai ${funnelStartDate}`;
+      if (funnelEndDate) return `Hingga ${funnelEndDate}`;
+      return "Kustom Range Tanggal";
+    }
     const targetMonth = activeFunnelMonth;
     if (!targetMonth) return "Semua Waktu";
     const [y, m] = targetMonth.split("-");
     const monthNames = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
     const mIdx = parseInt(m, 10) - 1;
     return `${monthNames[mIdx] || m} ${y}`;
-  }, [funnelPeriodMode, activeFunnelMonth]);
+  }, [funnelPeriodMode, activeFunnelMonth, funnelStartDate, funnelEndDate]);
 
   // Unified Funnel Matrix Scoped Data (CPL Meta -> CPL WA -> CPS -> CPA)
   const funnelScopedData = useMemo(() => {
+    const isDateInFunnelRange = (dStr: string | null | undefined): boolean => {
+      if (!dStr || dStr === "-") return false;
+      const cleanDate = dStr.split("T")[0];
+      if (funnelPeriodMode === "all") return true;
+      if (funnelPeriodMode === "custom") {
+        if (funnelStartDate && funnelEndDate) {
+          return cleanDate >= funnelStartDate && cleanDate <= funnelEndDate;
+        }
+        if (funnelStartDate) return cleanDate >= funnelStartDate;
+        if (funnelEndDate) return cleanDate <= funnelEndDate;
+        return true;
+      }
+      if (activeFunnelMonth) {
+        return cleanDate.startsWith(activeFunnelMonth);
+      }
+      return true;
+    };
+
     const scopedAdMetrics = (adMetrics || []).filter(m => {
-      if (!activeFunnelMonth) return true;
-      return m.date && m.date.startsWith(activeFunnelMonth);
+      return isDateInFunnelRange(m.date);
     });
 
-    // 1. Leads that entered WhatsApp during this period (matching activeFunnelMonth)
+    // 1. Leads that entered WhatsApp during this period (matching activeFunnelMonth or range)
     const inflowLeads = filteredLeads.filter(l => {
-      if (!activeFunnelMonth) return true;
-      return l.createdAt && l.createdAt.startsWith(activeFunnelMonth);
+      return isDateInFunnelRange(l.createdAt);
     });
 
     // 2. All active leads in scope for surveys/closing (includes cross-period follow-up leads who surveyed in this period)
     const scopedLeads = filteredLeads.filter(l => {
-      if (!activeFunnelMonth) return true;
-      const createdMatch = l.createdAt && l.createdAt.startsWith(activeFunnelMonth);
+      const createdMatch = isDateInFunnelRange(l.createdAt);
       const surveyDate = getSurveyDate(l);
-      const surveyMatch = surveyDate && surveyDate !== "-" && surveyDate.startsWith(activeFunnelMonth);
+      const surveyMatch = surveyDate && surveyDate !== "-" && isDateInFunnelRange(surveyDate);
       return createdMatch || surveyMatch;
     });
 
@@ -2375,7 +2404,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       surveyToClosingRate,
       scopedLeadsCount: scopedLeads.length
     };
-  }, [adMetrics, filteredLeads, activeFunnelMonth, costOther, costMetaAds]);
+  }, [adMetrics, filteredLeads, activeFunnelMonth, funnelPeriodMode, funnelStartDate, funnelEndDate, costOther, costMetaAds]);
 
   // Dynamic calculations for PER SALES PERFORMANCE - based on daily activities and deal revenues
   const salesPerformanceData = useMemo(() => {
@@ -2875,6 +2904,36 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     >
                       Bulan Ini
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setFunnelPeriodMode("custom")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase transition-all cursor-pointer ${
+                        funnelPeriodMode === "custom"
+                          ? "bg-indigo-600 text-white shadow-xs"
+                          : "text-slate-400 hover:text-white hover:bg-slate-800"
+                      }`}
+                    >
+                      Range Tanggal
+                    </button>
+                    {funnelPeriodMode === "custom" && (
+                      <div className="flex items-center gap-1.5 bg-slate-900 border border-indigo-500/50 px-2.5 py-1 rounded-lg text-xs animate-fade-in">
+                        <span className="text-[10px] text-slate-400 font-semibold">Dari:</span>
+                        <input
+                          type="date"
+                          value={funnelStartDate}
+                          onChange={(e) => setFunnelStartDate(e.target.value)}
+                          className="bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
+                        />
+                        <span className="text-slate-500 font-bold">-</span>
+                        <span className="text-[10px] text-slate-400 font-semibold">S/D:</span>
+                        <input
+                          type="date"
+                          value={funnelEndDate}
+                          onChange={(e) => setFunnelEndDate(e.target.value)}
+                          className="bg-transparent text-white text-xs font-bold focus:outline-none cursor-pointer"
+                        />
+                      </div>
+                    )}
                     <div className="flex items-center pl-1 border-l border-slate-700">
                       <select
                         value={funnelPeriodMode === "selected-month" ? funnelSelectedMonth : ""}

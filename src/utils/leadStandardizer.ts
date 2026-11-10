@@ -16,6 +16,9 @@ export const standardizeSumberLeads = (raw: string | undefined | null): string =
     lower === "chat wa" ||
     lower === "wa fonnte" ||
     lower === "fonnte wa" ||
+    lower === "wa langsung" ||
+    lower === "whatsapp langsung" ||
+    lower.includes("wa langsung") ||
     lower.includes("fonnte") ||
     lower.includes("whatsapp")
   ) {
@@ -31,6 +34,10 @@ export const standardizeSumberLeads = (raw: string | undefined | null): string =
     lower === "fb" ||
     lower === "meta ads" ||
     lower === "meta facebook" ||
+    lower === "meta ctwa" ||
+    lower === "ctwa" ||
+    lower.includes("meta ctwa") ||
+    lower.includes("ctwa") ||
     lower.includes("meta ads") ||
     lower.includes("facebook ads")
   ) {
