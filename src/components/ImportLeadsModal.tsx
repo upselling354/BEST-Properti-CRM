@@ -388,7 +388,8 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
       let status: LeadStatus = "Cold Leads";
       if (statusInput) {
         const lowerStatus = statusInput.toLowerCase().trim();
-        if (lowerStatus === "hot" || lowerStatus.includes("hot")) status = "Hot Leads";
+        if (lowerStatus.includes("rencana") || lowerStatus.includes("jadwal") || lowerStatus.includes("appointment") || lowerStatus.includes("janji survei") || lowerStatus.includes("janji survey")) status = "Rencana Survei";
+        else if (lowerStatus === "hot" || lowerStatus.includes("hot")) status = "Hot Leads";
         else if (lowerStatus === "warm" || lowerStatus.includes("warm")) status = "Warm Leads";
         else if (lowerStatus === "cold" || lowerStatus.includes("cold")) status = "Cold Leads";
         else if (lowerStatus.includes("survey") || lowerStatus.includes("visit")) status = "Survey";

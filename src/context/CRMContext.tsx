@@ -162,6 +162,7 @@ interface CRMContextType {
   updateKPR: (kpr: KPRMonitoring) => void;
   deleteKPR: (id: string) => void;
   cleanUpLeadSources: () => Promise<number>;
+  reconcileLeadStatuses: () => Promise<{ updatedCount: number; restoredCold: number; restoredWarm: number; restoredHot: number; restoredRencanaSurvei: number; restoredNQ: number; keptSurvey: number }>;
   metaPixelId: string;
   metaAccessToken: string;
   metaConversionLogs: Array<{ id: string; timestamp: string; eventName: string; leadName: string; status: "success" | "simulated" | "failed"; payload: any; response?: any; reason?: string }>;
@@ -1381,7 +1382,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const { createdAt, ...restData } = newLeadData;
     const finalCreatedAt = createdAt || new Date().toISOString();
     
-    const validStatuses: LeadStatus[] = ["Cold Leads", "Warm Leads", "Hot Leads", "Survey", "Negosiasi", "Booking", "Refund", "Closing", "Not Qualified (NQ)"];
+    const validStatuses: LeadStatus[] = ["Cold Leads", "Warm Leads", "Hot Leads", "Rencana Survei", "Survey", "Negosiasi", "Booking", "Refund", "Closing", "Not Qualified (NQ)"];
     const sanitizedStatus = validStatuses.includes(restData.status) ? restData.status : "Cold Leads";
 
     const newLead: Lead = {
@@ -2057,6 +2058,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let eventName = "Lead";
     if (status === "Cold Leads" || status === "Warm Leads" || status === "Hot Leads") {
       eventName = "Lead";
+    } else if (status === "Rencana Survei") {
+      eventName = "Schedule";
     } else if (status === "Survey") {
       eventName = "Schedule";
     } else if (status === "Booking") {
@@ -2759,6 +2762,121 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return updatedCount;
   };
 
+  const reconcileLeadStatuses = async (): Promise<{ updatedCount: number; restoredCold: number; restoredWarm: number; restoredHot: number; restoredRencanaSurvei: number; restoredNQ: number; keptSurvey: number }> => {
+    let updatedCount = 0;
+    let restoredCold = 0;
+    let restoredWarm = 0;
+    let restoredHot = 0;
+    let restoredRencanaSurvei = 0;
+    let restoredNQ = 0;
+    let keptSurvey = 0;
+
+    const updatedLeads = leads.map((lead) => {
+      // Only audit leads currently marked as Survey/Rencana Survei, or leads that have a scheduled surveyDate / planned notes
+      const cat = (lead.catatan || "").toLowerCase();
+      const hasSurveyDate = Boolean(lead.surveyDate && lead.surveyDate.trim().length > 0 && lead.surveyDate !== "-");
+      const hasPlannedSurveyInNotes = cat.includes("rencana survey") || cat.includes("janji survey") || cat.includes("jadwal survey") || cat.includes("mau survey") || cat.includes("siap survey");
+
+      if (lead.status !== "Survey" && lead.status !== "Rencana Survei" && !hasSurveyDate && !hasPlannedSurveyInNotes) {
+        return lead;
+      }
+
+      // 1. Check if physical survey has ALREADY occurred
+      const hasVisitLog = (lead.followUpHistory || []).some((h) => 
+        h.type === "visit" || 
+        (h.status || "").toLowerCase().includes("selesai survey") || 
+        (h.status || "").toLowerCase().includes("sudah survey") || 
+        (h.note || "").toLowerCase().includes("[hasil visit]")
+      );
+      const hasVisitInNotes = cat.includes("[hasil visit]") || cat.includes("sudah survey") || cat.includes("selesai survey");
+
+      if (hasVisitLog || hasVisitInNotes) {
+        keptSurvey++;
+        if (lead.status !== "Survey") {
+          updatedCount++;
+          const finalLead: Lead = {
+            ...lead,
+            status: "Survey",
+            updatedAt: new Date().toISOString()
+          };
+          persistMutation("leads", lead.id, "set", finalLead);
+          return finalLead;
+        }
+        return lead;
+      }
+
+      // 2. If lead has an active scheduled surveyDate or planned survey in notes, it is "Rencana Survei" (Appointment)
+      if (hasSurveyDate || hasPlannedSurveyInNotes) {
+        if (lead.status !== "Rencana Survei") {
+          updatedCount++;
+          restoredRencanaSurvei++;
+          const finalLead: Lead = {
+            ...lead,
+            status: "Rencana Survei",
+            updatedAt: new Date().toISOString()
+          };
+          persistMutation("leads", lead.id, "set", finalLead);
+          return finalLead;
+        }
+        return lead;
+      }
+
+      // 3. Lead was falsely set to Survey without physical visit proof or appointment!
+      // Reconstruct authentic status from user history and notes
+      const isNQ = cat.includes("bi checking jelek") || cat.includes("blokir") || cat.includes("salah sambung") || cat.includes("tidak berminat") || cat.includes("lokasi kurang cocok");
+      const userHist = (lead.followUpHistory || []).filter((h) => h.type !== "system" && h.status && h.status !== "Database Baru");
+      const lastUserHist = userHist[userHist.length - 1];
+
+      let targetStatus: LeadStatus = "Cold Leads";
+      if (isNQ || (lastUserHist && (lastUserHist.status === "Not Qualified (NQ)" || (lastUserHist.note || "").toLowerCase().includes("reject")))) {
+        targetStatus = "Not Qualified (NQ)";
+        restoredNQ++;
+      } else if (lastUserHist && lastUserHist.status) {
+        if (lastUserHist.status === "Hot Leads") {
+          targetStatus = "Hot Leads";
+          restoredHot++;
+        } else if (lastUserHist.status === "Warm Leads") {
+          targetStatus = "Warm Leads";
+          restoredWarm++;
+        } else {
+          targetStatus = "Cold Leads";
+          restoredCold++;
+        }
+      } else {
+        targetStatus = "Cold Leads";
+        restoredCold++;
+      }
+
+      if (targetStatus !== lead.status) {
+        updatedCount++;
+        const finalLead: Lead = {
+          ...lead,
+          status: targetStatus,
+          updatedAt: new Date().toISOString()
+        };
+        persistMutation("leads", lead.id, "set", finalLead);
+        return finalLead;
+      }
+      return lead;
+    });
+
+    if (updatedCount > 0) {
+      setLeads(updatedLeads);
+      try {
+        localStorage.setItem("best_crm_leads", JSON.stringify(updatedLeads));
+      } catch {}
+
+      addActivityLog(
+        currentUser?.id || "system",
+        currentUser?.name || "System",
+        "Data Audit & Reconciliation",
+        `Sinkronisasi status leads: ${updatedCount} disesuaikan (${restoredCold} Cold, ${restoredWarm} Warm, ${restoredHot} Hot, ${restoredRencanaSurvei} Rencana Survei, ${restoredNQ} NQ). Survei Fisik Terverifikasi: ${keptSurvey}.`
+      );
+    }
+
+    return { updatedCount, restoredCold, restoredWarm, restoredHot, restoredRencanaSurvei, restoredNQ, keptSurvey };
+  };
+
   const [attendances, setAttendances] = useState<Attendance[]>(() => {
     const saved = localStorage.getItem("best_crm_attendances");
     if (saved) return JSON.parse(saved);
@@ -3034,6 +3152,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateKPR,
         deleteKPR,
         cleanUpLeadSources,
+        reconcileLeadStatuses,
         metaPixelId,
         metaAccessToken,
         metaConversionLogs,

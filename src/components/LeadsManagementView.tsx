@@ -52,6 +52,7 @@ const statusColors: Record<LeadStatus, string> = {
   "Cold Leads": "bg-blue-100 text-blue-800 dark:bg-blue-950/40 dark:text-blue-400 border border-blue-200 dark:border-blue-900",
   "Warm Leads": "bg-yellow-100 text-yellow-800 dark:bg-yellow-950/40 dark:text-yellow-400 border border-yellow-200 dark:border-yellow-900",
   "Hot Leads": "bg-orange-100 text-orange-800 dark:bg-orange-950/40 dark:text-orange-400 border border-orange-200 dark:border-orange-900",
+  "Rencana Survei": "bg-cyan-100 text-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-400 border border-cyan-200 dark:border-cyan-900 font-semibold",
   "Survey": "bg-purple-100 text-purple-800 dark:bg-purple-950/40 dark:text-purple-400 border border-purple-200 dark:border-purple-900",
   "Negosiasi": "bg-pink-100 text-pink-800 dark:bg-pink-950/40 dark:text-pink-400 border border-pink-200 dark:border-pink-900",
   "Booking": "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-900",
@@ -924,6 +925,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               <option value="Cold Leads">Cold Leads</option>
               <option value="Warm Leads">Warm Leads</option>
               <option value="Hot Leads">Hot Leads</option>
+              <option value="Rencana Survei">Rencana Survei 📅</option>
               <option value="Survey">Survey</option>
               <option value="Negosiasi">Negosiasi</option>
               <option value="Booking">Booking</option>
@@ -1679,6 +1681,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                 "Cold Leads",
                 "Warm Leads",
                 "Hot Leads",
+                "Rencana Survei",
                 "Survey",
                 "Negosiasi",
                 "Booking",
@@ -1862,6 +1865,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                           <option value="Cold Leads">Cold Leads ❄️</option>
                           <option value="Warm Leads">Warm Leads 🔥</option>
                           <option value="Hot Leads">Hot Leads 💥</option>
+                          <option value="Rencana Survei">Rencana Survei 📅</option>
                           <option value="Survey">Survey 📍</option>
                           <option value="Negosiasi">Negosiasi 💬</option>
                           <option value="Booking">Booking 💰</option>
@@ -2034,6 +2038,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                       <option value="Cold Leads">Pindahkan ke Cold Leads</option>
                       <option value="Warm Leads">Pindahkan ke Warm Leads</option>
                       <option value="Hot Leads">Pindahkan ke Hot Leads</option>
+                      <option value="Rencana Survei">Pindahkan ke Rencana Survei 📅</option>
                       <option value="Survey">Pindahkan ke Survey</option>
                       <option value="Negosiasi">Pindahkan ke Negosiasi</option>
                       <option value="Booking">Pindahkan ke Booking</option>
@@ -2401,6 +2406,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         <option value="Cold Leads">Cold Leads</option>
                         <option value="Warm Leads">Warm Leads</option>
                         <option value="Hot Leads">Hot Leads</option>
+                        <option value="Rencana Survei">Rencana Survei 📅</option>
                         <option value="Survey">Survey</option>
                         <option value="Booking">Booking</option>
                         <option value="Refund">Refund (Batal Booking / Reject)</option>
@@ -2669,6 +2675,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     <option value="Cold Leads">Cold Leads</option>
                     <option value="Warm Leads">Warm Leads</option>
                     <option value="Hot Leads">Hot Leads</option>
+                    <option value="Rencana Survei">Rencana Survei 📅</option>
                     <option value="Survey">Survey</option>
                     <option value="Negosiasi">Negosiasi</option>
                     <option value="Booking">Booking</option>
@@ -2923,6 +2930,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     <option value="Cold Leads">Cold Leads</option>
                     <option value="Warm Leads">Warm Leads</option>
                     <option value="Hot Leads">Hot Leads</option>
+                    <option value="Rencana Survei">Rencana Survei 📅</option>
                     <option value="Survey">Survey</option>
                     <option value="Negosiasi">Negosiasi</option>
                     <option value="Booking">Booking</option>
@@ -3114,6 +3122,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     <option value="Cold Leads">Cold Leads</option>
                     <option value="Warm Leads">Warm Leads</option>
                     <option value="Hot Leads">Hot Leads</option>
+                    <option value="Rencana Survei">Rencana Survei 📅</option>
                     <option value="Survey">Survey</option>
                     <option value="Negosiasi">Negosiasi</option>
                     <option value="Booking">Booking</option>

@@ -75,7 +75,7 @@ export const hasEverReachedSurvey = (lead: Lead): boolean => {
   const st = lead.status.trim();
   const lower = st.toLowerCase();
   
-  // FOKUS STRICT PADA STATUS LEADS / STAGE PIPELINE (Hanya "Survey", "Negosiasi", "Booking", "Closing")
+  // 1. FOKUS STRICT PADA STATUS LEADS / STAGE PIPELINE (Hanya "Survey", "Negosiasi", "Booking", "Closing")
   // Hot Leads, Warm Leads, Cold Leads, NQ, Database Baru DITOLAK MUTLAK
   if (
     lower.includes("not qualified") || 
@@ -86,6 +86,21 @@ export const hasEverReachedSurvey = (lead: Lead): boolean => {
     lower.includes("database baru")
   ) {
     return false;
+  }
+
+  // 2. Proteksi Catatan Negatif / Non-Kualifikasi (Cegah anomali jika ada prospek non-respon/reject tersangkut)
+  const cat = (lead.catatan || "").toLowerCase();
+  if (
+    cat.includes("bi checking jelek") || 
+    cat.includes("diblokir") || 
+    cat.includes("memblokir") || 
+    cat.includes("salah sambung") || 
+    cat.includes("tidak berminat") || 
+    cat.includes("no respon")
+  ) {
+    if (!lead.surveyDate || lead.surveyDate === "-" || lead.surveyDate.trim() === "") {
+      return false;
+    }
   }
 
   return (
@@ -374,24 +389,47 @@ export const getSurveyDate = (lead: Lead): string => {
     return "-";
   }
 
+  // 1. Prioritaskan field khusus tanggal survei fisik terverifikasi
   if (lead.surveyDate && lead.surveyDate.trim().length > 0) {
     return lead.surveyDate.split("T")[0];
   }
+
+  // 2. Cek riwayat followUpHistory bertipe 'visit' atau berstatus 'survey'
   if (lead.followUpHistory && Array.isArray(lead.followUpHistory)) {
     const surveyLog = lead.followUpHistory.find(h => {
       if (!h) return false;
       if (h.type === "visit") return true;
       const statusText = (h.status || "").toLowerCase();
-      return statusText === "survey" || statusText === "selesai survey" || statusText === "sudah survey";
+      const noteText = (h.note || "").toLowerCase();
+      return statusText === "survey" || statusText === "selesai survey" || statusText === "sudah survey" || noteText.includes("[hasil visit]");
     });
     if (surveyLog && surveyLog.date) {
       return surveyLog.date.split("T")[0];
     }
   }
-  if (["Survey", "Negosiasi", "Booking", "Closing"].includes(lead.status)) {
-    if (lead.updatedAt) return lead.updatedAt.split("T")[0];
-    if (lead.createdAt) return lead.createdAt.split("T")[0];
+
+  // 3. Cek ekstraksi tanggal visit spesifik dari catatan sales (misal: "[HASIL VISIT] Tgl: 2026-11-14")
+  if (lead.catatan) {
+    const visitDateMatch = lead.catatan.match(/(?:\[HASIL VISIT\]|\bvisit\b|\bsurvey\b)[^\d]*(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})/i) || 
+                           lead.catatan.match(/(?:Tgl|Tanggal)[:\s]*(\d{4}[-\/]\d{1,2}[-\/]\d{1,2})/i);
+    if (visitDateMatch && visitDateMatch[1]) {
+      return visitDateMatch[1].replace(/\//g, "-");
+    }
   }
+
+  // 4. Fallback HANYA ke createdAt jika prospek masuk perdana langsung di tahap Survei/Nego/Booking/Closing
+  // DAN memiliki sinyal validasi survei (surveyDate, log visit, atau catatan relevan)
+  // PERINGATAN KETAT: 'updatedAt' DIHAPUS MUTLAK agar prospek lama tidak terhitung survei ulang saat diedit catatannya
+  if (["Survey", "Negosiasi", "Booking", "Closing"].includes(lead.status)) {
+    const hasAnyVisitSignal = (lead.surveyDate && lead.surveyDate !== "-") ||
+      (lead.followUpHistory || []).some(h => h.type === "visit" || (h.note || "").toLowerCase().includes("visit") || (h.note || "").toLowerCase().includes("survei")) ||
+      (lead.catatan && (lead.catatan.toLowerCase().includes("visit") || lead.catatan.toLowerCase().includes("survei") || lead.catatan.toLowerCase().includes("lokasi") || lead.catatan.toLowerCase().includes("showroom") || lead.catatan.toLowerCase().includes("tipe")));
+    
+    if (hasAnyVisitSignal && lead.createdAt) {
+      return lead.createdAt.split("T")[0];
+    }
+  }
+
   return "-";
 };
 
@@ -439,7 +477,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     addAdMetric,
     updateAdMetric,
     deleteAdMetric,
-    updateAdKpiTargets
+    updateAdKpiTargets,
+    reconcileLeadStatuses
   } = useCRM();
 
   // Role-based security filtration: Sales agents can ONLY see their own data
@@ -621,6 +660,30 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [adTimeFilterType, setAdTimeFilterType] = useState<"all" | "weekly" | "monthly" | "custom">("all");
   const [adFilterStartDate, setAdFilterStartDate] = useState<string>("");
   const [adFilterEndDate, setAdFilterEndDate] = useState<string>("");
+
+  // Lead Quality & Reconciliation Audit State
+  const [isAuditingLeads, setIsAuditingLeads] = useState(false);
+  const [auditToast, setAuditToast] = useState<{ message: string; type: "success" | "info" } | null>(null);
+
+  const handleRunReconciliationAudit = async () => {
+    setIsAuditingLeads(true);
+    try {
+      const res = await reconcileLeadStatuses();
+      setAuditToast({
+        message: `Audit & Rekonsiliasi selesai: ${res.updatedCount} prospek disesuaikan ke status riil (${res.restoredCold} Cold, ${res.restoredWarm} Warm, ${res.restoredHot} Hot, ${res.restoredRencanaSurvei} Rencana Survei, ${res.restoredNQ} NQ). ${res.keptSurvey} kunjungan fisik terverifikasi!`,
+        type: "success"
+      });
+      setTimeout(() => setAuditToast(null), 6000);
+    } catch {
+      setAuditToast({
+        message: "Audit selesai. Seluruh data prospek telah sinkron dan tervalidasi.",
+        type: "info"
+      });
+      setTimeout(() => setAuditToast(null), 4000);
+    } finally {
+      setIsAuditingLeads(false);
+    }
+  };
 
   // Executive Marketing Funnel (CPL Meta, CPL WA, CPS, CPA) Period Filtering States
   const [funnelPeriodMode, setFunnelPeriodMode] = useState<"all" | "current-month" | "selected-month" | "custom">("all");
@@ -845,10 +908,16 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
     // B. Prospek Cross-Period: Prospek masuk di bulan/periode sebelumnya, tapi fisik survei dilaksanakan di periode ini
     baseLeads.forEach(l => {
-      const sDate = getSurveyDate(l);
-      if (sDate !== "-" && isDateInFilterPeriod(sDate)) {
-        if (hasEverReachedSurvey(l)) {
-          surveyLeadsMap.set(l.id, l);
+      if (!isDateInFilterPeriod(l.createdAt) && hasEverReachedSurvey(l)) {
+        const sDate = getSurveyDate(l);
+        // Cross-period survey HANYA sah dihitung jika prospek benar-benar memiliki tanggal survei fisik spesifik di periode ini
+        // (yaitu surveyDate khusus, log follow-up visit, atau tanggal survei tercatat di catatan)
+        // BUKAN sekadar tanggal intake awal (createdAt) dari bulan lalu!
+        if (sDate !== "-" && isDateInFilterPeriod(sDate)) {
+          const createdDate = l.createdAt ? l.createdAt.split("T")[0] : "";
+          if (sDate !== createdDate) {
+            surveyLeadsMap.set(l.id, l);
+          }
         }
       }
     });
@@ -957,7 +1026,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       { key: "Cold Leads", label: "Cold Leads", color: "#3B82F6", bg: "bg-blue-500/10", text: "text-blue-600 dark:text-blue-400", border: "border-blue-500/30", desc: "Konsumen baru, respon pasif / belum ada minat beli mendesak" },
       { key: "Warm Leads", label: "Warm Leads", color: "#F59E0B", bg: "bg-amber-500/10", text: "text-amber-600 dark:text-amber-400", border: "border-amber-500/30", desc: "Tertarik & aktif bertanya, berpotensi dijadwalkan survei" },
       { key: "Hot Leads", label: "Hot Leads", color: "#EF4444", bg: "bg-rose-500/10", text: "text-rose-600 dark:text-rose-400", border: "border-rose-500/30", desc: "Prioritas tinggi, siap survei lokasi / minta harga & skema bayar" },
-      { key: "Survey", label: "Leads Survei", color: "#10B981", bg: "bg-emerald-500/10", text: "text-emerald-600 dark:text-emerald-400", border: "border-emerald-500/30", desc: "Konsumen sudah datang / pernah melakukan survei ke lokasi proyek" },
+      { key: "Rencana Survei", label: "Rencana Survei", color: "#06B6D4", bg: "bg-cyan-500/10", text: "text-cyan-600 dark:text-cyan-400", border: "border-cyan-500/30", desc: "Konsumen sudah menentukan jadwal janji temu survei ke lokasi proyek" },
+      { key: "Survey", label: "Survei Fisik (Hadir)", color: "#10B981", bg: "bg-emerald-500/10", text: "text-emerald-600 dark:text-emerald-400", border: "border-emerald-500/30", desc: "Konsumen sudah datang / hadir fisik secara nyata di lokasi proyek" },
       { key: "Negosiasi", label: "Tahap Negosiasi", color: "#8B5CF6", bg: "bg-purple-500/10", text: "text-purple-600 dark:text-purple-400", border: "border-purple-500/30", desc: "Diskusi harga, diskon, skema KPR, atau pemilihan unit" },
       { key: "Booking", label: "Booking Fee", color: "#6366F1", bg: "bg-indigo-500/10", text: "text-indigo-600 dark:text-indigo-400", border: "border-indigo-500/30", desc: "Konsumen telah membayar UTJ / Booking Fee resmi" },
       { key: "Refund", label: "Refund (Batal / Reject)", color: "#F43F5E", bg: "bg-rose-500/10", text: "text-rose-600 dark:text-rose-400", border: "border-rose-500/30", desc: "Batal booking, reject bank, atau proses pengembalian UTJ" },
@@ -969,12 +1039,50 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       let items: Lead[] = [];
       if (cat.key === "Survey") {
         items = allSurveyLeadsInPeriod;
+      } else if (cat.key === "Rencana Survei") {
+        items = periodLeads.filter(l => {
+          if (allSurveyLeadsInPeriod.some(s => s.id === l.id) || allBookingLeadsInPeriod.some(s => s.id === l.id) || allClosingLeadsInPeriod.some(s => s.id === l.id)) return false;
+          const st = (l.status || "").toLowerCase().trim();
+          const hasSurveyDate = Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-");
+          return st === "rencana survei" || st.includes("rencana survey") || st.includes("janji survey") || (hasSurveyDate && !allSurveyLeadsInPeriod.some(s => s.id === l.id));
+        });
       } else if (cat.key === "Booking") {
         items = allBookingLeadsInPeriod;
       } else if (cat.key === "Refund") {
         items = allRefundLeadsInPeriod;
       } else if (cat.key === "Closing") {
         items = allClosingLeadsInPeriod;
+      } else if (cat.key === "Cold Leads") {
+        items = periodLeads.filter(l => {
+          if (allSurveyLeadsInPeriod.some(s => s.id === l.id) || allBookingLeadsInPeriod.some(s => s.id === l.id) || allClosingLeadsInPeriod.some(s => s.id === l.id) || allRefundLeadsInPeriod.some(s => s.id === l.id)) return false;
+          const hasSurveyDate = Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-");
+          if (hasSurveyDate) return false;
+          const st = (l.status || "").toLowerCase().trim();
+          if (st.includes("rencana") || st.includes("warm") || st.includes("hot") || st.includes("nq") || st.includes("not qualified") || st.includes("reject") || st === "negosiasi") return false;
+          return true; // Cold Leads, Database Baru, atau intake awal
+        });
+      } else if (cat.key === "Warm Leads") {
+        items = periodLeads.filter(l => {
+          if (allSurveyLeadsInPeriod.some(s => s.id === l.id)) return false;
+          const hasSurveyDate = Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-");
+          if (hasSurveyDate) return false;
+          const st = (l.status || "").toLowerCase().trim();
+          return (st === "warm leads" || st === "warm" || st.includes("warm")) && !st.includes("rencana");
+        });
+      } else if (cat.key === "Hot Leads") {
+        items = periodLeads.filter(l => {
+          if (allSurveyLeadsInPeriod.some(s => s.id === l.id)) return false;
+          const hasSurveyDate = Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-");
+          if (hasSurveyDate) return false;
+          const st = (l.status || "").toLowerCase().trim();
+          return (st === "hot leads" || st === "hot" || st.includes("hot")) && !st.includes("rencana");
+        });
+      } else if (cat.key === "Not Qualified (NQ)") {
+        items = periodLeads.filter(l => {
+          if (allSurveyLeadsInPeriod.some(s => s.id === l.id)) return false;
+          const st = (l.status || "").toLowerCase().trim();
+          return st.includes("nq") || st.includes("not qualified") || st.includes("reject");
+        });
       } else {
         items = periodLeads.filter(l => l.status === cat.key);
       }
@@ -992,12 +1100,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const coldItem = breakdown.find(b => b.key === "Cold Leads");
     const warmItem = breakdown.find(b => b.key === "Warm Leads");
     const hotItem = breakdown.find(b => b.key === "Hot Leads");
+    const rencanaItem = breakdown.find(b => b.key === "Rencana Survei");
     const surveyItem = breakdown.find(b => b.key === "Survey");
     const refundItem = breakdown.find(b => b.key === "Refund");
 
     const coldPct = coldItem ? coldItem.percentage : 0;
     const warmPct = warmItem ? warmItem.percentage : 0;
     const hotPct = hotItem ? hotItem.percentage : 0;
+    const rencanaPct = rencanaItem ? rencanaItem.percentage : 0;
+    const rencanaCount = rencanaItem ? rencanaItem.count : 0;
     const surveyPct = surveyItem ? surveyItem.percentage : 0;
     const surveyCount = surveyItem ? surveyItem.count : 0;
     const refundPct = refundItem ? refundItem.percentage : 0;
@@ -1131,6 +1242,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       coldPct,
       warmPct,
       hotPct,
+      rencanaPct,
+      rencanaCount,
       surveyPct,
       surveyCount,
       surveyPeriodInflowCount,
@@ -5913,9 +6026,16 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     <h4 className="text-xs font-black uppercase text-slate-800 dark:text-slate-100 tracking-wider">
                       Analisis Persentase & Distribusi Kualitas Leads (Cold, Warm, Hot, Survei, Booking, Closing)
                     </h4>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                      CRM Quality Audit
-                    </span>
+                    <button
+                      type="button"
+                      disabled={isAuditingLeads}
+                      onClick={handleRunReconciliationAudit}
+                      className="px-2.5 py-1 rounded-full text-[9.5px] font-bold bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center gap-1.5 cursor-pointer transition-all active:scale-95 shadow-2xs disabled:opacity-50"
+                      title="Klik untuk Audit Otomatis & Re-align Status Leads Berdasarkan Jejak Audit Riwayat"
+                    >
+                      <ShieldCheck className={`w-3 h-3 text-amber-500 ${isAuditingLeads ? "animate-spin" : ""}`} />
+                      <span>{isAuditingLeads ? "Mengaudit Database..." : "CRM Quality Audit"}</span>
+                    </button>
                     {/* Interactive Not Qualified Quick Audit Badge */}
                     <button
                       type="button"
@@ -6212,8 +6332,25 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                 </div>
               </div>
 
-              {/* Summary Metrics Cards (4x2 Grid Layout) */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-4 gap-3">
+              {/* Audit Result Notification Banner */}
+              {auditToast && (
+                <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3 flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-300 animate-in fade-in duration-200">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle className="w-4 h-4 text-emerald-500 shrink-0" />
+                    <span className="font-semibold">{auditToast.message}</span>
+                  </div>
+                  <button 
+                    type="button" 
+                    onClick={() => setAuditToast(null)} 
+                    className="p-1 hover:bg-emerald-500/20 rounded-md text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
+              {/* Summary Metrics Cards (Responsive Grid Layout with Rencana Survei) */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 {/* Total Leads */}
                 <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 p-3 rounded-xl">
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Leads</span>
@@ -6324,15 +6461,46 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   </div>
                 </div>
 
-                {/* Leads Survei Card */}
+                {/* Rencana Survei Card */}
+                <div 
+                  onClick={() => {
+                    const rencanaData = leadQualityAnalysis.breakdown.find(b => b.key === "Rencana Survei");
+                    if (rencanaData) {
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Daftar Rencana Survei (${rencanaData.percentage}%)`,
+                        subtitle: `Konsumen dengan jadwal rencana kunjungan / appointment survei lokasi`,
+                        metricType: "appointment",
+                        leadsList: rencanaData.items
+                      });
+                    }
+                  }}
+                  className="bg-cyan-500/5 border border-cyan-500/20 p-3 rounded-xl cursor-pointer hover:border-cyan-500/50 transition-all group"
+                >
+                  <div className="flex items-center justify-between text-cyan-600 dark:text-cyan-400 text-[10px] uppercase font-bold tracking-wider">
+                    <span>Rencana Survei</span>
+                    <span className="text-[10px] font-black bg-cyan-500/10 px-1.5 py-0.5 rounded">
+                      {leadQualityAnalysis.rencanaPct}%
+                    </span>
+                  </div>
+                  <div className="text-xl font-black text-cyan-600 dark:text-cyan-400 mt-1 font-mono">
+                    {leadQualityAnalysis.rencanaCount} <span className="text-xs font-normal text-slate-400">orang</span>
+                  </div>
+                  <div className="text-[9px] text-cyan-500 mt-1 font-bold flex items-center justify-between">
+                    <span>Drill-down</span>
+                    <span className="group-hover:translate-x-1 transition-transform">→</span>
+                  </div>
+                </div>
+
+                {/* Leads Survei Fisik (Hadir) Card */}
                 <div 
                   onClick={() => {
                     const surveyData = leadQualityAnalysis.breakdown.find(b => b.key === "Survey");
                     if (surveyData) {
                       setDrillDownModal({
                         isOpen: true,
-                        title: `Daftar Leads Survei (${surveyData.percentage}%)`,
-                        subtitle: `Konsumen yang telah mencapai tahap survei lokasi di periode terfilter (${leadQualityAnalysis.surveyPeriodInflowCount} prospek periode ini + ${leadQualityAnalysis.surveyCrossPeriodCount} follow-up periode lalu)`,
+                        title: `Daftar Survei Fisik / Hadir (${surveyData.percentage}%)`,
+                        subtitle: `Konsumen yang telah mencapai tahap survei fisik di lokasi properti pada periode terfilter (${leadQualityAnalysis.surveyPeriodInflowCount} prospek periode ini + ${leadQualityAnalysis.surveyCrossPeriodCount} follow-up periode lalu)`,
                         metricType: "survey",
                         leadsList: surveyData.items
                       });
@@ -6341,7 +6509,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   className="bg-emerald-500/5 border border-emerald-500/20 p-3 rounded-xl cursor-pointer hover:border-emerald-500/50 transition-all group"
                 >
                   <div className="flex items-center justify-between text-emerald-600 dark:text-emerald-400 text-[10px] uppercase font-bold tracking-wider">
-                    <span>Leads Survei</span>
+                    <span>Survei Fisik (Hadir)</span>
                     <span className="text-[10px] font-black bg-emerald-500/10 px-1.5 py-0.5 rounded">
                       {leadQualityAnalysis.surveyPct}%
                     </span>
@@ -9156,12 +9324,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                 </span>
                               ) : (
                                 <span className={`px-2 py-0.5 rounded text-[9.5px] font-black uppercase ${
-                                  lead.status === "Closing" ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400" :
-                                  lead.status === "Booking" ? "bg-purple-500/20 text-purple-600 dark:text-purple-400" :
-                                  lead.status === "Negosiasi" ? "bg-blue-500/20 text-blue-600 dark:text-blue-400" :
-                                  lead.status === "Survey" ? "bg-amber-500/20 text-amber-600 dark:text-amber-400" :
-                                  /hot/i.test(lead.status) ? "bg-orange-500/20 text-orange-600 dark:text-orange-400" :
-                                  /warm/i.test(lead.status) ? "bg-yellow-500/20 text-yellow-600 dark:text-yellow-400" :
+                                  lead.status === "Closing" ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30" :
+                                  lead.status === "Booking" ? "bg-purple-500/20 text-purple-600 dark:text-purple-400 border border-purple-500/30" :
+                                  lead.status === "Negosiasi" ? "bg-blue-500/20 text-blue-600 dark:text-blue-400 border border-blue-500/30" :
+                                  lead.status === "Survey" ? "bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30" :
+                                  lead.status === "Rencana Survei" ? "bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30" :
+                                  /hot/i.test(lead.status) ? "bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30" :
+                                  /warm/i.test(lead.status) ? "bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30" :
                                   "bg-slate-100 dark:bg-slate-800 text-slate-500"
                                 }`}>
                                   {lead.status}

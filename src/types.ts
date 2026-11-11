@@ -37,6 +37,7 @@ export type LeadStatus =
   | "Cold Leads"
   | "Warm Leads"
   | "Hot Leads"
+  | "Rencana Survei"
   | "Survey"
   | "Negosiasi"
   | "Booking"
