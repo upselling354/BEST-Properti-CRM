@@ -163,8 +163,8 @@ export const categorizeLeadStage = (lead: Lead): LeadStageCategory => {
 export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelectedLead, onSelectLead }) => {
   const { leads, currentFilterProject, setFilterProject, projects, teamMembers, currentUser, cleanUpLeadSources } = useCRM();
 
-  // Period Filter: "all" (Default All-Time Database) | "this_month" | "this_week" | "today"
-  const [periodFilter, setPeriodFilter] = useState<"all" | "this_month" | "this_week" | "today">("all");
+  // Period Filter: "all" (Default All-Time Database) | "this_month" | "last_month" | "this_week" | "today"
+  const [periodFilter, setPeriodFilter] = useState<"all" | "this_month" | "last_month" | "this_week" | "today">("all");
 
   const [runningMonth, setRunningMonth] = useState<number>(() => {
     const saved = localStorage.getItem("best_crm_running_month");
@@ -220,6 +220,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
     if (periodFilter === "all") return projectFilteredLeads;
 
     const now = new Date();
+    const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const lastMonthYear = lastMonthDate.getFullYear();
+    const lastMonthMonth = lastMonthDate.getMonth();
+
     return projectFilteredLeads.filter(l => {
       if (!l.createdAt) return false;
       const d = new Date(l.createdAt);
@@ -227,6 +231,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
 
       if (periodFilter === "this_month") {
         return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+      }
+      if (periodFilter === "last_month") {
+        return d.getFullYear() === lastMonthYear && d.getMonth() === lastMonthMonth;
       }
       if (periodFilter === "this_week") {
         const startOfWeek = new Date(now);
@@ -619,6 +626,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ setView, setSelect
                 }`}
               >
                 Bulan Ini
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeriodFilter("last_month")}
+                className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                  periodFilter === "last_month"
+                    ? "bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm font-bold"
+                    : "text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                }`}
+              >
+                Bulan Lalu
               </button>
               <button
                 type="button"
