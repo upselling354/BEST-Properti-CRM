@@ -76,14 +76,17 @@ export const hasEverReachedSurvey = (lead: Lead): boolean => {
   const lower = st.toLowerCase();
   
   // 1. FOKUS STRICT PADA STATUS LEADS / STAGE PIPELINE (Hanya "Survey", "Negosiasi", "Booking", "Closing")
-  // Hot Leads, Warm Leads, Cold Leads, NQ, Database Baru DITOLAK MUTLAK
+  // Hot Leads, Warm Leads, Cold Leads, NQ, Database Baru, dan RENCANA SURVEI DITOLAK MUTLAK
   if (
     lower.includes("not qualified") || 
     lower.includes("nq") || 
     lower.includes("cold") || 
     lower.includes("warm") || 
     lower.includes("hot") || 
-    lower.includes("database baru")
+    lower.includes("database baru") ||
+    lower.includes("rencana") || // Rencana Survei adalah appointment / jadwal, BUKAN kehadiran fisik
+    lower.includes("janji") ||
+    lower.includes("jadwal")
   ) {
     return false;
   }
@@ -109,8 +112,7 @@ export const hasEverReachedSurvey = (lead: Lead): boolean => {
     st === "Negosiasi" || 
     st === "Booking" || 
     st === "Closing" || 
-    lower.includes("survey") || 
-    lower.includes("survei") || 
+    (lower === "survey" || lower === "survei") || 
     lower.includes("closing") || 
     lower.includes("booking")
   );
@@ -926,6 +928,39 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const surveyPeriodInflowCount = allSurveyLeadsInPeriod.filter(l => isDateInFilterPeriod(l.createdAt)).length;
     const surveyCrossPeriodCount = allSurveyLeadsInPeriod.filter(l => !isDateInFilterPeriod(l.createdAt)).length;
 
+    // Comprehensive Rencana Survei (Appointment) identification across period leads and cross-period scheduled appointments
+    const rencanaLeadsMap = new Map<string, Lead>();
+
+    // A. Prospek yang masuk di periode ini berstatus Rencana Survei (dan belum terealisasi survei fisik/booking/closing)
+    periodLeads.forEach(l => {
+      if (hasEverReachedSurvey(l) || hasEverReachedBooking(l) || hasEverReachedClosing(l)) return;
+      const st = (l.status || "").toLowerCase().trim();
+      const hasSurveyDate = Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-");
+      const hasPlannedNotes = (l.catatan || "").toLowerCase().includes("rencana survey") || (l.catatan || "").toLowerCase().includes("janji survey") || (l.catatan || "").toLowerCase().includes("jadwal survey");
+
+      if (st === "rencana survei" || st.includes("rencana survey") || st.includes("janji survey") || hasSurveyDate || hasPlannedNotes) {
+        const sDate = getSurveyDate(l);
+        if (sDate === "-" || isDateInFilterPeriod(sDate) || isDateInFilterPeriod(l.createdAt)) {
+          rencanaLeadsMap.set(l.id, l);
+        }
+      }
+    });
+
+    // B. Prospek Cross-Period: Prospek masuk di bulan/periode sebelumnya, tapi JADWAL RENCANA SURVEI jatuh di periode ini
+    baseLeads.forEach(l => {
+      if (!isDateInFilterPeriod(l.createdAt)) {
+        if (hasEverReachedSurvey(l) || hasEverReachedBooking(l) || hasEverReachedClosing(l)) return;
+        const sDate = getSurveyDate(l);
+        if (sDate !== "-" && isDateInFilterPeriod(sDate)) {
+          rencanaLeadsMap.set(l.id, l);
+        }
+      }
+    });
+
+    const allRencanaLeadsInPeriod = Array.from(rencanaLeadsMap.values());
+    const rencanaPeriodInflowCount = allRencanaLeadsInPeriod.filter(l => isDateInFilterPeriod(l.createdAt)).length;
+    const rencanaCrossPeriodCount = allRencanaLeadsInPeriod.filter(l => !isDateInFilterPeriod(l.createdAt)).length;
+
     // Comprehensive booking identification across period inflow and cross-period conversions
     const bookingLeadsMap = new Map<string, Lead>();
 
@@ -1040,12 +1075,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       if (cat.key === "Survey") {
         items = allSurveyLeadsInPeriod;
       } else if (cat.key === "Rencana Survei") {
-        items = periodLeads.filter(l => {
-          if (allSurveyLeadsInPeriod.some(s => s.id === l.id) || allBookingLeadsInPeriod.some(s => s.id === l.id) || allClosingLeadsInPeriod.some(s => s.id === l.id)) return false;
-          const st = (l.status || "").toLowerCase().trim();
-          const hasSurveyDate = Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-");
-          return st === "rencana survei" || st.includes("rencana survey") || st.includes("janji survey") || (hasSurveyDate && !allSurveyLeadsInPeriod.some(s => s.id === l.id));
-        });
+        items = allRencanaLeadsInPeriod;
       } else if (cat.key === "Booking") {
         items = allBookingLeadsInPeriod;
       } else if (cat.key === "Refund") {
@@ -1054,7 +1084,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         items = allClosingLeadsInPeriod;
       } else if (cat.key === "Cold Leads") {
         items = periodLeads.filter(l => {
-          if (allSurveyLeadsInPeriod.some(s => s.id === l.id) || allBookingLeadsInPeriod.some(s => s.id === l.id) || allClosingLeadsInPeriod.some(s => s.id === l.id) || allRefundLeadsInPeriod.some(s => s.id === l.id)) return false;
+          if (allSurveyLeadsInPeriod.some(s => s.id === l.id) || allRencanaLeadsInPeriod.some(s => s.id === l.id) || allBookingLeadsInPeriod.some(s => s.id === l.id) || allClosingLeadsInPeriod.some(s => s.id === l.id) || allRefundLeadsInPeriod.some(s => s.id === l.id)) return false;
           const hasSurveyDate = Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-");
           if (hasSurveyDate) return false;
           const st = (l.status || "").toLowerCase().trim();
@@ -1063,7 +1093,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         });
       } else if (cat.key === "Warm Leads") {
         items = periodLeads.filter(l => {
-          if (allSurveyLeadsInPeriod.some(s => s.id === l.id)) return false;
+          if (allSurveyLeadsInPeriod.some(s => s.id === l.id) || allRencanaLeadsInPeriod.some(s => s.id === l.id)) return false;
           const hasSurveyDate = Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-");
           if (hasSurveyDate) return false;
           const st = (l.status || "").toLowerCase().trim();
@@ -1071,7 +1101,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         });
       } else if (cat.key === "Hot Leads") {
         items = periodLeads.filter(l => {
-          if (allSurveyLeadsInPeriod.some(s => s.id === l.id)) return false;
+          if (allSurveyLeadsInPeriod.some(s => s.id === l.id) || allRencanaLeadsInPeriod.some(s => s.id === l.id)) return false;
           const hasSurveyDate = Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-");
           if (hasSurveyDate) return false;
           const st = (l.status || "").toLowerCase().trim();
@@ -1079,7 +1109,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         });
       } else if (cat.key === "Not Qualified (NQ)") {
         items = periodLeads.filter(l => {
-          if (allSurveyLeadsInPeriod.some(s => s.id === l.id)) return false;
+          if (allSurveyLeadsInPeriod.some(s => s.id === l.id) || allRencanaLeadsInPeriod.some(s => s.id === l.id)) return false;
           const st = (l.status || "").toLowerCase().trim();
           return st.includes("nq") || st.includes("not qualified") || st.includes("reject");
         });
@@ -1244,6 +1274,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       hotPct,
       rencanaPct,
       rencanaCount,
+      allRencanaLeadsInPeriod,
+      rencanaPeriodInflowCount,
+      rencanaCrossPeriodCount,
       surveyPct,
       surveyCount,
       surveyPeriodInflowCount,
@@ -1280,27 +1313,21 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     );
 
     const realQualifiedLeads = periodLeads.filter(l => 
-      ["Warm Leads", "Hot Leads", "Survey", "Negosiasi", "Booking", "Closing"].includes(l.status) || 
+      ["Warm Leads", "Hot Leads", "Rencana Survei", "Survey", "Negosiasi", "Booking", "Closing"].includes(l.status) || 
       hasEverReachedSurvey(l)
     );
 
     // MURNI Rencana Jadwal / Appointment Aktif (Belum hadir fisik):
-    // Memiliki tanggal survei tapi statusnya BELUM Survey/Negosiasi/Booking/Closing
-    // Memisahkan secara tegas dan bebas duplikasi:
-    // Poin 4 = Rencana Janji Temu (Upcoming Appointment)
-    // Poin 5 = Realisasi Kunjungan (Visited Survey)
-    const realAppointmentLeads = periodLeads.filter(l => 
-      Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-") && 
-      !["Survey", "Negosiasi", "Booking", "Closing"].includes(l.status) &&
-      !hasEverReachedSurvey(l)
-    );
+    // Menggunakan konsistensi 100% dari data allRencanaLeadsInPeriod
+    const realAppointmentLeads = leadQualityAnalysis.allRencanaLeadsInPeriod;
 
     // Total kumulatif prospek yang pernah memiliki janji temu (baik yang sedang menunggu maupun yang sudah hadir)
-    const totalEverAppointmentLeads = periodLeads.filter(l => 
-      Boolean(l.surveyDate && l.surveyDate.trim().length > 0 && l.surveyDate !== "-") || 
-      ["Survey", "Negosiasi", "Booking", "Closing"].includes(l.status) || 
-      hasEverReachedSurvey(l)
-    );
+    const totalEverAppointmentLeads = Array.from(new Set([
+      ...leadQualityAnalysis.allRencanaLeadsInPeriod, 
+      ...leadQualityAnalysis.allSurveyLeadsInPeriod, 
+      ...leadQualityAnalysis.allBookingLeadsInPeriod, 
+      ...leadQualityAnalysis.allClosingLeadsInPeriod
+    ]));
 
     const realSurveyLeads = leadQualityAnalysis.allSurveyLeadsInPeriod;
 
@@ -6469,7 +6496,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       setDrillDownModal({
                         isOpen: true,
                         title: `Daftar Rencana Survei (${rencanaData.percentage}%)`,
-                        subtitle: `Konsumen dengan jadwal rencana kunjungan / appointment survei lokasi`,
+                        subtitle: `Konsumen dengan jadwal rencana kunjungan / appointment survei lokasi di periode terfilter (${leadQualityAnalysis.rencanaPeriodInflowCount} prospek periode ini + ${leadQualityAnalysis.rencanaCrossPeriodCount} follow-up periode lalu)`,
                         metricType: "appointment",
                         leadsList: rencanaData.items
                       });
@@ -6486,6 +6513,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                   <div className="text-xl font-black text-cyan-600 dark:text-cyan-400 mt-1 font-mono">
                     {leadQualityAnalysis.rencanaCount} <span className="text-xs font-normal text-slate-400">orang</span>
                   </div>
+                  {leadQualityAnalysis.rencanaCrossPeriodCount > 0 && (
+                    <div className="text-[8.5px] text-cyan-600 dark:text-cyan-400 font-bold mt-0.5 flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-cyan-500"></span>
+                      <span>+{leadQualityAnalysis.rencanaCrossPeriodCount} cross-bulan</span>
+                    </div>
+                  )}
                   <div className="text-[9px] text-cyan-500 mt-1 font-bold flex items-center justify-between">
                     <span>Drill-down</span>
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
@@ -9213,7 +9246,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                               <span className="block font-bold text-slate-700 dark:text-slate-300">{lead.id}</span>
                               <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                                 <span>{createdDateStr}</span>
-                                {["survey", "booking", "closing"].includes(drillDownModal.metricType) && (
+                                {["survey", "appointment", "booking", "closing"].includes(drillDownModal.metricType) && (
                                   isCrossPeriod ? (
                                     <span 
                                       className="inline-block px-1.5 py-0.2 rounded text-[8.5px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30"
