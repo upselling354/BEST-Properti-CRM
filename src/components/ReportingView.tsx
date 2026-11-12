@@ -1312,10 +1312,36 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       (l.catatan && l.catatan.trim().length > 0)
     );
 
-    const realQualifiedLeads = periodLeads.filter(l => 
-      ["Warm Leads", "Hot Leads", "Rencana Survei", "Survey", "Negosiasi", "Booking", "Closing"].includes(l.status) || 
-      hasEverReachedSurvey(l)
-    );
+    const qualifiedLeadsMap = new Map<string, Lead>();
+
+    // 1. Prospek terkualifikasi yang masuk di periode ini
+    periodLeads.forEach(l => {
+      if (
+        ["Warm Leads", "Hot Leads", "Rencana Survei", "Survey", "Negosiasi", "Booking", "Closing"].includes(l.status) || 
+        hasEverReachedSurvey(l)
+      ) {
+        qualifiedLeadsMap.set(l.id, l);
+      }
+    });
+
+    const qualifiedPeriodInflowCount = qualifiedLeadsMap.size;
+
+    // 2. Cross-period leads yang aktif di tahapan Rencana Survei, Survey Fisik, Booking, atau Closing pada periode ini
+    leadQualityAnalysis.allRencanaLeadsInPeriod.forEach(l => {
+      qualifiedLeadsMap.set(l.id, l);
+    });
+    leadQualityAnalysis.allSurveyLeadsInPeriod.forEach(l => {
+      qualifiedLeadsMap.set(l.id, l);
+    });
+    leadQualityAnalysis.allBookingLeadsInPeriod.forEach(l => {
+      qualifiedLeadsMap.set(l.id, l);
+    });
+    leadQualityAnalysis.allClosingLeadsInPeriod.forEach(l => {
+      qualifiedLeadsMap.set(l.id, l);
+    });
+
+    const realQualifiedLeads = Array.from(qualifiedLeadsMap.values());
+    const qualifiedCrossPeriodCount = Math.max(0, realQualifiedLeads.length - qualifiedPeriodInflowCount);
 
     // MURNI Rencana Jadwal / Appointment Aktif (Belum hadir fisik):
     // Menggunakan konsistensi 100% dari data allRencanaLeadsInPeriod
@@ -1398,6 +1424,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       realLeadCount,
       realContactedLeads,
       realQualifiedLeads,
+      qualifiedPeriodInflowCount,
+      qualifiedCrossPeriodCount,
       realAppointmentLeads,
       totalEverAppointmentLeads,
       realSurveyLeads,
@@ -6879,6 +6907,11 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         </td>
                         <td className="py-2.5 px-3 text-center font-black text-amber-600 dark:text-amber-400">
                           {funnelEvaluation.realQualifiedLeads.length} orang
+                          {funnelEvaluation.qualifiedCrossPeriodCount > 0 && (
+                            <span className="text-[9px] text-amber-600/80 dark:text-amber-400/80 block font-normal mt-0.5">
+                              ({funnelEvaluation.qualifiedPeriodInflowCount} periode ini + {funnelEvaluation.qualifiedCrossPeriodCount} cross-bulan)
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-center font-bold text-amber-600 dark:text-amber-400">
                           {funnelEvaluation.contactedToQualifiedRate}%
@@ -6913,7 +6946,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             onClick={() => setDrillDownModal({
                               isOpen: true,
                               title: `Daftar Qualified Leads (${funnelEvaluation.realQualifiedLeads.length} Orang)`,
-                              subtitle: "Daftar prospek dengan kualifikasi valid (Warm Leads, Hot Leads, Survei)",
+                              subtitle: `Daftar seluruh prospek terkualifikasi aktif (${funnelEvaluation.qualifiedPeriodInflowCount} prospek intake periode ini + ${funnelEvaluation.qualifiedCrossPeriodCount} prospek cross-bulan)`,
                               metricType: "leads",
                               leadsList: funnelEvaluation.realQualifiedLeads
                             })}
