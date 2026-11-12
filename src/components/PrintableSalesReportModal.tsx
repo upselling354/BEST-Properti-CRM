@@ -7,6 +7,7 @@ interface PrintableSalesReportModalProps {
   onClose: () => void;
   leads: Lead[];
   crossPeriodSurveyLeads?: Lead[];
+  crossPeriodRencanaLeads?: Lead[];
   currentSalesName?: string;
   startDate?: string;
   endDate?: string;
@@ -24,17 +25,19 @@ interface PrintableSalesReportModalProps {
 const isCold = (status: string) => /cold/i.test(status || "");
 const isWarm = (status: string) => /warm/i.test(status || "");
 const isHot = (status: string) => /hot/i.test(status || "");
-const isSurvey = (status: string) => /survey|survei|negosiasi/i.test(status || "");
+const isRencanaSurvei = (status: string) => /rencana|jadwal|janji/i.test(status || "");
+const isSurvey = (status: string) => !isRencanaSurvei(status) && /survey|survei|negosiasi/i.test(status || "");
 const isClosing = (status: string) => /closing|akad|deal/i.test(status || "");
 const isBooking = (status: string) => /booking|spk/i.test(status || "");
 const isContacted = (status: string) =>
-  isWarm(status) || isHot(status) || isSurvey(status) || isBooking(status) || isClosing(status);
+  isWarm(status) || isHot(status) || isRencanaSurvei(status) || isSurvey(status) || isBooking(status) || isClosing(status);
 
 const matchesStatusFilter = (leadStatus: string, filterVal: string) => {
   if (filterVal === "ALL") return true;
   if (filterVal === "Hot Leads" || filterVal === "Hot") return isHot(leadStatus);
   if (filterVal === "Warm Leads" || filterVal === "Warm") return isWarm(leadStatus);
   if (filterVal === "Cold Leads" || filterVal === "Cold") return isCold(leadStatus);
+  if (filterVal === "Rencana Survei" || filterVal === "Rencana") return isRencanaSurvei(leadStatus);
   if (filterVal === "Survey") return isSurvey(leadStatus);
   if (filterVal === "Booking") return isBooking(leadStatus);
   if (filterVal === "Closing") return isClosing(leadStatus);
@@ -46,6 +49,7 @@ const getPriorityScore = (status: string) => {
   if (isClosing(status)) return 100;
   if (isBooking(status)) return 90;
   if (isSurvey(status)) return 80;
+  if (isRencanaSurvei(status)) return 75;
   if (isHot(status)) return 70;
   if (isWarm(status)) return 60;
   if (isCold(status)) return 20;
@@ -57,6 +61,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
   onClose,
   leads,
   crossPeriodSurveyLeads = [],
+  crossPeriodRencanaLeads = [],
   currentSalesName,
   startDate,
   endDate,
@@ -229,6 +234,54 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
     });
   }, [crossPeriodSurveyLeads, selectedAgentFilter, statusFilterLocal, selectedCategoryFilter, selectedSourceFilter, selectedPaymentFilter, teamMembers]);
 
+  // Filter cross-period rencana survey leads by selected agent, source & payment scheme
+  const filteredCrossPeriodRencana = useMemo(() => {
+    if (!crossPeriodRencanaLeads || crossPeriodRencanaLeads.length === 0) return [];
+    return crossPeriodRencanaLeads.filter((l) => {
+      if (selectedAgentFilter !== "ALL") {
+        const matchAgent =
+          l.assignedSalesName === selectedAgentFilter ||
+          l.inputtedBySalesName === selectedAgentFilter ||
+          teamMembers.find((m) => m.id === l.assignedSalesId)?.name === selectedAgentFilter;
+        if (!matchAgent) return false;
+      }
+      if (statusFilterLocal !== "ALL" && !matchesStatusFilter(l.status, statusFilterLocal)) {
+        return false;
+      }
+      if (selectedCategoryFilter !== "ALL") {
+        const cat = (l.kategoriLeads || "").trim().toLowerCase();
+        const target = selectedCategoryFilter.trim().toLowerCase();
+        const normCat = cat.replace(/[\s-_]+/g, "");
+        const normTarget = target.replace(/[\s-_]+/g, "");
+        if (normCat !== normTarget) {
+          const srcNorm = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "").trim().toLowerCase().replace(/[\s-_]+/g, "");
+          if (!(normTarget === "walkin" && srcNorm === "walkin")) {
+            return false;
+          }
+        }
+      }
+      if (selectedSourceFilter !== "ALL") {
+        const leadSrc = (l.sumberLeads || (l as any).sumberLead || (l as any).sumber || "Lain-lain").trim().toLowerCase();
+        const target = selectedSourceFilter.trim().toLowerCase();
+        const normSrc = leadSrc.replace(/[\s-_]+/g, "");
+        const normTarget = target.replace(/[\s-_]+/g, "");
+        if (leadSrc !== target && normSrc !== normTarget) {
+          const catNorm = (l.kategoriLeads || "").trim().toLowerCase().replace(/[\s-_]+/g, "");
+          if (!(normTarget === "walkin" && catNorm === "walkin")) {
+            return false;
+          }
+        }
+      }
+      if (selectedPaymentFilter !== "ALL") {
+        const leadPayment = (l.pembayaran || "").trim();
+        if (leadPayment.toLowerCase() !== selectedPaymentFilter.toLowerCase()) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [crossPeriodRencanaLeads, selectedAgentFilter, statusFilterLocal, selectedCategoryFilter, selectedSourceFilter, selectedPaymentFilter, teamMembers]);
+
   // Combined leads for display table and comprehensive metric reporting
   const combinedLeadsForPrint = useMemo(() => {
     const map = new Map<string, Lead>();
@@ -238,12 +291,25 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
         map.set(l.id, l);
       }
     });
+    filteredCrossPeriodRencana.forEach((l) => {
+      if (!map.has(l.id)) {
+        map.set(l.id, l);
+      }
+    });
     return Array.from(map.values());
-  }, [filteredForPrint, filteredCrossPeriodSurveys]);
+  }, [filteredForPrint, filteredCrossPeriodSurveys, filteredCrossPeriodRencana]);
 
   // Compute metrics
   const totalLeads = filteredForPrint.length;
   const contactedLeads = filteredForPrint.filter((l) => isContacted(l.status)).length;
+
+  // Rencana Survei (Janji Temu / Appointment)
+  const periodRencanaLeads = filteredForPrint.filter((l) => isRencanaSurvei(l.status)).length;
+  const crossPeriodRencanaCount = filteredCrossPeriodRencana.length;
+  const totalRencanaLeads = periodRencanaLeads + crossPeriodRencanaCount;
+  const rencanaPercentage = totalLeads > 0 ? ((totalRencanaLeads / totalLeads) * 100).toFixed(1) : "0.0";
+
+  // Survei Fisik (Hadir Nyata di Lokasi Proyek)
   const periodSurveyLeads = filteredForPrint.filter((l) => isSurvey(l.status)).length;
   const crossPeriodSurveyCount = filteredCrossPeriodSurveys.length;
   const totalSurveyLeads = periodSurveyLeads + crossPeriodSurveyCount;
@@ -286,8 +352,10 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
     let point2 = "";
     if (hotLeads > 0) {
       point2 = `2. PRIORITAS KONVERSI: Terdapat ${hotLeads} Hot Leads berprospek tinggi ${leadNamesStr} yang telah menunjukkan minat kunjungan/pembelian. Target utama minggu ini adalah merealisasikan janji temu survei unit contoh ke lokasi bersama tim supervisor.`;
+    } else if (totalRencanaLeads > 0) {
+      point2 = `2. PRIORITAS RENCANA SURVEI: Terdapat ${totalRencanaLeads} prospek yang telah menjadwalkan janji temu survei. Lakukan konfirmasi kehadiran H-1 secara intensif agar realisasi kunjungan fisik di lokasi tercapai maksimal.`;
     } else if (totalSurveyLeads > 0) {
-      point2 = `2. PRIORITAS SURVEI: ${totalSurveyLeads} prospek telah melaksanakan survei lokasi ${crossPeriodSurveyCount > 0 ? `(termasuk ${crossPeriodSurveyCount} hasil follow-up database lama)` : ""}. Diperlukan asistensi on-site untuk percepatan SPK/booking fee dan kelengkapan berkas KPR.`;
+      point2 = `2. PRIORITAS SURVEI: ${totalSurveyLeads} prospek telah melaksanakan survei fisik lokasi ${crossPeriodSurveyCount > 0 ? `(termasuk ${crossPeriodSurveyCount} hasil follow-up database lama)` : ""}. Diperlukan asistensi on-site untuk percepatan SPK/booking fee dan kelengkapan berkas KPR.`;
     } else if (warmLeads > 0) {
       point2 = `2. PRIORITAS KONVERSI: Mengeskalasi ${warmLeads} Warm Leads melalui materi visual & simulasi angsuran agar berminat menjadwalkan survei fisik ke cluster.`;
     } else {
@@ -304,7 +372,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
     }
 
     return `${point1}\n${point2}\n${point3}`;
-  }, [totalLeads, contactedLeads, followUpPercentage, uncontactedCount, hotLeads, hotLeadNames, totalSurveyLeads, crossPeriodSurveyCount, warmLeads, typeElysiumCount, typeKalistaCount, paymentKprCount, paymentBertahapCount, projects]);
+  }, [totalLeads, contactedLeads, followUpPercentage, uncontactedCount, hotLeads, hotLeadNames, totalRencanaLeads, totalSurveyLeads, crossPeriodSurveyCount, warmLeads, typeElysiumCount, typeKalistaCount, paymentKprCount, paymentBertahapCount, projects]);
 
   // Sync auto-generated note unless customized
   useEffect(() => {
@@ -490,6 +558,7 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
     if (isClosing(status)) return "bg-emerald-100 text-emerald-800 font-black border border-emerald-300";
     if (isBooking(status)) return "bg-teal-100 text-teal-800 font-bold border border-teal-300";
     if (isSurvey(status)) return "bg-purple-100 text-purple-800 font-bold border border-purple-300";
+    if (isRencanaSurvei(status)) return "bg-cyan-100 text-cyan-800 font-bold border border-cyan-300";
     if (isHot(status)) return "bg-orange-100 text-orange-800 font-black border border-orange-300";
     if (isWarm(status)) return "bg-amber-100 text-amber-800 font-bold border border-amber-300";
     if (/not qualified|nq/i.test(status)) return "bg-rose-100 text-rose-800 font-semibold border border-rose-300";
@@ -926,49 +995,61 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                   <span className="text-[8px] font-mono text-slate-500">Rasio Respon Target: 100%</span>
                 </div>
 
-                <div className="grid grid-cols-6 gap-1.5 text-center">
-                  <div className="border border-slate-300 p-1.5 bg-slate-50 rounded-sm">
-                    <span className="text-[7.5px] font-extrabold uppercase text-slate-500 block">Total Prospek</span>
+                <div className="grid grid-cols-7 gap-1 text-center">
+                  <div className="border border-slate-300 p-1 bg-slate-50 rounded-sm">
+                    <span className="text-[7px] font-extrabold uppercase text-slate-500 block">Total Prospek</span>
                     <span className="text-xs font-black text-slate-900 font-mono block mt-0.5">{totalLeads}</span>
-                    <span className="text-[7.5px] text-slate-400 font-mono">100% Masuk</span>
+                    <span className="text-[7px] text-slate-400 font-mono">100% Masuk</span>
                   </div>
-                  <div className={`border p-1.5 rounded-sm ${followUpPercentage < 50 ? 'border-amber-300 bg-amber-50/50' : 'border-slate-300 bg-slate-50'}`}>
-                    <span className="text-[7.5px] font-extrabold uppercase text-slate-700 block">Dihubungi (Follow-up)</span>
+                  <div className={`border p-1 rounded-sm ${followUpPercentage < 50 ? 'border-amber-300 bg-amber-50/50' : 'border-slate-300 bg-slate-50'}`}>
+                    <span className="text-[7px] font-extrabold uppercase text-slate-700 block">Dihubungi (FU)</span>
                     <span className={`text-xs font-black font-mono block mt-0.5 ${followUpPercentage < 50 ? 'text-amber-800' : 'text-blue-700'}`}>
                       {contactedLeads}
                     </span>
-                    <span className="text-[7.5px] font-mono font-bold text-slate-500">
+                    <span className="text-[7px] font-mono font-bold text-slate-500">
                       {followUpPercentage}% Tergapai
                     </span>
                   </div>
-                  <div className="border border-purple-300 p-1.5 bg-purple-50/50 rounded-sm">
-                    <span className="text-[7.5px] font-extrabold uppercase text-purple-700 block">Survei Lokasi</span>
-                    <span className="text-xs font-black text-purple-700 font-mono block mt-0.5">{totalSurveyLeads}</span>
-                    <span className="text-[7.5px] text-purple-600 font-mono font-bold block">
+                  <div className="border border-orange-300 p-1 bg-orange-50/60 rounded-sm">
+                    <span className="text-[7px] font-extrabold uppercase text-orange-800 block">Hot Leads</span>
+                    <span className="text-xs font-black text-orange-700 font-mono block mt-0.5">{hotLeads}</span>
+                    <span className="text-[7px] text-orange-600 font-mono">Siap Survei/SPK</span>
+                  </div>
+                  <div className="border border-cyan-300 p-1 bg-cyan-50/60 rounded-sm">
+                    <span className="text-[7px] font-extrabold uppercase text-cyan-800 block">Rencana Survei</span>
+                    <span className="text-xs font-black text-cyan-700 font-mono block mt-0.5">{totalRencanaLeads}</span>
+                    <span className="text-[7px] text-cyan-600 font-mono font-bold block">
+                      {rencanaPercentage}% Jadwal
+                    </span>
+                    {crossPeriodRencanaCount > 0 && (
+                      <span className="text-[6px] text-cyan-700 font-bold block leading-tight mt-0.5">
+                        +{crossPeriodRencanaCount} follow-up lalu
+                      </span>
+                    )}
+                  </div>
+                  <div className="border border-emerald-300 p-1 bg-emerald-50/60 rounded-sm">
+                    <span className="text-[7px] font-extrabold uppercase text-emerald-800 block">Survei Fisik</span>
+                    <span className="text-xs font-black text-emerald-700 font-mono block mt-0.5">{totalSurveyLeads}</span>
+                    <span className="text-[7px] text-emerald-600 font-mono font-bold block">
                       {surveyPercentage}% Visit
                     </span>
                     {crossPeriodSurveyCount > 0 && (
-                      <span className="text-[6.5px] text-amber-700 font-bold block leading-tight mt-0.5">
+                      <span className="text-[6px] text-amber-700 font-bold block leading-tight mt-0.5">
                         +{crossPeriodSurveyCount} follow-up lalu
                       </span>
                     )}
                   </div>
-                  <div className="border border-orange-300 p-1.5 bg-orange-50/60 rounded-sm">
-                    <span className="text-[7.5px] font-extrabold uppercase text-orange-800 block">Hot Leads</span>
-                    <span className="text-xs font-black text-orange-700 font-mono block mt-0.5">{hotLeads}</span>
-                    <span className="text-[7.5px] text-orange-600 font-mono">Siap Survei/SPK</span>
+                  <div className="border border-slate-300 p-1 bg-purple-50/70 border-purple-300 rounded-sm">
+                    <span className="text-[7px] font-extrabold uppercase text-purple-800 block">Closing / SPK</span>
+                    <span className="text-xs font-black text-purple-700 font-mono block mt-0.5">{closingLeads}</span>
+                    <span className="text-[7px] text-purple-600 font-mono">Unit Terjual</span>
                   </div>
-                  <div className="border border-slate-300 p-1.5 bg-emerald-50/70 border-emerald-300 rounded-sm">
-                    <span className="text-[7.5px] font-extrabold uppercase text-emerald-800 block">Closing / SPK</span>
-                    <span className="text-xs font-black text-emerald-700 font-mono block mt-0.5">{closingLeads}</span>
-                    <span className="text-[7.5px] text-emerald-600 font-mono">Unit Terjual</span>
-                  </div>
-                  <div className="border border-slate-300 p-1.5 bg-slate-50 rounded-sm">
-                    <span className="text-[7.5px] font-extrabold uppercase text-slate-500 block">Estimasi Omset</span>
-                    <span className="text-[9px] font-black text-slate-900 font-mono block mt-1 leading-tight">
+                  <div className="border border-slate-300 p-1 bg-slate-50 rounded-sm">
+                    <span className="text-[7px] font-extrabold uppercase text-slate-500 block">Estimasi Omset</span>
+                    <span className="text-[8.5px] font-black text-slate-900 font-mono block mt-1 leading-tight">
                       {closingLeads > 0 ? formatRupiah(totalEstimatedRevenue) : "Rp 0"}
                     </span>
-                    <span className="text-[7.5px] text-slate-400 font-mono">Akad & Realisasi</span>
+                    <span className="text-[7px] text-slate-400 font-mono">Akad & Realisasi</span>
                   </div>
                 </div>
               </div>
@@ -981,15 +1062,16 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                   <div className="flex items-center justify-between text-slate-700 font-bold text-[8.5px]">
                     <span>Status Pipeline Prospek:</span>
                     <span className="font-mono text-slate-600">
-                      Cold: {coldLeads} | Warm: {warmLeads} | Hot: {hotLeads} | Visit: {totalSurveyLeads} {crossPeriodSurveyCount > 0 ? `(${periodSurveyLeads}+${crossPeriodSurveyCount} lalu)` : ""} {nqLeads > 0 ? `| NQ: ${nqLeads}` : ""}
+                      Cold: {coldLeads} | Warm: {warmLeads} | Hot: {hotLeads} | Rencana: {totalRencanaLeads} | Visit: {totalSurveyLeads} {crossPeriodSurveyCount > 0 ? `(${periodSurveyLeads}+${crossPeriodSurveyCount} lalu)` : ""} {nqLeads > 0 ? `| NQ: ${nqLeads}` : ""}
                     </span>
                   </div>
                   <div className="h-2 w-full bg-slate-200 rounded-xs overflow-hidden flex">
                     <div style={{ width: `${totalLeads ? (coldLeads / totalLeads) * 100 : 0}%` }} className="bg-sky-400 h-full" title={`Cold: ${coldLeads}`} />
                     <div style={{ width: `${totalLeads ? (warmLeads / totalLeads) * 100 : 0}%` }} className="bg-amber-400 h-full" title={`Warm: ${warmLeads}`} />
                     <div style={{ width: `${totalLeads ? (hotLeads / totalLeads) * 100 : 0}%` }} className="bg-orange-500 h-full" title={`Hot: ${hotLeads}`} />
-                    <div style={{ width: `${totalLeads ? (totalSurveyLeads / totalLeads) * 100 : 0}%` }} className="bg-purple-500 h-full" title={`Survei: ${totalSurveyLeads}`} />
-                    <div style={{ width: `${totalLeads ? (closingLeads / totalLeads) * 100 : 0}%` }} className="bg-emerald-500 h-full" title={`Closing: ${closingLeads}`} />
+                    <div style={{ width: `${totalLeads ? (totalRencanaLeads / totalLeads) * 100 : 0}%` }} className="bg-cyan-500 h-full" title={`Rencana: ${totalRencanaLeads}`} />
+                    <div style={{ width: `${totalLeads ? (totalSurveyLeads / totalLeads) * 100 : 0}%` }} className="bg-emerald-500 h-full" title={`Survei Fisik: ${totalSurveyLeads}`} />
+                    <div style={{ width: `${totalLeads ? (closingLeads / totalLeads) * 100 : 0}%` }} className="bg-purple-600 h-full" title={`Closing: ${closingLeads}`} />
                   </div>
                 </div>
 
@@ -1107,8 +1189,8 @@ export const PrintableSalesReportModal: React.FC<PrintableSalesReportModalProps>
                                   {lead.status}
                                 </span>
                                 {isCross && lead.surveyDate && (
-                                  <span className="text-[6.5px] font-bold text-emerald-700 block mt-0.5 font-mono">
-                                    Survei: {lead.surveyDate.split("T")[0]}
+                                  <span className={`text-[6.5px] font-bold block mt-0.5 font-mono ${isRencanaSurvei(lead.status) ? 'text-cyan-700' : 'text-emerald-700'}`}>
+                                    {isRencanaSurvei(lead.status) ? "Jadwal: " : "Survei: "}{lead.surveyDate.split("T")[0]}
                                   </span>
                                 )}
                               </td>
