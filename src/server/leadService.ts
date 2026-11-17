@@ -5,6 +5,7 @@ import {
   getDocs, 
   getDoc, 
   setDoc, 
+  runTransaction,
   query, 
   where,
   limit
@@ -12,10 +13,51 @@ import {
 import { normalizePhone, getPhoneLookupVariations } from "./phoneUtils";
 import { Lead, TeamMember, FollowUpHistory } from "../types";
 
+// Legacy dummy/deleted IDs excluded globally to stay 100% synced with frontend CRMContext
+export const LEGACY_EXCLUDED_MEMBER_IDS = new Set([
+  "user-1",
+  "user-2",
+  "user-3",
+  "member-1792474582048",
+  "member-1792474654147",
+  "member-1792685150823",
+  "member-1782211741579",
+  "member-1782234755954",
+  "member-1782957111570",
+  "member-1782960967208"
+]);
+
+export interface SalesRotatorConfig {
+  autoRotateEnabled: boolean;
+  includeRoles: string[];
+  excludedMemberIds: string[];
+  notifySalesViaWhatsApp: boolean;
+  fallbackSalesId?: string;
+  lastAssignedSalesId?: string;
+  lastAssignedSalesName?: string;
+  lastAssignedAt?: string;
+  assignmentCounts?: Record<string, number>;
+  totalRotated?: number;
+  updatedAt?: string;
+}
+
+export const DEFAULT_ROTATOR_CONFIG: SalesRotatorConfig = {
+  autoRotateEnabled: true,
+  includeRoles: ["Sales"],
+  excludedMemberIds: [],
+  notifySalesViaWhatsApp: false,
+  fallbackSalesId: "",
+  lastAssignedSalesId: "",
+  lastAssignedSalesName: "",
+  lastAssignedAt: "",
+  assignmentCounts: {},
+  totalRotated: 0
+};
+
 // In-memory caches to save Firestore read quota and provide ultra-fast webhook responses
 let cachedProjects: { data: any[]; expiresAt: number } | null = null;
 let cachedActiveTeamMembers: { data: TeamMember[]; expiresAt: number } | null = null;
-const assignedSalesCounter = new Map<string, number>();
+let memoryLastAssignedId = "";
 
 export interface ProcessInboundLeadOptions {
   phone: string;
@@ -30,6 +72,11 @@ export interface ProcessInboundLeadOptions {
   adset?: string;
   ad?: string;
   isSimulation?: boolean;
+  onNewLeadAssigned?: (payload: {
+    lead: Lead;
+    salesMember: TeamMember | null;
+    notifySalesViaWhatsApp: boolean;
+  }) => Promise<void>;
 }
 
 export interface ProcessInboundLeadResult {
@@ -49,6 +96,133 @@ export interface ProcessInboundLeadResult {
 export class LeadService {
   // Concurrency lock per phone to prevent race condition when multiple webhooks arrive simultaneously
   private static inFlightPhoneLocks = new Map<string, Promise<ProcessInboundLeadResult>>();
+
+  /**
+   * Clear in-memory caches immediately (called when team members or rotator settings change)
+   */
+  static invalidateCache() {
+    cachedActiveTeamMembers = null;
+    cachedProjects = null;
+  }
+
+  /**
+   * Load active, non-dummy team members eligible for sales rotation
+   */
+  static async getActiveTeamMembers(db: Firestore): Promise<TeamMember[]> {
+    if (cachedActiveTeamMembers && cachedActiveTeamMembers.expiresAt > Date.now()) {
+      return cachedActiveTeamMembers.data;
+    }
+
+    const teamDocs = await getDocs(collection(db, "team_members"));
+    const seenNames = new Set<string>();
+    const filtered: TeamMember[] = [];
+
+    teamDocs.docs.forEach((d) => {
+      const m = { id: d.id, ...d.data() } as TeamMember;
+      if (!m || !m.id || m.isDeleted || m.status === "inactive") return;
+      if (LEGACY_EXCLUDED_MEMBER_IDS.has(m.id)) return;
+      const nameKey = (m.name || "").trim().toLowerCase();
+      if (!nameKey || seenNames.has(nameKey)) return;
+      seenNames.add(nameKey);
+      filtered.push(m);
+    });
+
+    // Deterministic order: earliest createdAt first, tie-break by id
+    filtered.sort((a, b) => {
+      const ca = a.createdAt || "";
+      const cb = b.createdAt || "";
+      if (ca && cb && ca !== cb) return ca.localeCompare(cb);
+      return a.id.localeCompare(b.id);
+    });
+
+    cachedActiveTeamMembers = {
+      data: filtered,
+      expiresAt: Date.now() + 60 * 1000 // 1-minute cache for fast consistency
+    };
+
+    return filtered;
+  }
+
+  /**
+   * Read persisted rotator config & state from Firestore
+   */
+  static async getRotatorConfig(db: Firestore): Promise<SalesRotatorConfig> {
+    try {
+      const snap = await getDoc(doc(db, "settings", "sales_rotator_config"));
+      if (snap.exists()) {
+        const data = snap.data() as Partial<SalesRotatorConfig>;
+        return {
+          ...DEFAULT_ROTATOR_CONFIG,
+          ...data,
+          includeRoles: Array.isArray(data.includeRoles) && data.includeRoles.length > 0
+            ? data.includeRoles
+            : ["Sales"],
+          excludedMemberIds: Array.isArray(data.excludedMemberIds) ? data.excludedMemberIds : [],
+          assignmentCounts: data.assignmentCounts && typeof data.assignmentCounts === "object"
+            ? data.assignmentCounts
+            : {}
+        };
+      }
+    } catch (err) {
+      console.warn("[LeadService] Failed reading sales_rotator_config, using defaults:", err);
+    }
+    return { ...DEFAULT_ROTATOR_CONFIG };
+  }
+
+  /**
+   * Save rotator settings from Settings UI or API
+   */
+  static async saveRotatorConfig(
+    db: Firestore,
+    updates: Partial<SalesRotatorConfig> & { resetCounts?: boolean }
+  ): Promise<SalesRotatorConfig> {
+    const current = await this.getRotatorConfig(db);
+    const nextConfig: SalesRotatorConfig = {
+      ...current,
+      autoRotateEnabled: updates.autoRotateEnabled !== undefined ? Boolean(updates.autoRotateEnabled) : current.autoRotateEnabled,
+      includeRoles: Array.isArray(updates.includeRoles) && updates.includeRoles.length > 0 ? updates.includeRoles : current.includeRoles,
+      excludedMemberIds: Array.isArray(updates.excludedMemberIds) ? updates.excludedMemberIds : current.excludedMemberIds,
+      notifySalesViaWhatsApp: updates.notifySalesViaWhatsApp !== undefined ? Boolean(updates.notifySalesViaWhatsApp) : current.notifySalesViaWhatsApp,
+      fallbackSalesId: updates.fallbackSalesId !== undefined ? updates.fallbackSalesId : current.fallbackSalesId,
+      assignmentCounts: updates.resetCounts ? {} : (updates.assignmentCounts || current.assignmentCounts || {}),
+      totalRotated: updates.resetCounts ? 0 : (current.totalRotated || 0),
+      lastAssignedSalesId: updates.resetCounts ? "" : (updates.lastAssignedSalesId !== undefined ? updates.lastAssignedSalesId : current.lastAssignedSalesId),
+      lastAssignedSalesName: updates.resetCounts ? "" : (updates.lastAssignedSalesName !== undefined ? updates.lastAssignedSalesName : current.lastAssignedSalesName),
+      updatedAt: new Date().toISOString()
+    };
+
+    if (updates.resetCounts) {
+      memoryLastAssignedId = "";
+    }
+
+    await setDoc(doc(db, "settings", "sales_rotator_config"), nextConfig, { merge: true });
+    this.invalidateCache();
+    return nextConfig;
+  }
+
+  /**
+   * Resolve ordered list of eligible sales members based on config
+   */
+  static filterEligibleSales(allActiveMembers: TeamMember[], config: SalesRotatorConfig): TeamMember[] {
+    const allowedRoles = config.includeRoles && config.includeRoles.length > 0 ? config.includeRoles : ["Sales"];
+    const excludedSet = new Set(config.excludedMemberIds || []);
+
+    // Primary pool: active members matching allowed roles (default: Sales)
+    let rolePool = allActiveMembers.filter((m) => allowedRoles.includes(m.role));
+
+    // Fallback to CS if no Sales exist in DB
+    if (rolePool.length === 0) {
+      rolePool = allActiveMembers.filter((m) => m.role === "Sales" || m.role === "CS");
+    }
+    // Ultimate fallback: any active member (e.g. Admin)
+    if (rolePool.length === 0) {
+      rolePool = allActiveMembers;
+    }
+
+    // Apply user-configured exclusions (paused/leave) unless everyone is excluded
+    const activeRotatorPool = rolePool.filter((m) => !excludedSet.has(m.id));
+    return activeRotatorPool.length > 0 ? activeRotatorPool : rolePool;
+  }
 
   /**
    * Main entry point for processing inbound WhatsApp/Fonnte leads
@@ -202,7 +376,6 @@ export class LeadService {
       const explicitCampaign = options.campaign || "";
       const lowerText = text.toLowerCase();
 
-      // Check if source was explicitly provided or text contains Meta Ads / Facebook / Instagram markers
       const isMetaAd = 
         explicitSource.includes("meta") ||
         explicitSource.includes("facebook") ||
@@ -228,7 +401,6 @@ export class LeadService {
         detectedSource = options.source.trim();
       }
 
-      // Append followUpHistory
       const existingHistory: FollowUpHistory[] = Array.isArray(matchedLeadData.followUpHistory) 
         ? [...matchedLeadData.followUpHistory] 
         : [];
@@ -250,7 +422,6 @@ export class LeadService {
         followUpHistory: existingHistory
       };
 
-      // If existing lead had generic/fallback source and new message came from Meta Ads, upgrade source
       if (isMetaAd && (!matchedLeadData.sumberLeads || matchedLeadData.sumberLeads === "WhatsApp / Fonnte" || matchedLeadData.sumberLeads === "Canvasing")) {
         updatePayload.sumberLeads = detectedSource;
       }
@@ -269,7 +440,6 @@ export class LeadService {
       if (isProvidedNameValid) {
         finalCustomerName = rawProvidedName;
       } else {
-        // Check if message body contains intro phrase "nama saya [Name]"
         const introMatch = text.match(/(?:nama saya|saya|nama ku|namaku|dengan)\s+([A-Za-z\s]{3,25})/i);
         if (introMatch && introMatch[1]) {
           finalCustomerName = introMatch[1].trim().split(/\s+/).slice(0, 3).join(" ");
@@ -278,7 +448,6 @@ export class LeadService {
         }
       }
 
-      // Determine Lead Source & Meta Ads Attribution for New Lead
       const isSimulatedLead = !!options.isSimulation || options.deviceId === "test-simulasi-ui";
       let detectedSource = isSimulatedLead ? "Simulasi Webhook (Uji Diagnostik)" : "WhatsApp / Fonnte";
       const explicitSource = (options.source || "").toLowerCase();
@@ -311,7 +480,6 @@ export class LeadService {
         detectedSource = options.source.trim();
       }
 
-      // Build descriptive notes with campaign details if present
       let leadNotes = isSimulatedLead
         ? `[SIMULASI UJI DIAGNOSTIK]: "${text}" (Dibuat otomatis dari tombol uji diagnostik webhook)`
         : `[Lead Otomatis Masuk via ${detectedSource}]: "${text}"`;
@@ -325,7 +493,7 @@ export class LeadService {
         leadNotes += ` | Ad: ${options.ad}`;
       }
 
-      // Detect project from incoming text (uses 10-minute cache to preserve Firestore quota)
+      // Detect project from incoming text
       let detectedProject = "";
       let detectedUnit = "";
       try {
@@ -336,18 +504,17 @@ export class LeadService {
           cachedProjects = { data: projectsList, expiresAt: Date.now() + 10 * 60 * 1000 };
         }
         if (projectsList.length > 0) {
-          const lowerText = text.toLowerCase();
+          const lowerProjText = text.toLowerCase();
           for (const pData of projectsList) {
             const projNameLower = (pData.name || "").toLowerCase();
             const projWords = projNameLower.split(/[\s,.-]+/).filter((w: string) => w.length >= 4 && !["townhouse", "residence", "cluster", "perumahan"].includes(w));
             
-            const isMatch = projNameLower && (lowerText.includes(projNameLower) || projWords.some((w: string) => lowerText.includes(w)));
+            const isMatch = projNameLower && (lowerProjText.includes(projNameLower) || projWords.some((w: string) => lowerProjText.includes(w)));
             if (isMatch) {
               detectedProject = pData.name;
               if (Array.isArray(pData.typeUnits) && pData.typeUnits.length > 0) {
-                // Check if specific unit is mentioned
                 for (const u of pData.typeUnits) {
-                  if (typeof u === "string" && lowerText.includes(u.toLowerCase())) {
+                  if (typeof u === "string" && lowerProjText.includes(u.toLowerCase())) {
                     detectedUnit = u;
                     break;
                   }
@@ -359,7 +526,6 @@ export class LeadService {
               break;
             }
           }
-          // If still not detected and there is only 1 primary project in CRM, set to that primary project
           if (!detectedProject && projectsList.length === 1) {
             const onlyProj = projectsList[0];
             detectedProject = onlyProj.name || "";
@@ -372,8 +538,8 @@ export class LeadService {
         console.warn("[LeadService] Could not inspect projects (cache used):", projErr);
       }
 
-      // Least-Leads Sales Assignment
-      const assignment = await this.assignSalesByLeastLeads(db);
+      // Persistent Atomic Round-Robin Sales Assignment
+      const assignment = await this.assignSalesRoundRobin(db, isSimulatedLead);
       assignedSalesId = assignment.id;
       assignedSalesName = assignment.name;
 
@@ -415,6 +581,19 @@ export class LeadService {
 
       await setDoc(doc(db, "leads", activeLeadId), newLead);
       console.log(`[LeadService] Successfully created new lead ${activeLeadId} ('${finalCustomerName}') [Source: ${detectedSource}] assigned to ${assignedSalesName}`);
+
+      // Optional Sales Notification Callback (non-blocking / safe)
+      if (!isSimulatedLead && options.onNewLeadAssigned) {
+        try {
+          await options.onNewLeadAssigned({
+            lead: newLead,
+            salesMember: assignment.member,
+            notifySalesViaWhatsApp: assignment.notifySalesViaWhatsApp
+          });
+        } catch (notifyErr) {
+          console.warn("[LeadService] Sales WhatsApp notification notice:", notifyErr);
+        }
+      }
     }
 
     // 4. Update or create Chat Conversation (chat_conversations)
@@ -485,6 +664,7 @@ export class LeadService {
           messageId: providerMessageId,
           leadAction,
           assignedSalesId,
+          assignedSalesName,
           provider
         })
       });
@@ -506,52 +686,129 @@ export class LeadService {
   }
 
   /**
-   * Deterministic Least-Leads assignment for active Sales/CS team members
+   * Persistent & Atomic Cyclic Round-Robin assignment for active Sales members.
+   * Survives server restarts and serverless cold starts cleanly via Firestore 'settings/sales_rotator_config'.
    */
-  private static async assignSalesByLeastLeads(
-    db: Firestore
-  ): Promise<{ id: string; name: string }> {
-    const fallback = { id: "user-2", name: "Adit Nugroho" };
+  static async assignSalesRoundRobin(
+    db: Firestore,
+    isSimulation: boolean = false
+  ): Promise<{ id: string; name: string; member: TeamMember | null; notifySalesViaWhatsApp: boolean }> {
+    const fallback = { id: "member-1782178406363", name: "Wanda", member: null as TeamMember | null, notifySalesViaWhatsApp: false };
 
     try {
-      let activeMembers = cachedActiveTeamMembers && cachedActiveTeamMembers.expiresAt > Date.now()
-        ? cachedActiveTeamMembers.data
-        : null;
+      const allActiveMembers = await this.getActiveTeamMembers(db);
+      if (allActiveMembers.length === 0) return fallback;
 
-      if (!activeMembers) {
-        const teamDocs = await getDocs(collection(db, "team_members"));
-        if (!teamDocs.empty) {
-          activeMembers = teamDocs.docs
-            .map(d => ({ id: d.id, ...d.data() } as TeamMember))
-            .filter(m => (m.role === "Sales" || m.role === "CS") && m.status !== "inactive" && !m.isDeleted);
-          cachedActiveTeamMembers = { data: activeMembers, expiresAt: Date.now() + 5 * 60 * 1000 };
+      const rotatorDocRef = doc(db, "settings", "sales_rotator_config");
+
+      // Atomic Firestore transaction ensures two concurrent webhooks never receive the exact same sales turn
+      const txResult = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(rotatorDocRef);
+        const rawConfig = snap.exists() ? (snap.data() as Partial<SalesRotatorConfig>) : {};
+        const config: SalesRotatorConfig = {
+          ...DEFAULT_ROTATOR_CONFIG,
+          ...rawConfig,
+          includeRoles: Array.isArray(rawConfig.includeRoles) && rawConfig.includeRoles.length > 0
+            ? rawConfig.includeRoles
+            : ["Sales"],
+          excludedMemberIds: Array.isArray(rawConfig.excludedMemberIds) ? rawConfig.excludedMemberIds : [],
+          assignmentCounts: rawConfig.assignmentCounts && typeof rawConfig.assignmentCounts === "object"
+            ? { ...rawConfig.assignmentCounts }
+            : {}
+        };
+
+        const eligible = this.filterEligibleSales(allActiveMembers, config);
+        if (eligible.length === 0) {
+          return { selected: null as TeamMember | null, notify: false };
         }
+
+        let selectedMember: TeamMember = eligible[0];
+
+        if (!config.autoRotateEnabled) {
+          // Rotator disabled -> assign to configured fallback PIC or first active sales
+          const explicitFallback = config.fallbackSalesId
+            ? allActiveMembers.find((m) => m.id === config.fallbackSalesId)
+            : null;
+          selectedMember = explicitFallback || eligible[0];
+        } else {
+          // Strict Cyclic Round-Robin based on lastAssignedSalesId
+          const lastId = config.lastAssignedSalesId || memoryLastAssignedId || "";
+          const lastIdx = lastId ? eligible.findIndex((m) => m.id === lastId) : -1;
+          const nextIdx = lastIdx >= 0 ? (lastIdx + 1) % eligible.length : 0;
+          selectedMember = eligible[nextIdx];
+        }
+
+        memoryLastAssignedId = selectedMember.id;
+
+        if (!isSimulation) {
+          const counts = config.assignmentCounts || {};
+          counts[selectedMember.id] = (counts[selectedMember.id] || 0) + 1;
+
+          tx.set(
+            rotatorDocRef,
+            {
+              ...config,
+              lastAssignedSalesId: selectedMember.id,
+              lastAssignedSalesName: selectedMember.name,
+              lastAssignedAt: new Date().toISOString(),
+              assignmentCounts: counts,
+              totalRotated: (config.totalRotated || 0) + 1,
+              updatedAt: new Date().toISOString()
+            },
+            { merge: true }
+          );
+        } else {
+          // Even during simulation, advance cursor in Firestore so admins can verify fair sequential rotation
+          tx.set(
+            rotatorDocRef,
+            {
+              ...config,
+              lastAssignedSalesId: selectedMember.id,
+              lastAssignedSalesName: selectedMember.name,
+              lastAssignedAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString()
+            },
+            { merge: true }
+          );
+        }
+
+        return {
+          selected: selectedMember,
+          notify: Boolean(config.notifySalesViaWhatsApp)
+        };
+      });
+
+      if (txResult.selected) {
+        return {
+          id: txResult.selected.id,
+          name: txResult.selected.name,
+          member: txResult.selected,
+          notifySalesViaWhatsApp: txResult.notify
+        };
       }
 
-      if (!activeMembers || activeMembers.length === 0) return fallback;
-
-      // Deterministic sort by ID first to ensure tie-breaks are strictly consistent
-      activeMembers.sort((a, b) => a.id.localeCompare(b.id));
-
-      let minCount = Infinity;
-      let selectedMember = activeMembers[0];
-
-      for (const member of activeMembers) {
-        const count = assignedSalesCounter.get(member.id) || 0;
-        if (count < minCount) {
-          minCount = count;
-          selectedMember = member;
-        }
-      }
-
-      assignedSalesCounter.set(selectedMember.id, (assignedSalesCounter.get(selectedMember.id) || 0) + 1);
-
-      return {
-        id: selectedMember.id,
-        name: selectedMember.name
-      };
+      return fallback;
     } catch (err) {
-      console.warn("[LeadService] Error in assignSalesByLeastLeads, using fallback:", err);
+      console.warn("[LeadService] Transaction fallback in assignSalesRoundRobin:", err);
+      // Graceful non-transactional fallback so webhooks are never dropped
+      try {
+        const allActiveMembers = await this.getActiveTeamMembers(db);
+        const config = await this.getRotatorConfig(db);
+        const eligible = this.filterEligibleSales(allActiveMembers, config);
+        if (eligible.length > 0) {
+          const lastId = config.lastAssignedSalesId || memoryLastAssignedId || "";
+          const lastIdx = lastId ? eligible.findIndex((m) => m.id === lastId) : -1;
+          const nextIdx = lastIdx >= 0 ? (lastIdx + 1) % eligible.length : 0;
+          const chosen = eligible[nextIdx];
+          memoryLastAssignedId = chosen.id;
+          return {
+            id: chosen.id,
+            name: chosen.name,
+            member: chosen,
+            notifySalesViaWhatsApp: Boolean(config.notifySalesViaWhatsApp)
+          };
+        }
+      } catch {}
       return fallback;
     }
   }

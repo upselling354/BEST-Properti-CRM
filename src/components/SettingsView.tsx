@@ -163,6 +163,7 @@ export const SettingsView: React.FC = () => {
   useEffect(() => {
     fetchAllAiStatus();
     fetchFonnteConfig();
+    fetchRotatorConfig();
   }, []);
 
   // Fonnte WhatsApp Gateway Integration State
@@ -388,12 +389,15 @@ export const SettingsView: React.FC = () => {
       });
 
       if (result.ok && result.data && result.data.success) {
+        const assignedInfo = result.data.assignedSalesName
+          ? ` ke Sales PIC: ${result.data.assignedSalesName}`
+          : "";
         setSimulateResult({
           success: true,
-          message: `[Simulasi Sukses] Lead atas nama "${result.data.customerName || randomName}" (${testPhone}) berhasil dibuat di Firestore & dibagikan ke sales!`,
+          message: `[Simulasi Sukses] Lead atas nama "${result.data.customerName || randomName}" (${testPhone}) berhasil dibuat di Firestore & dibagikan${assignedInfo}!`,
           details: result.data
         });
-        await fetchWebhookDebug();
+        await Promise.all([fetchWebhookDebug(), fetchRotatorConfig()]);
         // Update Firestore & parser check in diagnostic audit
         setDiagnosticAudit(prev => ({
           ...prev,
@@ -664,10 +668,144 @@ export const SettingsView: React.FC = () => {
     setTimeout(() => setCopiedWebhook(false), 2500);
   };
 
-  // Webhook Simulator state
+  // Webhook Simulator & Sales Round-Robin Rotator state
   const [waWebhookUrl, setWaWebhookUrl] = useState("https://api.bestpropertycrm.com/v1/webhook/whatsapp");
   const [autoRotateSales, setAutoRotateSales] = useState(true);
+  const [notifySalesViaWa, setNotifySalesViaWa] = useState(false);
+  const [excludedRotatorSalesIds, setExcludedRotatorSalesIds] = useState<string[]>([]);
+  const [rotatorCounts, setRotatorCounts] = useState<Record<string, number>>({});
+  const [lastRotatedSalesId, setLastRotatedSalesId] = useState<string>("");
+  const [lastRotatedSalesName, setLastRotatedSalesName] = useState<string>("");
+  const [totalRotatedCount, setTotalRotatedCount] = useState<number>(0);
+  const [savingRotatorConfig, setSavingRotatorConfig] = useState(false);
+  const [rotatorSaveFeedback, setRotatorSaveFeedback] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  const fetchRotatorConfig = async () => {
+    try {
+      const snap = await getDoc(doc(db, "settings", "sales_rotator_config"));
+      if (snap.exists()) {
+        const data = snap.data() as any;
+        if (typeof data.autoRotateEnabled === "boolean") setAutoRotateSales(data.autoRotateEnabled);
+        if (typeof data.notifySalesViaWhatsApp === "boolean") setNotifySalesViaWa(data.notifySalesViaWhatsApp);
+        if (Array.isArray(data.excludedMemberIds)) setExcludedRotatorSalesIds(data.excludedMemberIds);
+        if (data.assignmentCounts && typeof data.assignmentCounts === "object") setRotatorCounts(data.assignmentCounts);
+        setLastRotatedSalesId(data.lastAssignedSalesId || "");
+        setLastRotatedSalesName(data.lastAssignedSalesName || "");
+        setTotalRotatedCount(Number(data.totalRotated || 0));
+        return;
+      }
+    } catch (err) {
+      console.warn("Could not read sales_rotator_config from Firestore:", err);
+    }
+
+    try {
+      const res = await safeFetchJson("/api/chat/rotator-config");
+      if (res.ok && res.data?.config) {
+        const cfg = res.data.config;
+        setAutoRotateSales(cfg.autoRotateEnabled !== false);
+        setNotifySalesViaWa(Boolean(cfg.notifySalesViaWhatsApp));
+        setExcludedRotatorSalesIds(Array.isArray(cfg.excludedMemberIds) ? cfg.excludedMemberIds : []);
+        setRotatorCounts(cfg.assignmentCounts || {});
+        setLastRotatedSalesId(cfg.lastAssignedSalesId || "");
+        setLastRotatedSalesName(cfg.lastAssignedSalesName || "");
+        setTotalRotatedCount(Number(cfg.totalRotated || 0));
+      }
+    } catch {}
+  };
+
+  const saveRotatorSettings = async (overrides: {
+    autoRotateEnabled?: boolean;
+    notifySalesViaWhatsApp?: boolean;
+    excludedMemberIds?: string[];
+    resetCounts?: boolean;
+  }) => {
+    setSavingRotatorConfig(true);
+    setRotatorSaveFeedback(null);
+
+    const nextAutoRotate = overrides.autoRotateEnabled !== undefined ? overrides.autoRotateEnabled : autoRotateSales;
+    const nextNotifyWa = overrides.notifySalesViaWhatsApp !== undefined ? overrides.notifySalesViaWhatsApp : notifySalesViaWa;
+    const nextExcluded = overrides.excludedMemberIds !== undefined ? overrides.excludedMemberIds : excludedRotatorSalesIds;
+    const nextCounts = overrides.resetCounts ? {} : rotatorCounts;
+    const nextLastId = overrides.resetCounts ? "" : lastRotatedSalesId;
+    const nextLastName = overrides.resetCounts ? "" : lastRotatedSalesName;
+    const nextTotal = overrides.resetCounts ? 0 : totalRotatedCount;
+
+    setAutoRotateSales(nextAutoRotate);
+    setNotifySalesViaWa(nextNotifyWa);
+    setExcludedRotatorSalesIds(nextExcluded);
+    if (overrides.resetCounts) {
+      setRotatorCounts({});
+      setLastRotatedSalesId("");
+      setLastRotatedSalesName("");
+      setTotalRotatedCount(0);
+    }
+
+    const payloadToStore = {
+      autoRotateEnabled: nextAutoRotate,
+      includeRoles: ["Sales"],
+      excludedMemberIds: nextExcluded,
+      notifySalesViaWhatsApp: nextNotifyWa,
+      assignmentCounts: nextCounts,
+      lastAssignedSalesId: nextLastId,
+      lastAssignedSalesName: nextLastName,
+      totalRotated: nextTotal,
+      updatedAt: new Date().toISOString()
+    };
+
+    try {
+      await setDoc(doc(db, "settings", "sales_rotator_config"), payloadToStore, { merge: true });
+      try {
+        await safeFetchJson("/api/chat/rotator-config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            autoRotateEnabled: nextAutoRotate,
+            notifySalesViaWhatsApp: nextNotifyWa,
+            excludedMemberIds: nextExcluded,
+            includeRoles: ["Sales"],
+            resetCounts: Boolean(overrides.resetCounts)
+          })
+        });
+      } catch {}
+      setRotatorSaveFeedback(
+        overrides.resetCounts
+          ? "Hitungan antrean rotator di-reset ke 0."
+          : "Pengaturan distribusi Sales tersimpan otomatis."
+      );
+      setTimeout(() => setRotatorSaveFeedback(null), 3000);
+    } catch (err: any) {
+      console.error("Gagal menyimpan konfigurasi rotator sales:", err);
+      setRotatorSaveFeedback("Gagal menyimpan pengaturan rotator ke database.");
+    } finally {
+      setSavingRotatorConfig(false);
+    }
+  };
+
+  const rotatorRolePool = React.useMemo(() => {
+    const salesOnly = activeTeamMembers.filter((m) => m.role === "Sales");
+    const base = salesOnly.length > 0 ? salesOnly : activeTeamMembers.filter((m) => m.role === "CS");
+    return [...base].sort((a, b) => {
+      const ca = a.createdAt || "";
+      const cb = b.createdAt || "";
+      if (ca && cb && ca !== cb) return ca.localeCompare(cb);
+      return a.id.localeCompare(b.id);
+    });
+  }, [activeTeamMembers]);
+
+  const eligibleRotatorPool = React.useMemo(() => {
+    const excludedSet = new Set(excludedRotatorSalesIds);
+    const active = rotatorRolePool.filter((m) => !excludedSet.has(m.id));
+    return active.length > 0 ? active : rotatorRolePool;
+  }, [rotatorRolePool, excludedRotatorSalesIds]);
+
+  const nextTurnSalesId = React.useMemo(() => {
+    if (eligibleRotatorPool.length === 0) return "";
+    if (!autoRotateSales) return eligibleRotatorPool[0].id;
+    const lastIdx = lastRotatedSalesId ? eligibleRotatorPool.findIndex((m) => m.id === lastRotatedSalesId) : -1;
+    const nextIdx = lastIdx >= 0 ? (lastIdx + 1) % eligibleRotatorPool.length : 0;
+    return eligibleRotatorPool[nextIdx].id;
+  }, [eligibleRotatorPool, autoRotateSales, lastRotatedSalesId]);
 
   // Add Member Modal toggle
   const [showAddModal, setShowAddModal] = useState(false);
@@ -1837,26 +1975,171 @@ export const SettingsView: React.FC = () => {
                 </ol>
               </div>
 
-              {/* SECTION E: Auto Rotation Setting */}
-              <div className="p-3.5 bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-slate-800 rounded-xl text-xs space-y-2">
-                <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
-                  <FileCheck2 className="w-4 h-4 text-orange-500" />
-                  <span>Auto-Rotation Sales Leads (Round Robin)</span>
+              {/* SECTION E: Auto Rotation Setting (Persisted Round-Robin + WA Notification) */}
+              <div className="p-4 bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-slate-800 rounded-xl text-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200">
+                    <FileCheck2 className="w-4 h-4 text-orange-500" />
+                    <span>Auto-Rotation Sales Leads (Round Robin Terpersisten)</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[10px] font-semibold text-slate-700 dark:text-slate-300">
+                      Total Rotasi: {totalRotatedCount} lead
+                    </span>
+                    <button
+                      type="button"
+                      disabled={savingRotatorConfig}
+                      onClick={() => saveRotatorSettings({ resetCounts: true })}
+                      className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      title="Reset hitungan & mulai antrean dari Sales pertama"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${savingRotatorConfig ? "animate-spin" : ""}`} />
+                      <span>Reset Hitungan</span>
+                    </button>
+                  </div>
                 </div>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Ketika pesan WhatsApp baru masuk dari prospek baru, sistem secara otomatis akan membagikan tugas follow-up kepada tim sales aktif secara merata.
+
+                <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Ketika pesan WhatsApp baru masuk dari prospek baru, sistem membagi tugas follow-up secara bergilir adil (<strong>1-by-1 cyclic</strong>) dan menyimpan posisi antrean di Firestore sehingga tetap adil meskipun server restart.
                 </p>
-                <div className="pt-1 flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="auto-rot-fonnte"
-                    checked={autoRotateSales}
-                    onChange={(e) => setAutoRotateSales(e.target.checked)}
-                    className="rounded text-blue-600 focus:ring-0 cursor-pointer"
-                  />
-                  <label htmlFor="auto-rot-fonnte" className="font-semibold text-slate-700 dark:text-slate-300 cursor-pointer text-[11px]">
-                    Aktifkan Pembagian Bergilir Adil (Round Robin) ke Tim Sales
-                  </label>
+
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="auto-rot-fonnte"
+                      checked={autoRotateSales}
+                      disabled={savingRotatorConfig}
+                      onChange={(e) => saveRotatorSettings({ autoRotateEnabled: e.target.checked })}
+                      className="rounded text-blue-600 focus:ring-0 cursor-pointer"
+                    />
+                    <label htmlFor="auto-rot-fonnte" className="font-semibold text-slate-700 dark:text-slate-300 cursor-pointer text-[11px]">
+                      Aktifkan Pembagian Bergilir Adil (Round Robin) ke Tim Sales
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="notify-sales-wa"
+                      checked={notifySalesViaWa}
+                      disabled={savingRotatorConfig}
+                      onChange={(e) => saveRotatorSettings({ notifySalesViaWhatsApp: e.target.checked })}
+                      className="rounded text-emerald-600 focus:ring-0 cursor-pointer"
+                    />
+                    <label htmlFor="notify-sales-wa" className="font-semibold text-slate-700 dark:text-slate-300 cursor-pointer text-[11px]">
+                      Kirim Notifikasi WA Otomatis ke Sales PIC saat Lead Baru Masuk (via Fonnte)
+                    </label>
+                    {notifySalesViaWa && fonnteStatus !== "CONNECTED" && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                        Pastikan Device Fonnte berstatus CONNECTED agar pesan terkirim
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {rotatorSaveFeedback && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[10.5px] font-medium flex items-center gap-1.5">
+                    <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{rotatorSaveFeedback}</span>
+                  </div>
+                )}
+
+                {/* Active Sales Rotator Pool & Live Quota Breakdown */}
+                <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between text-[10.5px]">
+                    <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Antrean & Kuota Rotator Tim Sales ({eligibleRotatorPool.length} Aktif dari {rotatorRolePool.length})</span>
+                    </span>
+                    {lastRotatedSalesName && (
+                      <span className="text-slate-500 dark:text-slate-400">
+                        Terakhir ke: <strong className="text-slate-700 dark:text-slate-200">{lastRotatedSalesName}</strong>
+                      </span>
+                    )}
+                  </div>
+
+                  {rotatorRolePool.length === 0 ? (
+                    <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-[10.5px] text-amber-800 dark:text-amber-300">
+                      Belum ada anggota tim dengan role <strong>Sales</strong> yang aktif. Tambahkan sales di tab Manajemen Tim agar rotator dapat berjalan.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {rotatorRolePool.map((member) => {
+                        const isExcluded = excludedRotatorSalesIds.includes(member.id);
+                        const isIncluded = !isExcluded;
+                        const isNext = member.id === nextTurnSalesId;
+                        const count = rotatorCounts[member.id] || 0;
+                        const hasPhone = Boolean(member.phone && member.phone.replace(/\D/g, "").length >= 9);
+
+                        return (
+                          <div
+                            key={member.id}
+                            className={`p-2.5 rounded-lg border flex items-center justify-between gap-2 transition-colors ${
+                              isIncluded
+                                ? isNext
+                                  ? "bg-blue-50/70 dark:bg-blue-950/30 border-blue-300 dark:border-blue-800"
+                                  : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800"
+                                : "bg-slate-100/70 dark:bg-slate-900/40 border-slate-200/60 dark:border-slate-800/60 opacity-65"
+                            }`}
+                          >
+                            <label className="flex items-start gap-2 cursor-pointer min-w-0 flex-1">
+                              <input
+                                type="checkbox"
+                                checked={isIncluded}
+                                disabled={savingRotatorConfig}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  let nextExcluded: string[];
+                                  if (checked) {
+                                    nextExcluded = excludedRotatorSalesIds.filter((id) => id !== member.id);
+                                  } else {
+                                    if (eligibleRotatorPool.length <= 1 && isIncluded) {
+                                      setRotatorSaveFeedback("Minimal 1 Sales harus tetap aktif dalam antrean rotator.");
+                                      return;
+                                    }
+                                    nextExcluded = [...excludedRotatorSalesIds, member.id];
+                                  }
+                                  saveRotatorSettings({ excludedMemberIds: nextExcluded });
+                                }}
+                                className="mt-0.5 rounded text-blue-600 focus:ring-0 cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-[11px] text-slate-800 dark:text-slate-100 truncate">
+                                    {member.name}
+                                  </span>
+                                  {isNext && autoRotateSales && (
+                                    <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px] font-bold">
+                                      Giliran Berikutnya
+                                    </span>
+                                  )}
+                                  {!isIncluded && (
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[9px] font-semibold">
+                                      Dijeda
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                  {member.phone || "No. WA belum diisi"} {member.assignedProject ? `• ${member.assignedProject}` : ""}
+                                </div>
+                                {notifySalesViaWa && !hasPhone && isIncluded && (
+                                  <div className="text-[9.5px] text-amber-600 dark:text-amber-400 font-medium">
+                                    No. WA Sales kosong (notifikasi WA dilewati)
+                                  </div>
+                                )}
+                              </div>
+                            </label>
+                            <div className="shrink-0 text-right">
+                              <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-mono font-bold text-[10.5px]">
+                                {count} lead
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

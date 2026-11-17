@@ -33,7 +33,7 @@ import { useCRM } from "../context/CRMContext";
 import { ChatConversation, ChatMessage } from "../types";
 
 export const ChatCrmView: React.FC = () => {
-  const { currentUser, leads, addLead, projects, teamMembers, addFollowUp } = useCRM();
+  const { currentUser, leads, addLead, projects, teamMembers, activeTeamMembers, addFollowUp } = useCRM();
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
 
   // Quick 1-Tap Stepper for Chat CRM
@@ -522,10 +522,11 @@ export const ChatCrmView: React.FC = () => {
       });
 
       if (data.success) {
+        const assignedInfo = data.assignedSalesName ? ` -> Sales PIC: ${data.assignedSalesName}` : "";
         setSimResult({
           success: true,
           message: data.leadAction === "created_new" || data.leadAction === "created"
-            ? `Lead Baru otomatis tersimpan di database BEST CRM (${data.customerName || simName}) dan siap di-follow up!`
+            ? `Lead Baru otomatis tersimpan di database BEST CRM (${data.customerName || simName}${assignedInfo}) dan siap di-follow up!`
             : `Pesan WhatsApp berhasil dicatat ke riwayat interaksi Lead yang sudah terdaftar.`,
           leadAction: data.leadAction,
           leadId: data.leadId
@@ -552,8 +553,43 @@ export const ChatCrmView: React.FC = () => {
         targetLeadId = `lead-${Date.now()}`;
         const defaultProj = projects[0]?.name || "Arcadia Townhouse";
         const defaultUnit = (projects[0]?.typeUnits && projects[0].typeUnits[0]) || "Tipe 45 (Amaris)";
-        const activeSales = teamMembers.filter(m => (m.role === "Sales" || m.role === "CS") && !m.isDeleted && (m.status || "active") === "active" && !["user-1", "user-2", "user-3"].includes(m.id));
-        const chosenSales = activeSales.length > 0 ? activeSales[Math.floor(Math.random() * activeSales.length)] : null;
+
+        // Deterministic Cyclic Round-Robin using activeTeamMembers & settings/sales_rotator_config
+        const salesOnly = activeTeamMembers.filter(m => m.role === "Sales");
+        const basePool = salesOnly.length > 0 ? salesOnly : activeTeamMembers.filter(m => m.role === "CS");
+        const sortedPool = [...basePool].sort((a, b) => {
+          const ca = a.createdAt || "";
+          const cb = b.createdAt || "";
+          if (ca && cb && ca !== cb) return ca.localeCompare(cb);
+          return a.id.localeCompare(b.id);
+        });
+
+        let chosenSales = sortedPool[0] || null;
+        try {
+          const rotatorSnap = await getDoc(doc(db, "settings", "sales_rotator_config"));
+          const rotData = rotatorSnap.exists() ? rotatorSnap.data() : {};
+          const excluded = new Set(Array.isArray(rotData?.excludedMemberIds) ? rotData.excludedMemberIds : []);
+          const filtered = sortedPool.filter(m => !excluded.has(m.id));
+          const pool = filtered.length > 0 ? filtered : sortedPool;
+          if (pool.length > 0) {
+            if (rotData?.autoRotateEnabled === false) {
+              chosenSales = pool[0];
+            } else {
+              const lastId = rotData?.lastAssignedSalesId || "";
+              const lastIdx = lastId ? pool.findIndex(m => m.id === lastId) : -1;
+              const nextIdx = lastIdx >= 0 ? (lastIdx + 1) % pool.length : 0;
+              chosenSales = pool[nextIdx];
+            }
+            await setDoc(doc(db, "settings", "sales_rotator_config"), {
+              lastAssignedSalesId: chosenSales.id,
+              lastAssignedSalesName: chosenSales.name,
+              lastAssignedAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString()
+            }, { merge: true });
+          }
+        } catch {
+          // Safe fallback to first active sales
+        }
 
         await addLead({
           nama: simName.trim() || `Prospek WA (${cleanPhone.slice(-4)})`,

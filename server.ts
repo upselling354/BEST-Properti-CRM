@@ -601,7 +601,47 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       campaign,
       adset,
       ad,
-      isSimulation: isSimulated
+      isSimulation: isSimulated,
+      onNewLeadAssigned: async ({ lead, salesMember, notifySalesViaWhatsApp }) => {
+        if (!notifySalesViaWhatsApp || !salesMember?.phone) return;
+        const targetSalesPhone = normalizePhone(salesMember.phone);
+        if (!targetSalesPhone) return;
+
+        // Hydrate Fonnte token lazily if serverless cold start hasn't completed initFonnteConfig
+        if (!WhatsAppProvider.getFonnteToken()) {
+          try {
+            const fonnteDoc = await getDoc(doc(db, "settings", "fonnte_config"));
+            const tok = fonnteDoc.exists() ? fonnteDoc.data()?.token : "";
+            if (typeof tok === "string" && tok.trim()) {
+              WhatsAppProvider.setFonnteToken(tok.trim());
+            }
+          } catch {}
+        }
+
+        const waLink = `https://wa.me/${lead.nomorWa}`;
+        const projInfo = lead.namaProyek
+          ? `\n• Proyek: *${lead.namaProyek}*${lead.typeMinat ? ` (${lead.typeMinat})` : ""}`
+          : "";
+        const snippet = text.length > 180 ? `${text.slice(0, 180)}...` : text;
+        const alertText =
+          `🔔 *LEAD BARU MASUK (BEST CRM)*\n\n` +
+          `Halo *${salesMember.name}*, Anda mendapat giliran prospek baru:\n` +
+          `• Nama: *${lead.nama}*\n` +
+          `• No. WA: +${lead.nomorWa}\n` +
+          `• Sumber: ${lead.sumberLeads}${projInfo}\n` +
+          `• Pesan: "${snippet}"\n\n` +
+          `👉 Segera follow-up sekarang:\n${waLink}`;
+
+        const sendRes = await WhatsAppProvider.sendMessage({
+          phone: targetSalesPhone,
+          text: alertText
+        });
+        if (!sendRes.success) {
+          console.warn(`[Webhook] Notifikasi WA ke Sales ${salesMember.name} (${targetSalesPhone}) gagal:`, sendRes.error);
+        } else {
+          console.log(`[Webhook] Notifikasi WA lead baru terkirim ke Sales ${salesMember.name} (${targetSalesPhone})`);
+        }
+      }
     });
 
     if (result.duplicate) {
@@ -647,7 +687,9 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       conversationId: result.conversationId,
       messageId: result.messageId,
       customerName: result.leadName,
-      phone: result.phone
+      phone: result.phone,
+      assignedSalesId: result.assignedSalesId,
+      assignedSalesName: result.assignedSalesName
     });
   } catch (err: any) {
     if (isQuotaExceededError(err)) {
@@ -797,6 +839,50 @@ app.post("/api/chat/fonnte-config", async (req, res) => {
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// GET endpoint to retrieve Sales Round-Robin Rotator configuration and live distribution counts
+app.get("/api/chat/rotator-config", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    if (req.query.refresh === "true") {
+      LeadService.invalidateCache();
+    }
+    const [config, activeMembers] = await Promise.all([
+      LeadService.getRotatorConfig(db),
+      LeadService.getActiveTeamMembers(db)
+    ]);
+    const activeSales = activeMembers.filter((m) => m.role === "Sales" || m.role === "CS");
+    const eligibleSales = LeadService.filterEligibleSales(activeMembers, config);
+    res.json({
+      success: true,
+      config,
+      activeSales,
+      eligibleSalesIds: eligibleSales.map((m) => m.id),
+      counts: config.assignmentCounts || {}
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || "Gagal memuat konfigurasi rotator sales." });
+  }
+});
+
+// POST endpoint to save Sales Round-Robin Rotator configuration or reset counts
+app.post("/api/chat/rotator-config", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const body = req.body || {};
+    const config = await LeadService.saveRotatorConfig(db, {
+      autoRotateEnabled: body.autoRotateEnabled,
+      notifySalesViaWhatsApp: body.notifySalesViaWhatsApp,
+      excludedMemberIds: Array.isArray(body.excludedMemberIds) ? body.excludedMemberIds : undefined,
+      includeRoles: Array.isArray(body.includeRoles) ? body.includeRoles : undefined,
+      fallbackSalesId: typeof body.fallbackSalesId === "string" ? body.fallbackSalesId : undefined,
+      resetCounts: Boolean(body.resetCounts)
+    });
+    res.json({ success: true, config });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err?.message || "Gagal menyimpan konfigurasi rotator sales." });
   }
 });
 

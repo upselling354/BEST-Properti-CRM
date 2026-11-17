@@ -278,6 +278,25 @@
         "status": { "type": "string" }
       },
       "required": ["id", "name", "phone", "status"]
+    },
+    "SalesRotatorConfig": {
+      "title": "SalesRotatorConfig",
+      "description": "Persisted cyclic Round-Robin configuration, turn cursor, quotas, and WhatsApp notification preferences for inbound lead distribution",
+      "type": "object",
+      "properties": {
+        "autoRotateEnabled": { "type": "boolean" },
+        "includeRoles": { "type": "array" },
+        "excludedMemberIds": { "type": "array" },
+        "notifySalesViaWhatsApp": { "type": "boolean" },
+        "fallbackSalesId": { "type": "string" },
+        "lastAssignedSalesId": { "type": "string" },
+        "lastAssignedSalesName": { "type": "string" },
+        "lastAssignedAt": { "type": "string" },
+        "assignmentCounts": { "type": "object" },
+        "totalRotated": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["autoRotateEnabled"]
     }
   },
   "firestore": {
@@ -336,6 +355,10 @@
     "chat_devices/{deviceId}": {
       "schema": "ChatDevice",
       "description": "Chat devices collection"
+    },
+    "settings/sales_rotator_config": {
+      "schema": "SalesRotatorConfig",
+      "description": "Persisted Round-Robin sales distribution configuration and cursor state"
     }
   }
 }
