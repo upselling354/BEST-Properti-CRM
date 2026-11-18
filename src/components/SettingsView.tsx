@@ -54,7 +54,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { ShieldCheck, Zap } from "lucide-react";
 import { AiProviderSettings } from "./Settings/AiProviderSettings";
 import { db } from "../firebase";
-import { doc, getDoc, setDoc, deleteDoc } from "firebase/firestore";
+import { doc, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 
 export const SettingsView: React.FC = () => {
   const { 
@@ -166,6 +166,32 @@ export const SettingsView: React.FC = () => {
     fetchFonnteConfig().finally(() => {
       runFullDiagnosticAudit();
     });
+
+    // Real-time listener for sales_rotator_config so lastSalesNotify & counts update instantly
+    const unsubRotator = onSnapshot(
+      doc(db, "settings", "sales_rotator_config"),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as any;
+        if (typeof data.autoRotateEnabled === "boolean") setAutoRotateSales(data.autoRotateEnabled);
+        if (typeof data.notifySalesViaWhatsApp === "boolean") setNotifySalesViaWa(data.notifySalesViaWhatsApp);
+        if (Array.isArray(data.excludedMemberIds)) setExcludedRotatorSalesIds(data.excludedMemberIds);
+        if (data.assignmentCounts && typeof data.assignmentCounts === "object") setRotatorCounts(data.assignmentCounts);
+        if (typeof data.lastAssignedSalesId === "string") setLastRotatedSalesId(data.lastAssignedSalesId);
+        if (typeof data.lastAssignedSalesName === "string") setLastRotatedSalesName(data.lastAssignedSalesName);
+        if (data.totalRotated !== undefined) setTotalRotatedCount(Number(data.totalRotated || 0));
+        if (data.lastSalesNotify && typeof data.lastSalesNotify === "object") {
+          setLastSalesNotify(data.lastSalesNotify);
+        }
+      },
+      (err) => {
+        console.warn("Firestore rotator snapshot warning:", err);
+      }
+    );
+
+    return () => {
+      unsubRotator();
+    };
   }, []);
 
   // Fonnte WhatsApp Gateway Integration State
@@ -719,8 +745,43 @@ export const SettingsView: React.FC = () => {
     error?: string | null;
   } | null>(null);
   const [savingRotatorConfig, setSavingRotatorConfig] = useState(false);
+  const [testingSalesNotify, setTestingSalesNotify] = useState(false);
   const [rotatorSaveFeedback, setRotatorSaveFeedback] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  const handleTestSalesNotify = async () => {
+    setTestingSalesNotify(true);
+    setRotatorSaveFeedback(null);
+    try {
+      const targetId = nextTurnSalesId || eligibleRotatorPool[0]?.id || "";
+      const res = await safeFetchJson("/api/chat/test-sales-notify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ salesId: targetId })
+      });
+      if (res.ok && res.data) {
+        setLastSalesNotify({
+          success: Boolean(res.data.success),
+          salesName: res.data.salesName || "Sales PIC",
+          targetPhone: res.data.targetPhone || "",
+          leadName: "[Uji Tes Notifikasi PIC]",
+          timestamp: res.data.timestamp || new Date().toISOString(),
+          error: res.data.error || null
+        });
+        if (res.data.success) {
+          setRotatorSaveFeedback(`Tes notifikasi WA berhasil dikirim ke ${res.data.salesName} (+${res.data.targetPhone})!`);
+        } else {
+          setRotatorSaveFeedback(`Gagal kirim tes WA: ${res.data.error || "Periksa koneksi/token Fonnte."}`);
+        }
+      } else {
+        setRotatorSaveFeedback(res.error || "Gagal menghubungi endpoint tes notifikasi WA.");
+      }
+    } catch (err: any) {
+      setRotatorSaveFeedback(`Gagal menjalankan tes notifikasi: ${err?.message || err}`);
+    } finally {
+      setTestingSalesNotify(false);
+    }
+  };
 
   const fetchRotatorConfig = async () => {
     try {
@@ -2077,6 +2138,16 @@ export const SettingsView: React.FC = () => {
                     <label htmlFor="notify-sales-wa" className="font-semibold text-slate-700 dark:text-slate-300 cursor-pointer text-[11px]">
                       Kirim Notifikasi WA Otomatis ke Sales PIC saat Lead Baru Masuk (via Fonnte)
                     </label>
+                    <button
+                      type="button"
+                      disabled={testingSalesNotify || eligibleRotatorPool.length === 0}
+                      onClick={handleTestSalesNotify}
+                      className="px-2 py-0.5 rounded-md border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-[10px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      title="Kirim pesan WA percobaan sekarang ke Sales PIC urutan berikutnya untuk memastikan notifikasi bekerja"
+                    >
+                      <Zap className={`w-3 h-3 ${testingSalesNotify ? "animate-pulse" : ""}`} />
+                      <span>{testingSalesNotify ? "Mengirim Tes..." : "Tes Kirim Notif WA"}</span>
+                    </button>
                     {notifySalesViaWa && fonnteStatus !== "CONNECTED" && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                         Pastikan Device Fonnte berstatus CONNECTED agar pesan terkirim

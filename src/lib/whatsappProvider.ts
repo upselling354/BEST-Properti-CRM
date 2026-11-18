@@ -146,6 +146,10 @@ export class FonnteWhatsAppProvider {
     this.customToken = token ? token.trim() : null;
   }
 
+  static hasCustomToken(): boolean {
+    return Boolean(this.customToken && this.customToken.trim() !== "");
+  }
+
   static getCustomToken(): string | null {
     return this.customToken || (typeof process !== "undefined" && process.env?.FONNTE_TOKEN) || null;
   }
@@ -448,6 +452,10 @@ export class WhatsAppProvider {
 
   static setFonnteToken(token: string | null) {
     FonnteWhatsAppProvider.setCustomToken(token);
+  }
+
+  static hasCustomFonnteToken(): boolean {
+    return FonnteWhatsAppProvider.hasCustomToken();
   }
 
   static getFonnteToken(): string | null {

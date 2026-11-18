@@ -336,12 +336,15 @@ app.get("/api/health", (req, res) => {
 // In-memory set of recent message IDs to prevent duplicates even if Firestore quota is exceeded
 const processedMessageIds = new Set<string>();
 
-let fonnteConfigHydrated = false;
+let lastFonnteHydrateAt = 0;
 let fonnteHydrationPromise: Promise<void> | null = null;
 
-async function ensureFonnteTokenLoaded(): Promise<void> {
-  if (WhatsAppProvider.getFonnteToken() || fonnteConfigHydrated) return;
-  if (fonnteHydrationPromise) {
+async function ensureFonnteTokenLoaded(forceReload: boolean = false): Promise<void> {
+  const hasFirestoreToken = WhatsAppProvider.hasCustomFonnteToken();
+  const recentlyHydrated = Date.now() - lastFonnteHydrateAt < 60_000;
+  if (!forceReload && hasFirestoreToken && recentlyHydrated) return;
+
+  if (fonnteHydrationPromise && !forceReload) {
     await fonnteHydrationPromise;
     return;
   }
@@ -352,17 +355,29 @@ async function ensureFonnteTokenLoaded(): Promise<void> {
         const data = fonnteDoc.data();
         if (data?.token && typeof data.token === "string" && data.token.trim() !== "") {
           WhatsAppProvider.setFonnteToken(data.token.trim());
-          console.log("[FONNTE] Loaded saved Fonnte API Token from Firestore.");
+          console.log("[FONNTE] Loaded authoritative Fonnte API Token from Firestore.");
         }
       }
+      lastFonnteHydrateAt = Date.now();
     } catch (e: any) {
       console.warn("[FONNTE] Load fonnte_config notice:", e?.message || e);
     } finally {
-      fonnteConfigHydrated = true;
       fonnteHydrationPromise = null;
     }
   })();
   await fonnteHydrationPromise;
+}
+
+async function sendMessageWithTokenRetry(options: { phone: string; text: string; deviceId?: string }) {
+  await ensureFonnteTokenLoaded(false);
+  let res = await WhatsAppProvider.sendMessage(options);
+  const errLower = (res.error || "").toLowerCase();
+  if (!res.success && (errLower.includes("token") || errLower.includes("auth") || errLower.includes("belum dikonfigurasi"))) {
+    console.warn(`[FONNTE] Token rejection detected ("${res.error}"), force-reloading token from Firestore and retrying...`);
+    await ensureFonnteTokenLoaded(true);
+    res = await WhatsAppProvider.sendMessage(options);
+  }
+  return res;
 }
 
 // Auto-load Fonnte token on boot only in long-running server mode (serverless loads lazily on demand)
@@ -645,9 +660,6 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
         const targetSalesPhone = normalizePhone(salesMember.phone);
         if (!targetSalesPhone) return;
 
-        // Ensure Fonnte token is loaded cleanly in serverless cold starts
-        await ensureFonnteTokenLoaded();
-
         const waLink = `wa.me/${lead.nomorWa}`;
         const projInfo = lead.namaProyek
           ? `\n• Proyek: *${lead.namaProyek}*${lead.typeMinat ? ` (${lead.typeMinat})` : ""}`
@@ -662,7 +674,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
           `• Pesan: "${snippet}"\n\n` +
           `👉 Segera follow-up sekarang:\n${waLink}`;
 
-        const sendRes = await WhatsAppProvider.sendMessage({
+        const sendRes = await sendMessageWithTokenRetry({
           phone: targetSalesPhone,
           text: alertText
         });
@@ -770,14 +782,13 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
 // POST/ALL endpoint for sending outbound chat messages from BEST CRM
 app.all("/api/chat/send", async (req, res) => {
   try {
-    await ensureFonnteTokenLoaded();
     const { conversationId, phone, text, deviceId, senderName } = req.body || {};
     if (!phone || !text) {
       return res.status(400).json({ error: "Nomor WhatsApp dan teks pesan wajib diisi." });
     }
 
-    // Send outbound via WhatsAppProvider
-    const result = await WhatsAppProvider.sendMessage({ phone, text, deviceId });
+    // Send outbound via WhatsAppProvider with automatic Firestore token reload & retry
+    const result = await sendMessageWithTokenRetry({ phone, text, deviceId });
 
     const nowIso = new Date().toISOString();
     const cleanPhone = phone.replace(/\D/g, "");
@@ -930,6 +941,78 @@ app.post("/api/chat/rotator-config", async (req, res) => {
     res.json({ success: true, config });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err?.message || "Gagal menyimpan konfigurasi rotator sales." });
+  }
+});
+
+// POST endpoint to test sending a live WhatsApp lead notification to the target/next Sales PIC
+app.post("/api/chat/test-sales-notify", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const { salesId } = req.body || {};
+    const [config, activeMembers] = await Promise.all([
+      LeadService.getRotatorConfig(db),
+      LeadService.getActiveTeamMembers(db)
+    ]);
+    const eligible = LeadService.filterEligibleSales(activeMembers, config);
+    const targetMember =
+      (salesId ? activeMembers.find((m) => m.id === salesId) : null) ||
+      eligible[0] ||
+      activeMembers[0];
+
+    if (!targetMember || !targetMember.phone) {
+      return res.status(400).json({
+        success: false,
+        error: "Tidak ada Sales PIC dengan nomor WhatsApp yang valid di antrean."
+      });
+    }
+
+    const targetSalesPhone = normalizePhone(targetMember.phone);
+    if (!targetSalesPhone) {
+      return res.status(400).json({
+        success: false,
+        error: `Nomor WhatsApp milik ${targetMember.name} tidak valid: ${targetMember.phone}`
+      });
+    }
+
+    const testText =
+      `✅ *TES NOTIFIKASI LEAD BARU (BEST CRM)*\n\n` +
+      `Halo *${targetMember.name}*, ini adalah pesan uji koneksi notifikasi otomatis untuk Sales PIC.\n` +
+      `• Nomor Tujuan: +${targetSalesPhone}\n` +
+      `• Waktu Server: ${new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })} WIB\n\n` +
+      `Jika pesan ini masuk, notifikasi WA otomatis lead baru via Fonnte sudah berjalan normal 100%!`;
+
+    const sendRes = await sendMessageWithTokenRetry({
+      phone: targetSalesPhone,
+      text: testText
+    });
+
+    const notifyLog = {
+      success: Boolean(sendRes.success),
+      salesName: targetMember.name,
+      targetPhone: targetSalesPhone,
+      leadName: "[Uji Tes Notifikasi PIC]",
+      timestamp: new Date().toISOString(),
+      error: sendRes.success ? null : (sendRes.error || "Gagal mengirim WA notifikasi ke Sales PIC"),
+      providerMessageId: sendRes.providerMessageId
+    };
+
+    try {
+      await setDoc(doc(db, "settings", "sales_rotator_config"), { lastSalesNotify: notifyLog }, { merge: true });
+    } catch {}
+
+    return res.json({
+      success: notifyLog.success,
+      salesName: targetMember.name,
+      targetPhone: targetSalesPhone,
+      error: notifyLog.error,
+      providerMessageId: notifyLog.providerMessageId,
+      timestamp: notifyLog.timestamp
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal menjalankan tes notifikasi WA Sales PIC."
+    });
   }
 });
 
