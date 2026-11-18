@@ -211,13 +211,46 @@ export const ChatCrmView: React.FC = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  const normalizeChatIso = (raw: any): string => {
+    if (raw === null || raw === undefined || raw === "") return "";
+    if (typeof raw?.toDate === "function") {
+      try {
+        return raw.toDate().toISOString();
+      } catch {
+        return "";
+      }
+    }
+    if (typeof raw?.seconds === "number" && Number.isFinite(raw.seconds)) {
+      return new Date(raw.seconds * 1000).toISOString();
+    }
+    if (raw instanceof Date) {
+      return isNaN(raw.getTime()) ? "" : raw.toISOString();
+    }
+    if (typeof raw === "number" && Number.isFinite(raw)) {
+      const ms = raw < 1_000_000_000_000 ? raw * 1000 : raw;
+      const d = new Date(ms);
+      return isNaN(d.getTime()) ? "" : d.toISOString();
+    }
+    const str = String(raw).trim();
+    if (/^\d{9,15}$/.test(str)) {
+      const num = Number(str);
+      const ms = num < 1_000_000_000_000 ? num * 1000 : num;
+      const d = new Date(ms);
+      return isNaN(d.getTime()) ? "" : d.toISOString();
+    }
+    return str;
+  };
+
   // Realtime listener for device connection status
   useEffect(() => {
+    fetchDeviceStatus();
     const devDocRef = doc(db, "chat_devices", "device-1");
     const unsubscribe = onSnapshot(devDocRef, (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data();
         setDeviceStatus(data.status || "CONNECTED");
+        if (data.phone) setDevicePhone(data.phone);
+        if (data.name) setDeviceName(data.name);
       } else {
         fetchDeviceStatus();
       }
@@ -264,13 +297,29 @@ export const ChatCrmView: React.FC = () => {
   // 1. Realtime listener for Chat Conversations
   useEffect(() => {
     const convRef = collection(db, "chat_conversations");
-    const q = query(convRef, orderBy("updatedAt", "desc"), limit(50));
+    const q = query(convRef, orderBy("updatedAt", "desc"), limit(150));
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const convList: ChatConversation[] = [];
       snapshot.forEach((docSnap) => {
-        convList.push({ id: docSnap.id, ...docSnap.data() } as ChatConversation);
+        const raw = docSnap.data() as any;
+        const normalizedUpdatedAt = normalizeChatIso(raw.updatedAt) || normalizeChatIso(raw.lastMessageAt) || normalizeChatIso(raw.createdAt);
+        const normalizedLastAt = normalizeChatIso(raw.lastMessageAt) || normalizedUpdatedAt;
+        const normalizedCreatedAt = normalizeChatIso(raw.createdAt) || normalizedUpdatedAt;
+        convList.push({
+          id: docSnap.id,
+          ...raw,
+          createdAt: normalizedCreatedAt,
+          updatedAt: normalizedUpdatedAt,
+          lastMessageAt: normalizedLastAt,
+        } as ChatConversation);
       });
+
+      convList.sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.lastMessageAt || 0).getTime() -
+          new Date(a.updatedAt || a.lastMessageAt || 0).getTime()
+      );
 
       setConversations(convList);
 
@@ -368,8 +417,14 @@ export const ChatCrmView: React.FC = () => {
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const msgList: ChatMessage[] = [];
       snapshot.forEach((docSnap) => {
-        msgList.push({ id: docSnap.id, ...docSnap.data() } as ChatMessage);
+        const raw = docSnap.data() as any;
+        msgList.push({
+          id: docSnap.id,
+          ...raw,
+          createdAt: normalizeChatIso(raw.createdAt) || new Date().toISOString(),
+        } as ChatMessage);
       });
+      msgList.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
       setMessages(msgList);
     }, (err) => {
       console.warn("Firestore messages snapshot warning:", err);
@@ -736,9 +791,11 @@ export const ChatCrmView: React.FC = () => {
     : null;
 
   // Format time display
-  const formatTime = (isoString?: string) => {
-    if (!isoString) return "";
-    const date = new Date(isoString);
+  const formatTime = (isoString?: any) => {
+    const normalized = normalizeChatIso(isoString);
+    if (!normalized) return "";
+    const date = new Date(normalized);
+    if (isNaN(date.getTime())) return "";
     const now = new Date();
     const isToday = date.toDateString() === now.toDateString();
     

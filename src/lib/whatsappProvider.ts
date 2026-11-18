@@ -27,6 +27,39 @@ export interface DeviceInfoResult {
   provider: "fonnte" | "meta" | "simulation";
 }
 
+export function normalizeTimestampToIso(raw: any): string {
+  if (raw === null || raw === undefined || raw === "") {
+    return new Date().toISOString();
+  }
+  if (typeof raw?.toDate === "function") {
+    try {
+      return raw.toDate().toISOString();
+    } catch {
+      return new Date().toISOString();
+    }
+  }
+  if (typeof raw?.seconds === "number" && Number.isFinite(raw.seconds)) {
+    return new Date(raw.seconds * 1000).toISOString();
+  }
+  if (raw instanceof Date) {
+    return isNaN(raw.getTime()) ? new Date().toISOString() : raw.toISOString();
+  }
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const ms = raw < 1_000_000_000_000 ? raw * 1000 : raw;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+  }
+  const str = String(raw).trim();
+  if (/^\d{9,15}$/.test(str)) {
+    const num = Number(str);
+    const ms = num < 1_000_000_000_000 ? num * 1000 : num;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+  }
+  const parsed = new Date(str);
+  return isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+}
+
 /**
  * Fonnte WhatsApp Provider Adapter
  */
@@ -85,7 +118,7 @@ export class FonnteWhatsAppProvider {
       providerMessageId = `fonnte-${phone}-${textSnippet}-${timestampWindow}`;
     }
 
-    const timestamp = payload.timestamp || payload.date || payload.time || new Date().toISOString();
+    const timestamp = normalizeTimestampToIso(payload.timestamp || payload.date || payload.time);
 
     const source = payload.source || payload.sumber || payload.sumberLeads || payload.utm_source;
     const campaign = payload.campaign || payload.utm_campaign || payload.campaign_name;

@@ -616,7 +616,7 @@ const octoberSeedLeads: Lead[] = octoberSeedLeadsRaw.map((l) => ({
 })) as Lead[];
 
 const normalizeIsoDate = (val: any, leadId?: string): string => {
-  if (!val) {
+  if (val === null || val === undefined || val === "") {
     if (typeof leadId === "string" && leadId.startsWith("lead-178")) {
       const ts = Number(leadId.replace("lead-", ""));
       if (!isNaN(ts) && ts > 0) return new Date(ts).toISOString();
@@ -624,9 +624,16 @@ const normalizeIsoDate = (val: any, leadId?: string): string => {
     return "";
   }
   if (typeof val === "string") {
-    if (val.startsWith("T") && typeof leadId === "string" && leadId.startsWith("lead-178")) {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("T") && typeof leadId === "string" && leadId.startsWith("lead-178")) {
       const ts = Number(leadId.replace("lead-", ""));
       if (!isNaN(ts) && ts > 0) return new Date(ts).toISOString();
+    }
+    if (/^\d{9,15}$/.test(trimmed)) {
+      const num = Number(trimmed);
+      const ms = num < 1_000_000_000_000 ? num * 1000 : num;
+      const d = new Date(ms);
+      return isNaN(d.getTime()) ? "" : d.toISOString();
     }
     return val;
   }
@@ -644,7 +651,10 @@ const normalizeIsoDate = (val: any, leadId?: string): string => {
     return isNaN(val.getTime()) ? "" : val.toISOString();
   }
   if (typeof val === "number") {
-    return isNaN(val) ? "" : new Date(val).toISOString();
+    if (!Number.isFinite(val)) return "";
+    const ms = val < 1_000_000_000_000 ? val * 1000 : val;
+    const d = new Date(ms);
+    return isNaN(d.getTime()) ? "" : d.toISOString();
   }
   return String(val);
 };
@@ -663,6 +673,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               l.createdAt = normalizeIsoDate(l.createdAt, l.id);
               if (l.updatedAt) l.updatedAt = normalizeIsoDate(l.updatedAt, l.id);
               if (l.lastFollowUpDate) l.lastFollowUpDate = normalizeIsoDate(l.lastFollowUpDate, l.id);
+              if (Array.isArray(l.followUpHistory)) {
+                l.followUpHistory = l.followUpHistory.map((h: any) =>
+                  h && h.date ? { ...h, date: normalizeIsoDate(h.date, l.id) } : h
+                );
+              }
               seen.add(l.id);
               deduped.push(l);
             }
@@ -1184,6 +1199,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 createdAt: normalizedCreatedAt,
                 updatedAt: raw.updatedAt ? normalizeIsoDate(raw.updatedAt, raw.id) : normalizedCreatedAt,
                 ...(raw.lastFollowUpDate ? { lastFollowUpDate: normalizeIsoDate(raw.lastFollowUpDate, raw.id) } : {}),
+                ...(Array.isArray(raw.followUpHistory)
+                  ? {
+                      followUpHistory: raw.followUpHistory.map((h) =>
+                        h && h.date ? { ...h, date: normalizeIsoDate(h.date, raw.id) } : h
+                      )
+                    }
+                  : {}),
               };
               seen.add(l.id);
               loadedLeads.push(l);

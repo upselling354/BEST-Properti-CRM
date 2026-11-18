@@ -645,18 +645,10 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
         const targetSalesPhone = normalizePhone(salesMember.phone);
         if (!targetSalesPhone) return;
 
-        // Hydrate Fonnte token lazily if serverless cold start hasn't completed initFonnteConfig
-        if (!WhatsAppProvider.getFonnteToken()) {
-          try {
-            const fonnteDoc = await getDoc(doc(db, "settings", "fonnte_config"));
-            const tok = fonnteDoc.exists() ? fonnteDoc.data()?.token : "";
-            if (typeof tok === "string" && tok.trim()) {
-              WhatsAppProvider.setFonnteToken(tok.trim());
-            }
-          } catch {}
-        }
+        // Ensure Fonnte token is loaded cleanly in serverless cold starts
+        await ensureFonnteTokenLoaded();
 
-        const waLink = `https://wa.me/${lead.nomorWa}`;
+        const waLink = `wa.me/${lead.nomorWa}`;
         const projInfo = lead.namaProyek
           ? `\n• Proyek: *${lead.namaProyek}*${lead.typeMinat ? ` (${lead.typeMinat})` : ""}`
           : "";
@@ -674,6 +666,20 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
           phone: targetSalesPhone,
           text: alertText
         });
+        const notifyLog = {
+          success: Boolean(sendRes.success),
+          salesName: salesMember.name,
+          targetPhone: targetSalesPhone,
+          leadName: lead.nama,
+          timestamp: new Date().toISOString(),
+          error: sendRes.success ? null : (sendRes.error || "Gagal mengirim WA notifikasi ke Sales PIC"),
+          providerMessageId: sendRes.providerMessageId
+        };
+        try {
+          await setDoc(doc(db, "settings", "sales_rotator_config"), { lastSalesNotify: notifyLog }, { merge: true });
+        } catch (logErr) {
+          console.warn("[Webhook] Notice persisting lastSalesNotify:", logErr);
+        }
         if (!sendRes.success) {
           console.warn(`[Webhook] Notifikasi WA ke Sales ${salesMember.name} (${targetSalesPhone}) gagal:`, sendRes.error);
         } else {

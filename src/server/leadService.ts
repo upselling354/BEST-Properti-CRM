@@ -27,6 +27,16 @@ export const LEGACY_EXCLUDED_MEMBER_IDS = new Set([
   "member-1782960967208"
 ]);
 
+export interface SalesNotifyLog {
+  success: boolean;
+  salesName: string;
+  targetPhone: string;
+  leadName: string;
+  timestamp: string;
+  error?: string | null;
+  providerMessageId?: string;
+}
+
 export interface SalesRotatorConfig {
   autoRotateEnabled: boolean;
   includeRoles: string[];
@@ -39,6 +49,7 @@ export interface SalesRotatorConfig {
   assignmentCounts?: Record<string, number>;
   totalRotated?: number;
   updatedAt?: string;
+  lastSalesNotify?: SalesNotifyLog | null;
 }
 
 export const DEFAULT_ROTATOR_CONFIG: SalesRotatorConfig = {
@@ -274,7 +285,23 @@ export class LeadService {
     canonicalPhone: string,
     options: ProcessInboundLeadOptions
   ): Promise<ProcessInboundLeadResult> {
-    const nowIso = options.timestamp || new Date().toISOString();
+    const rawTs = options.timestamp as any;
+    let nowIso: string;
+    if (typeof rawTs === "number" && Number.isFinite(rawTs)) {
+      const ms = rawTs < 1_000_000_000_000 ? rawTs * 1000 : rawTs;
+      const d = new Date(ms);
+      nowIso = isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+    } else if (typeof rawTs === "string" && /^\d{9,15}$/.test(rawTs.trim())) {
+      const num = Number(rawTs.trim());
+      const ms = num < 1_000_000_000_000 ? num * 1000 : num;
+      const d = new Date(ms);
+      nowIso = isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+    } else if (rawTs) {
+      const d = new Date(rawTs);
+      nowIso = isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+    } else {
+      nowIso = new Date().toISOString();
+    }
     const text = options.text || "";
     const provider = options.provider || "fonnte";
     const providerMessageId = options.providerMessageId || `${provider}-${Date.now()}`;
