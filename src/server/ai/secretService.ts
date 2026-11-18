@@ -1,4 +1,3 @@
-import { SecretManagerServiceClient } from "@google-cloud/secret-manager";
 import { AIProviderId } from "./types";
 
 const projectId = process.env.GOOGLE_CLOUD_PROJECT || process.env.GCP_PROJECT || "citric-zepplin-8tj8l";
@@ -15,18 +14,42 @@ interface CacheEntry {
   expiresAt: number;
 }
 
+function isVercelOrAwsLambda(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+    process.env.NOW_REGION ||
+    process.env.VERCEL_ENV ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.LAMBDA_TASK_ROOT
+  );
+}
+
 class AISecretService {
-  private client: SecretManagerServiceClient | null = null;
+  private client: any = null;
+  private clientInitAttempted = false;
   private cache = new Map<AIProviderId, CacheEntry>();
   private readonly CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
-  constructor() {
+  private async getClient(): Promise<any | null> {
+    if (isVercelOrAwsLambda()) {
+      return null;
+    }
+    if (this.clientInitAttempted) {
+      return this.client;
+    }
+    this.clientInitAttempted = true;
     try {
-      this.client = new SecretManagerServiceClient();
+      const smModuleName = "@google-cloud/secret-manager";
+      const mod: any = await import(/* @vite-ignore */ smModuleName);
+      const SecretManagerServiceClient = mod?.SecretManagerServiceClient || mod?.default?.SecretManagerServiceClient;
+      if (SecretManagerServiceClient) {
+        this.client = new SecretManagerServiceClient();
+      }
     } catch (err: any) {
       console.warn("[AISecretService] Secret Manager client not initialized:", err?.message || err);
       this.client = null;
     }
+    return this.client;
   }
 
   /**
@@ -69,12 +92,13 @@ class AISecretService {
       return sanitized;
     }
 
-    // 3. Fallback to Google Cloud Secret Manager if client is available
+    // 3. Fallback to Google Cloud Secret Manager if client is available (non-Vercel GCP only)
     const secretName = SECRET_NAME_MAP[provider];
-    if (this.client && projectId) {
+    const client = await this.getClient();
+    if (client && projectId) {
       try {
         const name = `projects/${projectId}/secrets/${secretName}/versions/latest`;
-        const accessPromise = this.client.accessSecretVersion({ name });
+        const accessPromise = client.accessSecretVersion({ name });
         // Enforce a 2-second timeout to prevent hanging on unreachable metadata/gRPC servers
         const timeoutPromise = new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error("SecretManager timeout")), 2000)
@@ -151,17 +175,18 @@ class AISecretService {
       expiresAt: Date.now() + this.CACHE_TTL_MS,
     });
 
-    // 3. Attempt persisting to Secret Manager
+    // 3. Attempt persisting to Secret Manager (GCP only)
     const secretId = SECRET_NAME_MAP[provider];
     let persistent = false;
+    const client = await this.getClient();
 
-    if (this.client && projectId) {
+    if (client && projectId) {
       const parent = `projects/${projectId}`;
       const secretPath = `${parent}/secrets/${secretId}`;
 
       try {
         // Add new secret version to existing secret
-        await this.client.addSecretVersion({
+        await client.addSecretVersion({
           parent: secretPath,
           payload: {
             data: Buffer.from(sanitized, "utf8"),
@@ -173,7 +198,7 @@ class AISecretService {
         // If secret does not exist (404 / NOT_FOUND), try creating it first
         if (addErr?.code === 5 || addErr?.message?.includes("NOT_FOUND")) {
           try {
-            await this.client.createSecret({
+            await client.createSecret({
               parent,
               secretId,
               secret: {
@@ -182,7 +207,7 @@ class AISecretService {
                 },
               },
             });
-            await this.client.addSecretVersion({
+            await client.addSecretVersion({
               parent: secretPath,
               payload: {
                 data: Buffer.from(sanitized, "utf8"),

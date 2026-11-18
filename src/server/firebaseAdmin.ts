@@ -1,40 +1,50 @@
-import { initializeApp, getApps, App } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
-import { getFirestore, Firestore } from "firebase-admin/firestore";
 import { getFirestoreDocREST } from "./firestoreRestClient";
 
 const projectId = process.env.GOOGLE_CLOUD_PROJECT || process.env.GCP_PROJECT || "citric-zepplin-8tj8l";
 const databaseId = "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647";
 
-let adminApp: App | undefined;
+let adminApp: any;
 
-// Initialize Firebase Admin if not already initialized
-if (!getApps().length) {
+async function ensureAdminApp(): Promise<any | undefined> {
+  if (adminApp) return adminApp;
   try {
-    adminApp = initializeApp({
-      projectId,
-    });
-    console.log(`[FirebaseAdmin] Initialized for project: ${projectId}`);
-  } catch (err: any) {
-    console.error("[FirebaseAdmin] Initialization error:", err?.message || err);
-  }
-} else {
-  adminApp = getApps()[0];
-}
-
-export function getAdminAuth() {
-  return getAuth(adminApp);
-}
-
-export function getAdminFirestore(): Firestore | null {
-  try {
-    return getFirestore(adminApp, databaseId);
-  } catch (err: any) {
-    try {
-      return getFirestore(adminApp);
-    } catch {
-      return null;
+    const appPkg = "firebase-admin/app";
+    const { initializeApp, getApps } = await import(/* @vite-ignore */ appPkg);
+    if (!getApps().length) {
+      adminApp = initializeApp({ projectId });
+      console.log(`[FirebaseAdmin] Initialized for project: ${projectId}`);
+    } else {
+      adminApp = getApps()[0];
     }
+  } catch (err: any) {
+    console.warn("[FirebaseAdmin] Lazy initialization skipped/unavailable:", err?.message || err);
+  }
+  return adminApp;
+}
+
+export async function getAdminAuth() {
+  const app = await ensureAdminApp();
+  const authPkg = "firebase-admin/auth";
+  const { getAuth } = await import(/* @vite-ignore */ authPkg);
+  return getAuth(app);
+}
+
+export async function getAdminFirestore(): Promise<any | null> {
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.LAMBDA_TASK_ROOT) {
+    return null;
+  }
+  try {
+    const app = await ensureAdminApp();
+    if (!app) return null;
+    const fsPkg = "firebase-admin/firestore";
+    const { getFirestore } = await import(/* @vite-ignore */ fsPkg);
+    try {
+      return getFirestore(app, databaseId);
+    } catch {
+      return getFirestore(app);
+    }
+  } catch {
+    return null;
   }
 }
 
@@ -74,7 +84,7 @@ export async function verifyFirebaseTokenAndRole(
 
   try {
     // 1. Cryptographically verify the Firebase ID Token
-    const auth = getAdminAuth();
+    const auth = await getAdminAuth();
     const decodedToken = await auth.verifyIdToken(idToken);
     const uid = decodedToken.uid;
     const email = decodedToken.email;
@@ -99,7 +109,7 @@ export async function verifyFirebaseTokenAndRole(
 
     // 2b. Fallback to Admin SDK if role not found yet
     if (!userRole) {
-      const db = getAdminFirestore();
+      const db = await getAdminFirestore();
       if (db) {
         try {
           const userDoc = await db.collection("users").doc(uid).get();

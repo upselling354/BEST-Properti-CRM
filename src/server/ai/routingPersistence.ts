@@ -51,7 +51,7 @@ export async function loadRoutingConfigFromFirestore(): Promise<AIProviderRoutin
     }
 
     // 2. Fallback to Admin Firestore SDK if available and not denied
-    const db = getAdminFirestore();
+    const db = await getAdminFirestore();
     if (db) {
       try {
         const docRef = db.collection("system_config").doc("ai_provider");
@@ -134,7 +134,7 @@ export async function saveRoutingConfigToFirestore(
     console.log(`[RoutingPersistence] Saved routing config to Firestore by ${updatedByUid}`);
   } catch (restErr: any) {
     // 2. Fallback to Admin Firestore SDK if available
-    const db = getAdminFirestore();
+    const db = await getAdminFirestore();
     if (db) {
       try {
         const docRef = db.collection("system_config").doc("ai_provider");

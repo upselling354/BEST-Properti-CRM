@@ -25,25 +25,35 @@ import { saveRoutingConfigToFirestore } from "./src/server/ai/routingPersistence
 
 dotenv.config();
 
-// Ensure Nginx allows public WhatsApp & Fonnte webhooks to bypass AI Studio auth bridge
-try {
-  const luaPath = "/etc/nginx/user_auth_verification.lua";
-  if (fs.existsSync(luaPath)) {
-    const luaContent = fs.readFileSync(luaPath, "utf8");
-    if (!luaContent.includes("/api/webhooks?")) {
-      const needle = 'if ngx.var.host == "localhost"';
-      if (luaContent.includes(needle)) {
-        const bypassCode = `-- Allow public webhooks and public health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\nif string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") then\n  return\nend\n`;
-        const updated = luaContent.replace(needle, bypassCode + needle);
-        fs.writeFileSync(luaPath, updated, "utf8");
-        import("child_process").then(({ execSync }) => {
-          try { execSync("nginx -s reload", { stdio: "ignore" }); } catch {}
-        }).catch(() => {});
+const isServerlessRuntime = Boolean(
+  process.env.VERCEL ||
+  process.env.NOW_REGION ||
+  process.env.VERCEL_ENV ||
+  process.env.AWS_LAMBDA_FUNCTION_NAME ||
+  process.env.LAMBDA_TASK_ROOT
+);
+
+// Ensure Nginx allows public WhatsApp & Fonnte webhooks to bypass AI Studio auth bridge (container runtime only)
+if (!isServerlessRuntime) {
+  try {
+    const luaPath = "/etc/nginx/user_auth_verification.lua";
+    if (fs.existsSync(luaPath)) {
+      const luaContent = fs.readFileSync(luaPath, "utf8");
+      if (!luaContent.includes("/api/webhooks?")) {
+        const needle = 'if ngx.var.host == "localhost"';
+        if (luaContent.includes(needle)) {
+          const bypassCode = `-- Allow public webhooks and public health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\nif string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") then\n  return\nend\n`;
+          const updated = luaContent.replace(needle, bypassCode + needle);
+          fs.writeFileSync(luaPath, updated, "utf8");
+          import("child_process").then(({ execSync }) => {
+            try { execSync("nginx -s reload", { stdio: "ignore" }); } catch {}
+          }).catch(() => {});
+        }
       }
     }
+  } catch (e) {
+    // non-fatal in local/non-root environments
   }
-} catch (e) {
-  // non-fatal in local/non-root environments
 }
 
 // Suppress verbose Firestore gRPC idle stream disconnection notifications in Node.js runtime
@@ -326,21 +336,39 @@ app.get("/api/health", (req, res) => {
 // In-memory set of recent message IDs to prevent duplicates even if Firestore quota is exceeded
 const processedMessageIds = new Set<string>();
 
-// Auto-load Fonnte token from Firestore on boot
-(async function initFonnteConfig() {
-  try {
-    const fonnteDoc = await getDoc(doc(db, "settings", "fonnte_config"));
-    if (fonnteDoc.exists()) {
-      const data = fonnteDoc.data();
-      if (data?.token && typeof data.token === "string" && data.token.trim() !== "") {
-        WhatsAppProvider.setFonnteToken(data.token.trim());
-        console.log("[FONNTE] Loaded saved Fonnte API Token from Firestore.");
-      }
-    }
-  } catch (e: any) {
-    console.warn("[FONNTE] Initial load fonnte_config notice:", e?.message || e);
+let fonnteConfigHydrated = false;
+let fonnteHydrationPromise: Promise<void> | null = null;
+
+async function ensureFonnteTokenLoaded(): Promise<void> {
+  if (WhatsAppProvider.getFonnteToken() || fonnteConfigHydrated) return;
+  if (fonnteHydrationPromise) {
+    await fonnteHydrationPromise;
+    return;
   }
-})();
+  fonnteHydrationPromise = (async () => {
+    try {
+      const fonnteDoc = await getDoc(doc(db, "settings", "fonnte_config"));
+      if (fonnteDoc.exists()) {
+        const data = fonnteDoc.data();
+        if (data?.token && typeof data.token === "string" && data.token.trim() !== "") {
+          WhatsAppProvider.setFonnteToken(data.token.trim());
+          console.log("[FONNTE] Loaded saved Fonnte API Token from Firestore.");
+        }
+      }
+    } catch (e: any) {
+      console.warn("[FONNTE] Load fonnte_config notice:", e?.message || e);
+    } finally {
+      fonnteConfigHydrated = true;
+      fonnteHydrationPromise = null;
+    }
+  })();
+  await fonnteHydrationPromise;
+}
+
+// Auto-load Fonnte token on boot only in long-running server mode (serverless loads lazily on demand)
+if (!isServerlessRuntime) {
+  ensureFonnteTokenLoaded();
+}
 
 export const recentWhatsAppMessages: Array<{
   id: string;
@@ -726,6 +754,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
 // POST/ALL endpoint for sending outbound chat messages from BEST CRM
 app.all("/api/chat/send", async (req, res) => {
   try {
+    await ensureFonnteTokenLoaded();
     const { conversationId, phone, text, deviceId, senderName } = req.body || {};
     if (!phone || !text) {
       return res.status(400).json({ error: "Nomor WhatsApp dan teks pesan wajib diisi." });
@@ -771,6 +800,7 @@ app.all("/api/chat/send", async (req, res) => {
 app.all("/api/chat/device-status", async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   try {
+    await ensureFonnteTokenLoaded();
     const deviceId = ((req.query.deviceId || req.body?.deviceId) as string) || "device-1";
     const info = await WhatsAppProvider.getDeviceInfo(deviceId);
 
@@ -791,6 +821,7 @@ app.all("/api/chat/device-status", async (req, res) => {
 app.get("/api/chat/fonnte-config", async (req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   try {
+    await ensureFonnteTokenLoaded();
     const token = WhatsAppProvider.getFonnteToken() || "";
     const isConfigured = !!token && token.trim() !== "";
     const masked = isConfigured ? (token.length > 8 ? `${token.slice(0, 4)}••••••••${token.slice(-4)}` : "••••••••") : "";
@@ -897,6 +928,7 @@ app.all("/api/chat/test-connection", async (req, res) => {
   }
 
   try {
+    await ensureFonnteTokenLoaded();
     const customToken = (req.body?.token || req.query?.token) as string | undefined;
     const info = await WhatsAppProvider.getDeviceInfo("device-1", customToken);
 

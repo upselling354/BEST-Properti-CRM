@@ -1,14 +1,15 @@
 {
   "version": 2,
   "functions": {
-    "api/index.js": {
+    "api/index.cjs": {
       "maxDuration": 30,
-      "memory": 1024
+      "memory": 1024,
+      "includeFiles": "firebase-applet-config.json"
     }
   },
   "rewrites": [
-    { "source": "/api", "destination": "/api" },
-    { "source": "/api/(.*)", "destination": "/api?__path=$1" },
+    { "source": "/api", "destination": "/api/index.cjs" },
+    { "source": "/api/(.*)", "destination": "/api/index.cjs?__path=$1" },
     { "source": "/((?!api(?:/|$)).*)", "destination": "/index.html" }
   ]
 }

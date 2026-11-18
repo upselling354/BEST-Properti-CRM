@@ -46,6 +46,10 @@ export default function handler(req: any, res: any): Promise<void> {
         }
       }
 
+      if (targetUrl === "/api/index.cjs" || targetUrl === "/api/index") {
+        targetUrl = "/api";
+      }
+
       req.url = targetUrl;
 
       // Ensure the serverless lambda does not terminate before Express finishes the response
