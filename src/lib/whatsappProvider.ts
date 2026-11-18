@@ -1,4 +1,4 @@
-import { normalizePhone } from "../server/phoneUtils";
+import { normalizePhone, isLikelyRealPhoneNumber } from "../server/phoneUtils";
 
 export interface WhatsAppSendMessageOptions {
   phone: string;
@@ -83,16 +83,51 @@ export class FonnteWhatsAppProvider {
       return null;
     }
 
-    // Fonnte sends payload with fields: sender, name, message/text, id/id_message, device
-    let rawPhone = payload.sender || payload.from || payload.phone || payload.nomorWa || payload.nomor || payload.wa || payload.number || payload.member || payload.target || "";
-    if (typeof rawPhone === "number") rawPhone = String(rawPhone);
-    rawPhone = String(rawPhone || "").trim();
+    // Ignore group messages so group chats are not converted into personal leads
+    const isGroupFlag = payload.isgroup === true || payload.isgroup === "true" || payload.isgroup === 1 || payload.isGroup === true;
+    const rawSenderStr = String(payload.sender || payload.from || "").toLowerCase();
+    if (isGroupFlag || rawSenderStr.includes("@g.us")) {
+      return null;
+    }
+
+    // Fonnte can send sender as a WhatsApp @lid privacy ID while pengirim/phone/etc. holds the real number
+    const senderLidDigits = String(payload.senderlid || "").replace(/\D/g, "");
+    const phoneCandidates = [
+      payload.pengirim,
+      payload.phone,
+      payload.nomorWa,
+      payload.nomor,
+      payload.wa,
+      payload.number,
+      payload.from,
+      payload.sender,
+      payload.member,
+      payload.target
+    ];
+
+    let rawPhone = "";
+    for (const candidate of phoneCandidates) {
+      if (candidate === null || candidate === undefined) continue;
+      const candStr = String(candidate).trim();
+      if (!candStr) continue;
+      const candDigits = candStr.replace(/\D/g, "");
+      if (senderLidDigits && candDigits === senderLidDigits && !isLikelyRealPhoneNumber(candStr)) {
+        continue;
+      }
+      if (isLikelyRealPhoneNumber(candStr)) {
+        rawPhone = candStr;
+        break;
+      }
+    }
 
     // Clean phone number using canonical Indonesian normalizer (628...)
-    const phone = normalizePhone(rawPhone);
+    const phone = rawPhone ? normalizePhone(rawPhone) : "";
     if (!phone) return null;
 
-    const customerName = payload.name || payload.pushname || payload.customerName || payload.nama || payload.senderName || phone;
+    const rawCandidateName = String(
+      payload.name || payload.pushname || payload.customerName || payload.nama || payload.senderName || ""
+    ).trim();
+    const customerName = rawCandidateName || phone;
 
     let text = payload.message || payload.text || payload.pesan || payload.body || payload.caption || "";
     if (!text || text.trim() === "") {

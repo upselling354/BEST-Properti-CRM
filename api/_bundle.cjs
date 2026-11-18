@@ -58,6 +58,34 @@ function normalizePhone(rawPhone) {
   }
   return digits;
 }
+function isWhatsAppLidOrNonPhoneJid(rawPhone) {
+  const raw = String(rawPhone || "").toLowerCase().trim();
+  if (!raw) return true;
+  if (raw.includes("@lid") || raw.includes("@g.us") || raw.includes("@broadcast") || raw.includes("@newsletter")) {
+    return true;
+  }
+  return false;
+}
+function isLikelyRealPhoneNumber(rawPhone) {
+  if (isWhatsAppLidOrNonPhoneJid(rawPhone)) return false;
+  const normalized = normalizePhone(rawPhone);
+  if (!normalized || normalized.length < 9 || normalized.length > 15) return false;
+  if (/^628\d{7,12}$/.test(normalized)) return true;
+  if (/^62[2-7]\d{6,9}$/.test(normalized)) return true;
+  if (/^601\d{7,9}$/.test(normalized)) return true;
+  if (/^65[689]\d{7}$/.test(normalized)) return true;
+  if (/^673\d{7}$/.test(normalized)) return true;
+  if (/^614\d{8}$/.test(normalized)) return true;
+  if (/^1[2-9]\d{9}$/.test(normalized)) return true;
+  if (/^447\d{9}$/.test(normalized)) return true;
+  if (/^9665\d{8}$/.test(normalized)) return true;
+  if (/^9715\d{8}$/.test(normalized)) return true;
+  if (/^81[789]0\d{8}$/.test(normalized)) return true;
+  if (/^8210\d{7,8}$/.test(normalized)) return true;
+  if (/^8869\d{8}$/.test(normalized)) return true;
+  if (/^852[569]\d{7}$/.test(normalized)) return true;
+  return false;
+}
 function getPhoneLookupVariations(phone) {
   const canonical = normalizePhone(phone);
   if (!canonical) return [];
@@ -119,12 +147,44 @@ var FonnteWhatsAppProvider = class {
     if (statusType === "status" || statusType === "delivered" || statusType === "sent" || statusType === "read") {
       return null;
     }
-    let rawPhone = payload.sender || payload.from || payload.phone || payload.nomorWa || payload.nomor || payload.wa || payload.number || payload.member || payload.target || "";
-    if (typeof rawPhone === "number") rawPhone = String(rawPhone);
-    rawPhone = String(rawPhone || "").trim();
-    const phone = normalizePhone(rawPhone);
+    const isGroupFlag = payload.isgroup === true || payload.isgroup === "true" || payload.isgroup === 1 || payload.isGroup === true;
+    const rawSenderStr = String(payload.sender || payload.from || "").toLowerCase();
+    if (isGroupFlag || rawSenderStr.includes("@g.us")) {
+      return null;
+    }
+    const senderLidDigits = String(payload.senderlid || "").replace(/\D/g, "");
+    const phoneCandidates = [
+      payload.pengirim,
+      payload.phone,
+      payload.nomorWa,
+      payload.nomor,
+      payload.wa,
+      payload.number,
+      payload.from,
+      payload.sender,
+      payload.member,
+      payload.target
+    ];
+    let rawPhone = "";
+    for (const candidate of phoneCandidates) {
+      if (candidate === null || candidate === void 0) continue;
+      const candStr = String(candidate).trim();
+      if (!candStr) continue;
+      const candDigits = candStr.replace(/\D/g, "");
+      if (senderLidDigits && candDigits === senderLidDigits && !isLikelyRealPhoneNumber(candStr)) {
+        continue;
+      }
+      if (isLikelyRealPhoneNumber(candStr)) {
+        rawPhone = candStr;
+        break;
+      }
+    }
+    const phone = rawPhone ? normalizePhone(rawPhone) : "";
     if (!phone) return null;
-    const customerName = payload.name || payload.pushname || payload.customerName || payload.nama || payload.senderName || phone;
+    const rawCandidateName = String(
+      payload.name || payload.pushname || payload.customerName || payload.nama || payload.senderName || ""
+    ).trim();
+    const customerName = rawCandidateName || phone;
     let text = payload.message || payload.text || payload.pesan || payload.body || payload.caption || "";
     if (!text || text.trim() === "") {
       if (payload.url || payload.filename || payload.file) {
@@ -710,19 +770,21 @@ var LeadService = class {
     let leadAction = "created";
     let assignedSalesId = "";
     let assignedSalesName = "";
+    const hasAlphanumeric = (val) => /[A-Za-z0-9]/.test(val);
+    const isFallbackLabel = (val) => !val || !hasAlphanumeric(val) || val === canonicalPhone || val === "0" + canonicalPhone.slice(2) || val.startsWith("Prospek WA") || val.startsWith("WhatsApp ");
     const rawProvidedName = options.customerName ? options.customerName.trim() : "";
-    const isProvidedNameValid = rawProvidedName && rawProvidedName !== canonicalPhone && rawProvidedName !== "0" + canonicalPhone.slice(2) && !rawProvidedName.startsWith("Prospek WA") && !rawProvidedName.startsWith("WhatsApp ");
+    const isProvidedNameValid = Boolean(rawProvidedName && !isFallbackLabel(rawProvidedName));
     if (matchedLeadDoc && matchedLeadData) {
       activeLeadId = matchedLeadDoc.id;
       leadAction = "updated_existing";
       assignedSalesId = matchedLeadData.assignedSalesId || "";
       assignedSalesName = matchedLeadData.assignedSalesName || "";
-      const currentName = matchedLeadData.nama || "";
-      const isCurrentNameFallback = !currentName || currentName === matchedLeadData.nomorWa || currentName.startsWith("WhatsApp ") || currentName.startsWith("Prospek WA");
+      const currentName = (matchedLeadData.nama || "").trim();
+      const isCurrentNameFallback = !currentName || isFallbackLabel(currentName) || currentName === matchedLeadData.nomorWa;
       if (isCurrentNameFallback && isProvidedNameValid) {
         finalCustomerName = rawProvidedName;
       } else {
-        finalCustomerName = currentName || rawProvidedName || `WhatsApp ${canonicalPhone}`;
+        finalCustomerName = (!isFallbackLabel(currentName) ? currentName : "") || (isProvidedNameValid ? rawProvidedName : "") || `Prospek WA (+${canonicalPhone})`;
       }
       let detectedSource = "WhatsApp / Fonnte";
       const explicitSource = (options.source || "").toLowerCase();
@@ -768,11 +830,14 @@ var LeadService = class {
       if (isProvidedNameValid) {
         finalCustomerName = rawProvidedName;
       } else {
-        const introMatch = text.match(/(?:nama saya|saya|nama ku|namaku|dengan)\s+([A-Za-z\s]{3,25})/i);
-        if (introMatch && introMatch[1]) {
-          finalCustomerName = introMatch[1].trim().split(/\s+/).slice(0, 3).join(" ");
+        const introMatch = text.match(/\b(?:nama\s+saya|namaku|nama\s+ku|perkenalkan\s+saya)\s+(?:adalah\s+)?([A-Za-z][A-Za-z\s]{1,24})/i);
+        const adStopWords = /* @__PURE__ */ new Set(["dapat", "info", "iklan", "promo", "pricelist", "simulasi", "kpr", "admin", "halo", "hai", "mau", "minta", "tanya", "boleh", "perumahan", "rumah", "cluster", "facebook", "instagram"]);
+        const candidateExtracted = introMatch?.[1] ? introMatch[1].trim().split(/\s+/).slice(0, 3) : [];
+        const firstWordValid = candidateExtracted.length > 0 && !adStopWords.has(candidateExtracted[0].toLowerCase()) && candidateExtracted[0].length >= 2;
+        if (firstWordValid) {
+          finalCustomerName = candidateExtracted.join(" ");
         } else {
-          finalCustomerName = `WhatsApp ${canonicalPhone}`;
+          finalCustomerName = `Prospek WA (+${canonicalPhone})`;
         }
       }
       const isSimulatedLead = !!options.isSimulation || options.deviceId === "test-simulasi-ui";
@@ -3278,14 +3343,19 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
     const normalized = WhatsAppProvider.normalizeWebhook(rawPayload);
     if (!normalized) {
       const isPing = !rawPayload || Object.keys(rawPayload).length === 0 || rawPayload.test || rawPayload.ping || rawPayload.type === "ping";
+      const isGroupMsg = rawPayload?.isgroup === true || rawPayload?.isgroup === "true" || String(rawPayload?.sender || "").includes("@g.us");
+      const hasMessageContent = Boolean(rawPayload?.message || rawPayload?.text || rawPayload?.pesan);
+      const isLidPayload = Boolean(rawPayload?.senderlid || String(rawPayload?.sender || "").includes("@lid") || hasMessageContent && (rawPayload?.sender || rawPayload?.pengirim));
       if (lastWebhookDebugLog) {
-        lastWebhookDebugLog.status = isPing ? "ping_acknowledged" : "ignored_non_message_payload";
+        lastWebhookDebugLog.status = isPing ? "ping_acknowledged" : isGroupMsg ? "ignored_group_message" : isLidPayload ? "ignored_lid_no_phone" : "ignored_non_message_payload";
         await persistWebhookLogToFirestore(lastWebhookDebugLog);
       }
       return res.status(200).json({
         status: "ok",
         success: true,
-        message: "WhatsApp Webhook online & ready. Ping or non-message payload acknowledged."
+        ignored: !isPing,
+        reason: isGroupMsg ? "group_message_ignored" : isLidPayload ? "whatsapp_lid_without_phone_ignored" : void 0,
+        message: isLidPayload ? "Webhook WhatsApp LID (tanpa nomor HP valid) diabaikan agar tidak membuat lead duplikat." : "WhatsApp Webhook online & ready. Ping or non-message payload acknowledged."
       });
     }
     const { providerMessageId, phone, customerName, text, timestamp, deviceId, provider, source, campaign, adset, ad } = normalized;

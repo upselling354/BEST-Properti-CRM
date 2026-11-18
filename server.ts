@@ -606,14 +606,27 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
     const normalized = WhatsAppProvider.normalizeWebhook(rawPayload);
     if (!normalized) {
       const isPing = !rawPayload || Object.keys(rawPayload).length === 0 || rawPayload.test || rawPayload.ping || rawPayload.type === "ping";
+      const isGroupMsg = rawPayload?.isgroup === true || rawPayload?.isgroup === "true" || String(rawPayload?.sender || "").includes("@g.us");
+      const hasMessageContent = Boolean(rawPayload?.message || rawPayload?.text || rawPayload?.pesan);
+      const isLidPayload = Boolean(rawPayload?.senderlid || String(rawPayload?.sender || "").includes("@lid") || (hasMessageContent && (rawPayload?.sender || rawPayload?.pengirim)));
       if (lastWebhookDebugLog) {
-        lastWebhookDebugLog.status = isPing ? "ping_acknowledged" : "ignored_non_message_payload";
+        lastWebhookDebugLog.status = isPing
+          ? "ping_acknowledged"
+          : isGroupMsg
+            ? "ignored_group_message"
+            : isLidPayload
+              ? "ignored_lid_no_phone"
+              : "ignored_non_message_payload";
         await persistWebhookLogToFirestore(lastWebhookDebugLog);
       }
       return res.status(200).json({
         status: "ok",
         success: true,
-        message: "WhatsApp Webhook online & ready. Ping or non-message payload acknowledged."
+        ignored: !isPing,
+        reason: isGroupMsg ? "group_message_ignored" : isLidPayload ? "whatsapp_lid_without_phone_ignored" : undefined,
+        message: isLidPayload
+          ? "Webhook WhatsApp LID (tanpa nomor HP valid) diabaikan agar tidak membuat lead duplikat."
+          : "WhatsApp Webhook online & ready. Ping or non-message payload acknowledged."
       });
     }
 

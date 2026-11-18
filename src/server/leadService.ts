@@ -369,13 +369,18 @@ export class LeadService {
     let assignedSalesId = "";
     let assignedSalesName = "";
 
-    // 3. Resolve customer name
+    // 3. Resolve customer name (reject blank, phone duplicates, fallback prefixes, and symbol-only names like "~")
+    const hasAlphanumeric = (val: string) => /[A-Za-z0-9]/.test(val);
+    const isFallbackLabel = (val: string) =>
+      !val ||
+      !hasAlphanumeric(val) ||
+      val === canonicalPhone ||
+      val === ("0" + canonicalPhone.slice(2)) ||
+      val.startsWith("Prospek WA") ||
+      val.startsWith("WhatsApp ");
+
     const rawProvidedName = options.customerName ? options.customerName.trim() : "";
-    const isProvidedNameValid = rawProvidedName && 
-      rawProvidedName !== canonicalPhone && 
-      rawProvidedName !== ("0" + canonicalPhone.slice(2)) &&
-      !rawProvidedName.startsWith("Prospek WA") &&
-      !rawProvidedName.startsWith("WhatsApp ");
+    const isProvidedNameValid = Boolean(rawProvidedName && !isFallbackLabel(rawProvidedName));
 
     if (matchedLeadDoc && matchedLeadData) {
       // --- EXISTING LEAD ---
@@ -385,16 +390,13 @@ export class LeadService {
       assignedSalesName = matchedLeadData.assignedSalesName || "";
 
       // Preserve existing valid name or update if previous was fallback
-      const currentName = matchedLeadData.nama || "";
-      const isCurrentNameFallback = !currentName || 
-        currentName === matchedLeadData.nomorWa || 
-        currentName.startsWith("WhatsApp ") || 
-        currentName.startsWith("Prospek WA");
+      const currentName = (matchedLeadData.nama || "").trim();
+      const isCurrentNameFallback = !currentName || isFallbackLabel(currentName) || currentName === matchedLeadData.nomorWa;
 
       if (isCurrentNameFallback && isProvidedNameValid) {
         finalCustomerName = rawProvidedName;
       } else {
-        finalCustomerName = currentName || rawProvidedName || `WhatsApp ${canonicalPhone}`;
+        finalCustomerName = (!isFallbackLabel(currentName) ? currentName : "") || (isProvidedNameValid ? rawProvidedName : "") || `Prospek WA (+${canonicalPhone})`;
       }
 
       // Determine Lead Source & Meta Ads Attribution
@@ -467,11 +469,17 @@ export class LeadService {
       if (isProvidedNameValid) {
         finalCustomerName = rawProvidedName;
       } else {
-        const introMatch = text.match(/(?:nama saya|saya|nama ku|namaku|dengan)\s+([A-Za-z\s]{3,25})/i);
-        if (introMatch && introMatch[1]) {
-          finalCustomerName = introMatch[1].trim().split(/\s+/).slice(0, 3).join(" ");
+        // Only match explicit introduction phrases ("nama saya Budi", "namaku Andi"), never loose "saya ..." sentences
+        const introMatch = text.match(/\b(?:nama\s+saya|namaku|nama\s+ku|perkenalkan\s+saya)\s+(?:adalah\s+)?([A-Za-z][A-Za-z\s]{1,24})/i);
+        const adStopWords = new Set(["dapat", "info", "iklan", "promo", "pricelist", "simulasi", "kpr", "admin", "halo", "hai", "mau", "minta", "tanya", "boleh", "perumahan", "rumah", "cluster", "facebook", "instagram"]);
+        const candidateExtracted = introMatch?.[1]
+          ? introMatch[1].trim().split(/\s+/).slice(0, 3)
+          : [];
+        const firstWordValid = candidateExtracted.length > 0 && !adStopWords.has(candidateExtracted[0].toLowerCase()) && candidateExtracted[0].length >= 2;
+        if (firstWordValid) {
+          finalCustomerName = candidateExtracted.join(" ");
         } else {
-          finalCustomerName = `WhatsApp ${canonicalPhone}`;
+          finalCustomerName = `Prospek WA (+${canonicalPhone})`;
         }
       }
 
