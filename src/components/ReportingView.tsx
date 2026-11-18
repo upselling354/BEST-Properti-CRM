@@ -1907,7 +1907,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         // --- PERIOD-SPECIFIC CALCULATIONS (for leaderboards/ranks/tiers) ---
         const periodLeads = salesLeads.filter(l => {
           if (activePeriod === "all-time") return true;
-          return l.createdAt && l.createdAt.startsWith(activePeriod);
+          return typeof l.createdAt === "string" && l.createdAt.startsWith(activePeriod);
         });
         const closingsCount = periodLeads.filter(l => l.status === "Closing").length;
         const bookingsCount = periodLeads.filter(l => l.status === "Booking").length;
@@ -1915,7 +1915,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
         const periodActivities = memberActivities.filter(a => {
           if (activePeriod === "all-time") return true;
-          return a.tanggal && a.tanggal.startsWith(activePeriod);
+          return typeof a.tanggal === "string" && a.tanggal.startsWith(activePeriod);
         });
         const activityPoints = periodActivities.reduce((sum, act) => {
           const waBlast = act.waBlast || 0;
@@ -1937,7 +1937,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           const matchLogs = (l.followUpHistory || []).filter(h => {
             if (h.performedBy !== member.name) return false;
             if (activePeriod === "all-time") return true;
-            return h.date && h.date.startsWith(activePeriod);
+            return typeof h.date === "string" && h.date.startsWith(activePeriod);
           });
           followUpCount += matchLogs.length;
         });
@@ -2648,6 +2648,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
         filteredLeads.forEach(l => {
           const matchLogs = (l.followUpHistory || []).filter(h => 
             h.performedBy === member.name && 
+            typeof h.date === "string" &&
             h.date.startsWith(selectedDailyDate)
           );
           followUpsToday += matchLogs.length;

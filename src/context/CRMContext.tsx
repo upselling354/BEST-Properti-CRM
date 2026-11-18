@@ -615,6 +615,40 @@ const octoberSeedLeads: Lead[] = octoberSeedLeadsRaw.map((l) => ({
   ...l
 })) as Lead[];
 
+const normalizeIsoDate = (val: any, leadId?: string): string => {
+  if (!val) {
+    if (typeof leadId === "string" && leadId.startsWith("lead-178")) {
+      const ts = Number(leadId.replace("lead-", ""));
+      if (!isNaN(ts) && ts > 0) return new Date(ts).toISOString();
+    }
+    return "";
+  }
+  if (typeof val === "string") {
+    if (val.startsWith("T") && typeof leadId === "string" && leadId.startsWith("lead-178")) {
+      const ts = Number(leadId.replace("lead-", ""));
+      if (!isNaN(ts) && ts > 0) return new Date(ts).toISOString();
+    }
+    return val;
+  }
+  if (typeof val?.toDate === "function") {
+    try {
+      return val.toDate().toISOString();
+    } catch {
+      return "";
+    }
+  }
+  if (typeof val?.seconds === "number") {
+    return new Date(val.seconds * 1000).toISOString();
+  }
+  if (val instanceof Date) {
+    return isNaN(val.getTime()) ? "" : val.toISOString();
+  }
+  if (typeof val === "number") {
+    return isNaN(val) ? "" : new Date(val).toISOString();
+  }
+  return String(val);
+};
+
 export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [leads, setLeads] = useState<Lead[]>(() => {
     const saved = localStorage.getItem("best_crm_leads");
@@ -626,11 +660,14 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const deduped: Lead[] = [];
           for (const l of parsed) {
             if (l && l.id && !seen.has(l.id)) {
+              l.createdAt = normalizeIsoDate(l.createdAt, l.id);
+              if (l.updatedAt) l.updatedAt = normalizeIsoDate(l.updatedAt, l.id);
+              if (l.lastFollowUpDate) l.lastFollowUpDate = normalizeIsoDate(l.lastFollowUpDate, l.id);
               seen.add(l.id);
               deduped.push(l);
             }
           }
-          const hasOctober = deduped.some((l: Lead) => l.createdAt && l.createdAt.startsWith("2026-10"));
+          const hasOctober = deduped.some((l: Lead) => typeof l.createdAt === "string" && l.createdAt.startsWith("2026-10"));
           if (!hasOctober) {
             for (const l of octoberSeedLeads) {
               if (l && l.id && !seen.has(l.id)) {
@@ -1139,15 +1176,15 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const seen = new Set<string>();
           const loadedLeads: Lead[] = [];
           for (const d of snapshot.docs) {
-            const l = d.data() as Lead;
-            if (l && l.id && !seen.has(l.id)) {
-              // Normalize accidental time-only format e.g. T13:31:26.000Z to full ISO timestamp
-              if (l.createdAt && l.createdAt.startsWith("T") && l.id.startsWith("lead-178")) {
-                const ts = Number(l.id.replace("lead-", ""));
-                if (!isNaN(ts)) {
-                  l.createdAt = new Date(ts).toISOString();
-                }
-              }
+            const raw = d.data() as Lead;
+            if (raw && raw.id && !seen.has(raw.id)) {
+              const normalizedCreatedAt = normalizeIsoDate(raw.createdAt, raw.id);
+              const l: Lead = {
+                ...raw,
+                createdAt: normalizedCreatedAt,
+                updatedAt: raw.updatedAt ? normalizeIsoDate(raw.updatedAt, raw.id) : normalizedCreatedAt,
+                ...(raw.lastFollowUpDate ? { lastFollowUpDate: normalizeIsoDate(raw.lastFollowUpDate, raw.id) } : {}),
+              };
               seen.add(l.id);
               loadedLeads.push(l);
             }
