@@ -42,7 +42,7 @@ var import_genai3 = require("@google/genai");
 var import_dotenv = __toESM(require("dotenv"), 1);
 var import_fs2 = __toESM(require("fs"), 1);
 var import_app = require("firebase/app");
-var import_firestore2 = require("firebase/firestore");
+var import_firestore3 = require("firebase/firestore");
 
 // src/server/phoneUtils.ts
 function normalizePhone(rawPhone) {
@@ -1139,6 +1139,638 @@ var LeadService = class {
       }
       return fallback;
     }
+  }
+};
+
+// src/server/waAutomationService.ts
+var import_crypto = __toESM(require("crypto"), 1);
+var import_firestore2 = require("firebase/firestore");
+var WIB_OFFSET_MS = 7 * 60 * 60 * 1e3;
+var TERMINAL_LEAD_STATUSES = /* @__PURE__ */ new Set([
+  "Closing",
+  "Booking",
+  "Refund",
+  "Not Qualified (NQ)"
+]);
+var INDONESIAN_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "Mei",
+  "Jun",
+  "Jul",
+  "Agu",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Des"
+];
+var DEFAULT_FU_SCHEDULES = {
+  "1": { enabled: true, delayValue: 2, delayUnit: "hours" },
+  "2": { enabled: true, delayValue: 1, delayUnit: "days" },
+  "3": { enabled: true, delayValue: 3, delayUnit: "days" },
+  "4": { enabled: true, delayValue: 5, delayUnit: "days" },
+  "5": { enabled: true, delayValue: 7, delayUnit: "days" }
+};
+function createDefaultAutomationConfig(cronSecret) {
+  return {
+    cronSecret: cronSecret || import_crypto.default.randomBytes(16).toString("hex"),
+    fuReminderEnabled: false,
+    fuActiveHoursStart: "08:00",
+    fuActiveHoursEnd: "20:00",
+    fuSchedules: {
+      "1": { ...DEFAULT_FU_SCHEDULES["1"] },
+      "2": { ...DEFAULT_FU_SCHEDULES["2"] },
+      "3": { ...DEFAULT_FU_SCHEDULES["3"] },
+      "4": { ...DEFAULT_FU_SCHEDULES["4"] },
+      "5": { ...DEFAULT_FU_SCHEDULES["5"] }
+    },
+    fuLastRunAt: "",
+    fuLastResult: null,
+    dailyRecapEnabled: false,
+    dailyRecapTime: "17:00",
+    dailyRecapSendToSales: true,
+    dailyRecapSendToAdmin: true,
+    dailyRecapAdminPhone: "",
+    dailyRecapSkipZeroLeads: true,
+    lastDailyRecapDate: "",
+    dailyRecapLastResult: null,
+    lastCronPingAt: "",
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function parseTimestampMs(raw) {
+  if (raw === null || raw === void 0 || raw === "") return 0;
+  if (typeof raw?.toDate === "function") {
+    try {
+      return raw.toDate().getTime();
+    } catch {
+      return 0;
+    }
+  }
+  if (typeof raw?.seconds === "number" && Number.isFinite(raw.seconds)) {
+    return raw.seconds * 1e3;
+  }
+  if (raw instanceof Date) {
+    return isNaN(raw.getTime()) ? 0 : raw.getTime();
+  }
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw < 1e12 ? raw * 1e3 : raw;
+  }
+  const str = String(raw).trim();
+  if (/^\d{9,15}$/.test(str)) {
+    const n = Number(str);
+    return n < 1e12 ? n * 1e3 : n;
+  }
+  const parsed = Date.parse(str);
+  return isNaN(parsed) ? 0 : parsed;
+}
+function getWibParts(now = /* @__PURE__ */ new Date()) {
+  const wibDate = new Date(now.getTime() + WIB_OFFSET_MS);
+  const year = wibDate.getUTCFullYear();
+  const monthIdx = wibDate.getUTCMonth();
+  const day = wibDate.getUTCDate();
+  const hours = wibDate.getUTCHours();
+  const minutes = wibDate.getUTCMinutes();
+  const pad = (n) => String(n).padStart(2, "0");
+  return {
+    dateStr: `${year}-${pad(monthIdx + 1)}-${pad(day)}`,
+    timeStr: `${pad(hours)}:${pad(minutes)}`,
+    minutesOfDay: hours * 60 + minutes,
+    displayDate: `${day} ${INDONESIAN_MONTHS[monthIdx]} ${year}`
+  };
+}
+function toWibDateStr(rawTimestamp) {
+  const ms = parseTimestampMs(rawTimestamp);
+  if (!ms) return "";
+  return getWibParts(new Date(ms)).dateStr;
+}
+function parseHHmmToMinutes(hhmm, fallbackMinutes) {
+  if (!hhmm || typeof hhmm !== "string") return fallbackMinutes;
+  const match = hhmm.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return fallbackMinutes;
+  const h = Math.min(23, Math.max(0, Number(match[1])));
+  const m = Math.min(59, Math.max(0, Number(match[2])));
+  return h * 60 + m;
+}
+function formatDelayLabel(schedule) {
+  const unitLabel = schedule.delayUnit === "hours" ? "jam" : "hari";
+  return `${schedule.delayValue} ${unitLabel}`;
+}
+function formatOverdueDuration(elapsedMs) {
+  const hours = Math.max(1, Math.floor(elapsedMs / 36e5));
+  if (hours < 24) return `${hours} jam`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days} hari ${remHours} jam` : `${days} hari`;
+}
+var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function sanitizeSchedules(input) {
+  const keys = ["1", "2", "3", "4", "5"];
+  const result = {};
+  for (const k of keys) {
+    const def = DEFAULT_FU_SCHEDULES[k];
+    const item = input?.[k];
+    const unit = item?.delayUnit === "hours" || item?.delayUnit === "days" ? item.delayUnit : def.delayUnit;
+    const rawVal = Number(item?.delayValue);
+    const val = Number.isFinite(rawVal) && rawVal >= 1 ? Math.min(365, Math.round(rawVal)) : def.delayValue;
+    result[k] = {
+      enabled: typeof item?.enabled === "boolean" ? item.enabled : def.enabled,
+      delayValue: val,
+      delayUnit: unit
+    };
+  }
+  return result;
+}
+var WaAutomationService = class {
+  static {
+    this.CONFIG_DOC_ID = "wa_automation_config";
+  }
+  /**
+   * Load or auto-initialize automation configuration from Firestore
+   */
+  static async getConfig(db2) {
+    const ref = (0, import_firestore2.doc)(db2, "settings", this.CONFIG_DOC_ID);
+    const snap = await (0, import_firestore2.getDoc)(ref);
+    if (snap.exists()) {
+      const data = snap.data();
+      const defaults = createDefaultAutomationConfig(data.cronSecret || void 0);
+      const merged = {
+        ...defaults,
+        ...data,
+        cronSecret: data.cronSecret && data.cronSecret.trim().length >= 8 ? data.cronSecret.trim() : defaults.cronSecret,
+        fuSchedules: sanitizeSchedules(data.fuSchedules),
+        fuActiveHoursStart: data.fuActiveHoursStart || defaults.fuActiveHoursStart,
+        fuActiveHoursEnd: data.fuActiveHoursEnd || defaults.fuActiveHoursEnd,
+        dailyRecapTime: data.dailyRecapTime || defaults.dailyRecapTime,
+        dailyRecapAdminPhone: typeof data.dailyRecapAdminPhone === "string" ? data.dailyRecapAdminPhone : ""
+      };
+      if (!data.cronSecret) {
+        await (0, import_firestore2.setDoc)(ref, { cronSecret: merged.cronSecret, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }, { merge: true });
+      }
+      return merged;
+    }
+    const fresh = createDefaultAutomationConfig();
+    await (0, import_firestore2.setDoc)(ref, fresh);
+    return fresh;
+  }
+  /**
+   * Save updated automation configuration from Admin Settings UI
+   */
+  static async saveConfig(db2, updates) {
+    const current = await this.getConfig(db2);
+    const nextConfig = {
+      ...current,
+      cronSecret: updates.regenerateSecret ? import_crypto.default.randomBytes(16).toString("hex") : current.cronSecret,
+      fuReminderEnabled: updates.fuReminderEnabled !== void 0 ? Boolean(updates.fuReminderEnabled) : current.fuReminderEnabled,
+      fuActiveHoursStart: typeof updates.fuActiveHoursStart === "string" && /^\d{1,2}:\d{2}$/.test(updates.fuActiveHoursStart) ? updates.fuActiveHoursStart : current.fuActiveHoursStart,
+      fuActiveHoursEnd: typeof updates.fuActiveHoursEnd === "string" && /^\d{1,2}:\d{2}$/.test(updates.fuActiveHoursEnd) ? updates.fuActiveHoursEnd : current.fuActiveHoursEnd,
+      fuSchedules: updates.fuSchedules ? sanitizeSchedules(updates.fuSchedules) : current.fuSchedules,
+      dailyRecapEnabled: updates.dailyRecapEnabled !== void 0 ? Boolean(updates.dailyRecapEnabled) : current.dailyRecapEnabled,
+      dailyRecapTime: typeof updates.dailyRecapTime === "string" && /^\d{1,2}:\d{2}$/.test(updates.dailyRecapTime) ? updates.dailyRecapTime : current.dailyRecapTime,
+      dailyRecapSendToSales: updates.dailyRecapSendToSales !== void 0 ? Boolean(updates.dailyRecapSendToSales) : current.dailyRecapSendToSales,
+      dailyRecapSendToAdmin: updates.dailyRecapSendToAdmin !== void 0 ? Boolean(updates.dailyRecapSendToAdmin) : current.dailyRecapSendToAdmin,
+      dailyRecapAdminPhone: updates.dailyRecapAdminPhone !== void 0 ? String(updates.dailyRecapAdminPhone).trim() : current.dailyRecapAdminPhone,
+      dailyRecapSkipZeroLeads: updates.dailyRecapSkipZeroLeads !== void 0 ? Boolean(updates.dailyRecapSkipZeroLeads) : current.dailyRecapSkipZeroLeads,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db2, "settings", this.CONFIG_DOC_ID), nextConfig, { merge: true });
+    return nextConfig;
+  }
+  /**
+   * Fetch recent real leads cleanly (capped at 300 docs to protect Firestore quota)
+   */
+  static async fetchRecentRealLeads(db2) {
+    const snap = await (0, import_firestore2.getDocs)((0, import_firestore2.query)((0, import_firestore2.collection)(db2, "leads"), (0, import_firestore2.orderBy)("createdAt", "desc"), (0, import_firestore2.limit)(300)));
+    const result = [];
+    for (const d of snap.docs) {
+      const data = { id: d.id, ...d.data() };
+      if (!data || !data.id) continue;
+      if (data.isSimulation === true || data.id === "lead-7") continue;
+      result.push(data);
+    }
+    return result;
+  }
+  /**
+   * Feature 1: Run Follow-Up 1-5 Reminder (Digest Mode per Sales — Quota & Anti-Spam Friendly)
+   */
+  static async runFollowUpReminders(db2, sendFn, options = {}) {
+    const now = /* @__PURE__ */ new Date();
+    const nowIso = now.toISOString();
+    const wib = getWibParts(now);
+    const config2 = options.config || await this.getConfig(db2);
+    if (!options.isManualTest) {
+      if (!config2.fuReminderEnabled) {
+        return {
+          success: true,
+          sentCount: 0,
+          leadsReminded: 0,
+          timestamp: nowIso,
+          summary: "Reminder Follow-Up 1-5 sedang nonaktif.",
+          skippedReason: "disabled"
+        };
+      }
+      const startMin = parseHHmmToMinutes(config2.fuActiveHoursStart, 8 * 60);
+      const endMin = parseHHmmToMinutes(config2.fuActiveHoursEnd, 20 * 60);
+      if (wib.minutesOfDay < startMin || wib.minutesOfDay > endMin) {
+        return {
+          success: true,
+          sentCount: 0,
+          leadsReminded: 0,
+          timestamp: nowIso,
+          summary: `Di luar jam aktif kirim (${config2.fuActiveHoursStart} - ${config2.fuActiveHoursEnd} WIB, saat ini ${wib.timeStr} WIB).`,
+          skippedReason: "outside_active_hours"
+        };
+      }
+    }
+    const [recentLeads, teamMembers] = await Promise.all([
+      this.fetchRecentRealLeads(db2),
+      LeadService.getActiveTeamMembers(db2)
+    ]);
+    const memberById = /* @__PURE__ */ new Map();
+    const memberByName = /* @__PURE__ */ new Map();
+    for (const m of teamMembers) {
+      memberById.set(m.id, m);
+      if (m.name) memberByName.set(m.name.trim().toLowerCase(), m);
+    }
+    const resolveMember = (lead) => {
+      if (lead.assignedSalesId && memberById.has(lead.assignedSalesId)) {
+        return memberById.get(lead.assignedSalesId);
+      }
+      if (lead.assignedSalesName) {
+        const byName = memberByName.get(lead.assignedSalesName.trim().toLowerCase());
+        if (byName) return byName;
+      }
+      return null;
+    };
+    const dueBySalesId = /* @__PURE__ */ new Map();
+    for (const lead of recentLeads) {
+      if (TERMINAL_LEAD_STATUSES.has(lead.status)) continue;
+      const stageNum = Math.round(Number(lead.followUpStage || 1));
+      if (stageNum < 1 || stageNum > 5) continue;
+      const stageKey = String(stageNum);
+      const schedule = config2.fuSchedules[stageKey];
+      if (!schedule || !schedule.enabled) continue;
+      if (!options.isManualTest && lead.fuRemindersSent && lead.fuRemindersSent[stageKey]) {
+        continue;
+      }
+      const refMs = stageNum === 1 ? parseTimestampMs(lead.createdAt) : parseTimestampMs(lead.lastFollowUpDate) || parseTimestampMs(lead.updatedAt) || parseTimestampMs(lead.createdAt);
+      if (!refMs) continue;
+      const thresholdMs = Math.max(1, Number(schedule.delayValue || 1)) * (schedule.delayUnit === "hours" ? 36e5 : 864e5);
+      const elapsedMs = now.getTime() - refMs;
+      if (elapsedMs >= thresholdMs) {
+        const member = resolveMember(lead);
+        if (!member || !member.phone) continue;
+        if (options.targetSalesId && member.id !== options.targetSalesId) continue;
+        const existing = dueBySalesId.get(member.id) || { member, items: [] };
+        existing.items.push({ lead, stage: stageKey, schedule, elapsedMs });
+        dueBySalesId.set(member.id, existing);
+      }
+    }
+    if (options.isManualTest && dueBySalesId.size === 0) {
+      const salesPool = teamMembers.filter((m) => (m.role === "Sales" || m.role === "CS") && isLikelyRealPhoneNumber(m.phone));
+      const fallbackMember = (options.targetSalesId ? teamMembers.find((m) => m.id === options.targetSalesId) : null) || salesPool[0] || teamMembers.find((m) => isLikelyRealPhoneNumber(m.phone));
+      if (!fallbackMember || !fallbackMember.phone) {
+        return {
+          success: false,
+          sentCount: 0,
+          leadsReminded: 0,
+          timestamp: nowIso,
+          summary: "Tidak ada anggota tim dengan nomor WhatsApp valid untuk uji kirim.",
+          errors: ["Nomor WA Sales belum terisi"]
+        };
+      }
+      const sampleLeads = recentLeads.filter((l) => !TERMINAL_LEAD_STATUSES.has(l.status) && (l.assignedSalesId === fallbackMember.id || l.assignedSalesName === fallbackMember.name)).slice(0, 3);
+      const sampleLines = sampleLeads.length > 0 ? sampleLeads.map((l, idx) => {
+        const st = Math.min(5, Math.max(1, Number(l.followUpStage || 1)));
+        const cleanWa = normalizePhone(l.nomorWa);
+        return `${idx + 1}. *${l.nama}* (Tahap FU ${st})
+   Proyek: ${l.namaProyek || "-"} | wa.me/${cleanWa}`;
+      }) : [
+        `1. *Contoh Prospek (Simulasi Format)* (Target: FU 1 - jadwal ${formatDelayLabel(config2.fuSchedules["1"])})
+   Proyek: Arcadia Townhouse | wa.me/6281234567890`
+      ];
+      const targetPhone = normalizePhone(fallbackMember.phone);
+      const testMsg = `\u23F0 *[TES] REMINDER FOLLOW-UP 1-5 (BEST CRM)*
+Tanggal: ${wib.displayDate} \u2022 ${wib.timeStr} WIB
+
+Halo *${fallbackMember.name}*, saat ini belum ada prospek yang melewati batas waktu FU 1-5.
+Berikut contoh tampilan pesan pengingat otomatis Anda:
+
+${sampleLines.join("\n")}
+
+\u2705 Koneksi Reminder FU otomatis via Fonnte berjalan lancar!`;
+      const sendRes = await sendFn({ phone: targetPhone, text: testMsg });
+      const testResult = {
+        success: sendRes.success,
+        sentCount: sendRes.success ? 1 : 0,
+        leadsReminded: sampleLeads.length,
+        timestamp: nowIso,
+        summary: sendRes.success ? `Tes Reminder FU berhasil terkirim ke ${fallbackMember.name} (+${targetPhone}).` : `Tes Reminder FU ke ${fallbackMember.name} gagal: ${sendRes.error || "Error Fonnte"}`,
+        errors: sendRes.success ? [] : [sendRes.error || "Error Fonnte"]
+      };
+      await (0, import_firestore2.setDoc)(
+        (0, import_firestore2.doc)(db2, "settings", this.CONFIG_DOC_ID),
+        { fuLastRunAt: nowIso, fuLastResult: testResult },
+        { merge: true }
+      );
+      return testResult;
+    }
+    if (dueBySalesId.size === 0) {
+      const idleRes = {
+        success: true,
+        sentCount: 0,
+        leadsReminded: 0,
+        timestamp: nowIso,
+        summary: `Pengecekan ${wib.timeStr} WIB: belum ada prospek baru yang jatuh tempo FU 1-5.`
+      };
+      await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db2, "settings", this.CONFIG_DOC_ID), { fuLastRunAt: nowIso }, { merge: true });
+      return idleRes;
+    }
+    let sentCount = 0;
+    let leadsReminded = 0;
+    const errors = [];
+    const entries = Array.from(dueBySalesId.values());
+    for (let i = 0; i < entries.length; i++) {
+      const { member, items } = entries[i];
+      const targetPhone = normalizePhone(member.phone);
+      if (!isLikelyRealPhoneNumber(targetPhone)) continue;
+      items.sort((a, b) => Number(a.stage) - Number(b.stage) || b.elapsedMs - a.elapsedMs);
+      const shown = items.slice(0, 10);
+      const remaining = items.length - shown.length;
+      const listLines = shown.map((item, idx) => {
+        const cleanWa = normalizePhone(item.lead.nomorWa);
+        const proj = item.lead.namaProyek ? ` | ${item.lead.namaProyek}` : "";
+        return `${idx + 1}. *${item.lead.nama}* (FU ${item.stage} \u2022 lewat ${formatOverdueDuration(item.elapsedMs)})
+   Status: ${item.lead.status}${proj}
+   \u{1F449} wa.me/${cleanWa}`;
+      });
+      const headerPrefix = options.isManualTest ? "[TES] " : "";
+      const footerExtra = remaining > 0 ? `
+...dan ${remaining} prospek lainnya di BEST CRM.
+` : "\n";
+      const digestText = `\u23F0 *${headerPrefix}REMINDER FOLLOW-UP 1-5 (BEST CRM)*
+Tanggal: ${wib.displayDate} \u2022 ${wib.timeStr} WIB
+
+Halo *${member.name}*, ada *${items.length} prospek* yang sudah jatuh tempo Follow-Up:
+
+${listLines.join("\n\n")}${footerExtra}
+Mohon segera lakukan follow-up & perbarui tahapan FU di BEST CRM. Semangat closing! \u{1F4AA}`;
+      const sendRes = await sendFn({ phone: targetPhone, text: digestText });
+      if (sendRes.success) {
+        sentCount++;
+        leadsReminded += items.length;
+        if (!options.isManualTest) {
+          for (const item of items) {
+            try {
+              const prevMap = item.lead.fuRemindersSent || {};
+              await (0, import_firestore2.setDoc)(
+                (0, import_firestore2.doc)(db2, "leads", item.lead.id),
+                {
+                  fuRemindersSent: {
+                    ...prevMap,
+                    [item.stage]: nowIso
+                  }
+                },
+                { merge: true }
+              );
+            } catch (markErr) {
+              console.warn(`[WaAutomation] Failed marking fuRemindersSent on ${item.lead.id}:`, markErr);
+            }
+          }
+        }
+      } else {
+        errors.push(`${member.name} (+${targetPhone}): ${sendRes.error || "Gagal kirim"}`);
+      }
+      if (i < entries.length - 1) {
+        await sleep(600);
+      }
+    }
+    const finalRes = {
+      success: errors.length === 0,
+      sentCount,
+      leadsReminded,
+      timestamp: nowIso,
+      summary: sentCount > 0 ? `${options.isManualTest ? "[Tes] " : ""}Terkirim ${sentCount} pesan WA reminder untuk ${leadsReminded} prospek jatuh tempo FU 1-5.` : `Gagal mengirim reminder FU: ${errors.join("; ")}`,
+      errors
+    };
+    await (0, import_firestore2.setDoc)(
+      (0, import_firestore2.doc)(db2, "settings", this.CONFIG_DOC_ID),
+      { fuLastRunAt: nowIso, fuLastResult: finalRes },
+      { merge: true }
+    );
+    return finalRes;
+  }
+  /**
+   * Feature 2: Run Daily Leads Recap per Sales (plus optional Admin/Manager Team Summary)
+   */
+  static async runDailyLeadsRecap(db2, sendFn, options = {}) {
+    const now = /* @__PURE__ */ new Date();
+    const nowIso = now.toISOString();
+    const wib = getWibParts(now);
+    const config2 = options.config || await this.getConfig(db2);
+    if (!options.isManualTest) {
+      if (!config2.dailyRecapEnabled) {
+        return {
+          success: true,
+          date: wib.dateStr,
+          totalLeadsToday: 0,
+          salesNotified: 0,
+          adminNotified: false,
+          timestamp: nowIso,
+          summary: "Rekap Leads Harian sedang nonaktif.",
+          skippedReason: "disabled"
+        };
+      }
+      if (config2.lastDailyRecapDate === wib.dateStr) {
+        return {
+          success: true,
+          date: wib.dateStr,
+          totalLeadsToday: config2.dailyRecapLastResult?.totalLeadsToday || 0,
+          salesNotified: 0,
+          adminNotified: false,
+          timestamp: nowIso,
+          summary: `Rekap harian untuk ${wib.displayDate} sudah terkirim sebelumnya.`,
+          skippedReason: "already_sent_today"
+        };
+      }
+      const targetMin = parseHHmmToMinutes(config2.dailyRecapTime, 17 * 60);
+      if (wib.minutesOfDay < targetMin) {
+        return {
+          success: true,
+          date: wib.dateStr,
+          totalLeadsToday: 0,
+          salesNotified: 0,
+          adminNotified: false,
+          timestamp: nowIso,
+          summary: `Belum waktunya rekap harian (jadwal ${config2.dailyRecapTime} WIB, saat ini ${wib.timeStr} WIB).`,
+          skippedReason: "before_scheduled_time"
+        };
+      }
+    }
+    const [recentLeads, teamMembers] = await Promise.all([
+      this.fetchRecentRealLeads(db2),
+      LeadService.getActiveTeamMembers(db2)
+    ]);
+    const todayLeads = recentLeads.filter((l) => toWibDateStr(l.createdAt) === wib.dateStr);
+    const salesMembers = teamMembers.filter((m) => m.role === "Sales" || m.role === "CS");
+    const memberById = /* @__PURE__ */ new Map();
+    const memberByName = /* @__PURE__ */ new Map();
+    for (const m of teamMembers) {
+      memberById.set(m.id, m);
+      if (m.name) memberByName.set(m.name.trim().toLowerCase(), m);
+    }
+    const statsMap = /* @__PURE__ */ new Map();
+    for (const s of salesMembers) {
+      statsMap.set(s.id, {
+        member: s,
+        salesKey: s.id,
+        salesName: s.name,
+        phone: normalizePhone(s.phone),
+        leads: [],
+        followedUpCount: 0,
+        waitingFuCount: 0,
+        sourceCounts: {}
+      });
+    }
+    for (const lead of todayLeads) {
+      const matchedMember = lead.assignedSalesId && memberById.get(lead.assignedSalesId) || lead.assignedSalesName && memberByName.get(lead.assignedSalesName.trim().toLowerCase()) || null;
+      const key = matchedMember?.id || lead.assignedSalesId || lead.assignedSalesName || "unassigned";
+      const name = matchedMember?.name || lead.assignedSalesName || "Belum Ditugaskan";
+      const phone = matchedMember?.phone ? normalizePhone(matchedMember.phone) : "";
+      if (!statsMap.has(key)) {
+        statsMap.set(key, {
+          member: matchedMember,
+          salesKey: key,
+          salesName: name,
+          phone,
+          leads: [],
+          followedUpCount: 0,
+          waitingFuCount: 0,
+          sourceCounts: {}
+        });
+      }
+      const bucket = statsMap.get(key);
+      bucket.leads.push(lead);
+      const isFollowedUp = Number(lead.followUpStage || 1) > 1;
+      if (isFollowedUp) bucket.followedUpCount++;
+      else bucket.waitingFuCount++;
+      const src = lead.sumberLeads || "Lainnya";
+      bucket.sourceCounts[src] = (bucket.sourceCounts[src] || 0) + 1;
+    }
+    const allStats = Array.from(statsMap.values()).sort((a, b) => b.leads.length - a.leads.length);
+    const errors = [];
+    let salesNotified = 0;
+    let adminNotified = false;
+    const prefix = options.isManualTest ? "[TES] " : "";
+    if (config2.dailyRecapSendToSales && !options.sendAdminOnly) {
+      const recipients = options.targetSalesId ? allStats.filter((s) => s.salesKey === options.targetSalesId) : options.isManualTest ? allStats.filter((s) => isLikelyRealPhoneNumber(s.phone)).slice(0, 1) : allStats;
+      for (let i = 0; i < recipients.length; i++) {
+        const st = recipients[i];
+        if (!isLikelyRealPhoneNumber(st.phone)) continue;
+        if (!options.isManualTest && config2.dailyRecapSkipZeroLeads && st.leads.length === 0) {
+          continue;
+        }
+        const sourceSummary = Object.entries(st.sourceCounts).map(([k, v]) => `${k}: ${v}`).join(", ");
+        const leadLines = st.leads.length > 0 ? st.leads.slice(0, 8).map((l, idx) => `${idx + 1}. ${l.nama} (${l.status} \u2022 T${l.followUpStage || 1})`).join("\n") + (st.leads.length > 8 ? `
+...dan ${st.leads.length - 8} prospek lainnya.` : "") : "_Belum ada prospek baru masuk hari ini._";
+        const salesMsg = `\u{1F4CA} *${prefix}REKAP LEADS HARIAN - ${wib.displayDate}*
+Waktu: ${wib.timeStr} WIB
+
+Halo *${st.salesName}*, berikut rekap perolehan prospek Anda hari ini:
+\u2022 Total Leads Masuk: *${st.leads.length} prospek*
+\u2022 Sudah di-Follow Up (>T1): *${st.followedUpCount}*
+\u2022 Menunggu Follow Up (T1): *${st.waitingFuCount}*
+` + (sourceSummary ? `\u2022 Sumber: ${sourceSummary}
+` : "") + `
+*Daftar Prospek Hari Ini:*
+${leadLines}
+
+Tetap semangat follow-up & closing! \u{1F4AA}`;
+        const sendRes = await sendFn({ phone: st.phone, text: salesMsg });
+        if (sendRes.success) {
+          salesNotified++;
+        } else {
+          errors.push(`Sales ${st.salesName} (+${st.phone}): ${sendRes.error || "Gagal kirim"}`);
+        }
+        if (i < recipients.length - 1) {
+          await sleep(600);
+        }
+      }
+    }
+    if (config2.dailyRecapSendToAdmin) {
+      const explicitAdminPhone = normalizePhone(config2.dailyRecapAdminPhone);
+      const fallbackAdmin = teamMembers.find(
+        (m) => (m.role === "Admin" || m.role === "Owner" || m.role === "Manager") && isLikelyRealPhoneNumber(m.phone)
+      );
+      const adminPhone = isLikelyRealPhoneNumber(explicitAdminPhone) ? explicitAdminPhone : fallbackAdmin ? normalizePhone(fallbackAdmin.phone) : "";
+      if (adminPhone) {
+        const totalFuDone = todayLeads.filter((l) => Number(l.followUpStage || 1) > 1).length;
+        const totalWaiting = todayLeads.length - totalFuDone;
+        const breakdownLines = allStats.filter((s) => s.member || s.leads.length > 0).map(
+          (s, idx) => `${idx + 1}. *${s.salesName}*: *${s.leads.length} lead* (FU: ${s.followedUpCount} | T1: ${s.waitingFuCount})`
+        );
+        const adminMsg = `\u{1F4C8} *${prefix}RINGKASAN LEADS HARIAN TIM (BEST CRM)*
+Tanggal: ${wib.displayDate} \u2022 ${wib.timeStr} WIB
+
+\u2022 Total Leads Masuk Hari Ini: *${todayLeads.length} prospek*
+\u2022 Sudah di-Follow Up (>T1): *${totalFuDone}*
+\u2022 Masih Tahap 1 (Belum FU): *${totalWaiting}*
+
+*Perolehan per Sales:*
+` + (breakdownLines.length > 0 ? breakdownLines.join("\n") : "_Belum ada data sales aktif._") + `
+
+Laporan otomatis oleh BEST Properti CRM.`;
+        const adminRes = await sendFn({ phone: adminPhone, text: adminMsg });
+        if (adminRes.success) {
+          adminNotified = true;
+        } else {
+          errors.push(`Admin (+${adminPhone}): ${adminRes.error || "Gagal kirim"}`);
+        }
+      } else {
+        errors.push("No. WA Admin belum terisi di Pengaturan atau Manajemen Tim.");
+      }
+    }
+    const recapResult = {
+      success: errors.length === 0 && (salesNotified > 0 || adminNotified || todayLeads.length === 0),
+      date: wib.dateStr,
+      totalLeadsToday: todayLeads.length,
+      salesNotified,
+      adminNotified,
+      timestamp: nowIso,
+      summary: errors.length === 0 ? `${prefix}Rekap ${wib.displayDate} (${todayLeads.length} lead) terkirim ke ${salesNotified} Sales${adminNotified ? " & Admin" : ""}.` : `${prefix}Sebagian/gagal kirim rekap: ${errors.join("; ")}`,
+      errors
+    };
+    const updateDoc = {
+      dailyRecapLastResult: recapResult
+    };
+    if (!options.isManualTest && (salesNotified > 0 || adminNotified || todayLeads.length === 0 && config2.dailyRecapSkipZeroLeads && !config2.dailyRecapSendToAdmin)) {
+      updateDoc.lastDailyRecapDate = wib.dateStr;
+    }
+    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db2, "settings", this.CONFIG_DOC_ID), updateDoc, { merge: true });
+    return recapResult;
+  }
+  /**
+   * Master Cron Runner invoked by cron-job.org / GitHub Actions
+   */
+  static async runScheduledAutomation(db2, sendFn) {
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    const config2 = await this.getConfig(db2);
+    await (0, import_firestore2.setDoc)(
+      (0, import_firestore2.doc)(db2, "settings", this.CONFIG_DOC_ID),
+      { lastCronPingAt: nowIso },
+      { merge: true }
+    );
+    const fuResult = await this.runFollowUpReminders(db2, sendFn, { config: config2 });
+    const recapResult = await this.runDailyLeadsRecap(db2, sendFn, { config: config2 });
+    return {
+      success: true,
+      executedAt: nowIso,
+      wibTime: getWibParts(/* @__PURE__ */ new Date()),
+      followUpReminder: fuResult,
+      dailyRecap: recapResult
+    };
   }
 };
 
@@ -2283,10 +2915,10 @@ function getFirebaseConfig() {
   };
   return cachedConfig;
 }
-async function getFirestoreDocREST(collection3, docId) {
+async function getFirestoreDocREST(collection4, docId) {
   const config2 = getFirebaseConfig();
   const databaseId2 = config2.firestoreDatabaseId || "(default)";
-  const url = `https://firestore.googleapis.com/v1/projects/${config2.projectId}/databases/${databaseId2}/documents/${collection3}/${docId}?key=${config2.apiKey}`;
+  const url = `https://firestore.googleapis.com/v1/projects/${config2.projectId}/databases/${databaseId2}/documents/${collection4}/${docId}?key=${config2.apiKey}`;
   try {
     const res = await fetch(url, {
       method: "GET",
@@ -2299,7 +2931,7 @@ async function getFirestoreDocREST(collection3, docId) {
     }
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      console.warn(`[FirestoreREST] GET ${collection3}/${docId} returned ${res.status}: ${errBody}`);
+      console.warn(`[FirestoreREST] GET ${collection4}/${docId} returned ${res.status}: ${errBody}`);
       return { exists: false };
     }
     const json = await res.json();
@@ -2323,11 +2955,11 @@ async function getFirestoreDocREST(collection3, docId) {
     }
     return { exists: true, data: parsedData };
   } catch (err) {
-    console.warn(`[FirestoreREST] Network error getting ${collection3}/${docId}:`, err?.message || err);
+    console.warn(`[FirestoreREST] Network error getting ${collection4}/${docId}:`, err?.message || err);
     return { exists: false };
   }
 }
-async function setFirestoreDocREST(collection3, docId, data) {
+async function setFirestoreDocREST(collection4, docId, data) {
   const config2 = getFirebaseConfig();
   const databaseId2 = config2.firestoreDatabaseId || "(default)";
   const fields = {};
@@ -2353,7 +2985,7 @@ async function setFirestoreDocREST(collection3, docId, data) {
     }
   }
   const queryParams = [`key=${config2.apiKey}`, ...fieldPaths].join("&");
-  const url = `https://firestore.googleapis.com/v1/projects/${config2.projectId}/databases/${databaseId2}/documents/${collection3}/${docId}?${queryParams}`;
+  const url = `https://firestore.googleapis.com/v1/projects/${config2.projectId}/databases/${databaseId2}/documents/${collection4}/${docId}?${queryParams}`;
   try {
     const res = await fetch(url, {
       method: "PATCH",
@@ -2365,12 +2997,12 @@ async function setFirestoreDocREST(collection3, docId, data) {
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      console.warn(`[FirestoreREST] PATCH ${collection3}/${docId} failed (${res.status}):`, errText);
+      console.warn(`[FirestoreREST] PATCH ${collection4}/${docId} failed (${res.status}):`, errText);
       return false;
     }
     return true;
   } catch (err) {
-    console.warn(`[FirestoreREST] Network error setting ${collection3}/${docId}:`, err?.message || err);
+    console.warn(`[FirestoreREST] Network error setting ${collection4}/${docId}:`, err?.message || err);
     return false;
   }
 }
@@ -2943,7 +3575,7 @@ if (!isServerlessRuntime) {
         if (luaContent.includes(needle)) {
           const bypassCode = `-- Allow public webhooks and public health check to bypass auth bridge
 local request_uri = ngx.var.uri or ""
-if string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") then
+if string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") or string.match(request_uri, "^/api/automation") then
   return
 end
 `;
@@ -2963,7 +3595,7 @@ end
   }
 }
 try {
-  (0, import_firestore2.setLogLevel)("error");
+  (0, import_firestore3.setLogLevel)("error");
 } catch {
 }
 var originalConsoleWarn = console.warn;
@@ -3097,9 +3729,9 @@ try {
   console.warn("[Server] Using default embedded Firebase configuration:", e?.message || e);
 }
 var appFirebase = (0, import_app.getApps)().length > 0 ? (0, import_app.getApp)() : (0, import_app.initializeApp)(firebaseConfig);
-var db = (0, import_firestore2.getFirestore)(appFirebase, firebaseConfig.firestoreDatabaseId || "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647");
+var db = (0, import_firestore3.getFirestore)(appFirebase, firebaseConfig.firestoreDatabaseId || "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647");
 try {
-  (0, import_firestore2.setLogLevel)("error");
+  (0, import_firestore3.setLogLevel)("error");
 } catch {
 }
 var aiClient = null;
@@ -3146,7 +3778,7 @@ async function ensureFonnteTokenLoaded(forceReload = false) {
   }
   fonnteHydrationPromise = (async () => {
     try {
-      const fonnteDoc = await (0, import_firestore2.getDoc)((0, import_firestore2.doc)(db, "settings", "fonnte_config"));
+      const fonnteDoc = await (0, import_firestore3.getDoc)((0, import_firestore3.doc)(db, "settings", "fonnte_config"));
       if (fonnteDoc.exists()) {
         const data = fonnteDoc.data();
         if (data?.token && typeof data.token === "string" && data.token.trim() !== "") {
@@ -3192,7 +3824,7 @@ app.get("/api/chat/debug-webhook", async (req, res) => {
   const isQuotaLocked = Date.now() < firestoreQuotaExceededUntil;
   if (!persistentLog && !isQuotaLocked) {
     try {
-      const snap = await (0, import_firestore2.getDoc)((0, import_firestore2.doc)(db, "settings", "fonnte_webhook_log"));
+      const snap = await (0, import_firestore3.getDoc)((0, import_firestore3.doc)(db, "settings", "fonnte_webhook_log"));
       if (snap.exists()) {
         persistentLog = snap.data();
         if (persistentLog && (persistentLog.status === "processed_success" || persistentLog.status === "ping_acknowledged" || persistentLog.status === "ignored_duplicate") && persistentLog.error) {
@@ -3209,11 +3841,11 @@ app.get("/api/chat/debug-webhook", async (req, res) => {
   }
   if (persistentRecentMessages.length === 0 && !isQuotaLocked) {
     try {
-      const q = (0, import_firestore2.query)(
-        (0, import_firestore2.collection)(db, "chat_messages"),
-        (0, import_firestore2.where)("direction", "==", "inbound")
+      const q = (0, import_firestore3.query)(
+        (0, import_firestore3.collection)(db, "chat_messages"),
+        (0, import_firestore3.where)("direction", "==", "inbound")
       );
-      const snap = await (0, import_firestore2.getDocs)(q);
+      const snap = await (0, import_firestore3.getDocs)(q);
       if (!snap.empty) {
         persistentRecentMessages = snap.docs.map((d) => {
           const data = d.data();
@@ -3331,7 +3963,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
     console.log(`[WEBHOOK INBOUND] Received WhatsApp webhook: Content-Type=${contentType}, Provider=${lastWebhookDebugLog.provider}, Fields=[${rawKeys.join(", ")}]`);
     const persistWebhookLogToFirestore = async (logData) => {
       try {
-        await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "settings", "fonnte_webhook_log"), {
+        await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "settings", "fonnte_webhook_log"), {
           ...logData,
           error: logData?.error ? String(logData.error) : null,
           updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -3423,7 +4055,7 @@ ${waLink}`;
           providerMessageId: sendRes.providerMessageId
         };
         try {
-          await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "settings", "sales_rotator_config"), { lastSalesNotify: notifyLog }, { merge: true });
+          await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "settings", "sales_rotator_config"), { lastSalesNotify: notifyLog }, { merge: true });
         } catch (logErr) {
           console.warn("[Webhook] Notice persisting lastSalesNotify:", logErr);
         }
@@ -3494,7 +4126,7 @@ ${waLink}`;
       lastWebhookDebugLog.status = "error";
       lastWebhookDebugLog.error = err?.message || String(err);
       try {
-        await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "settings", "fonnte_webhook_log"), {
+        await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "settings", "fonnte_webhook_log"), {
           ...lastWebhookDebugLog,
           updatedAt: (/* @__PURE__ */ new Date()).toISOString()
         }, { merge: true });
@@ -3530,8 +4162,8 @@ app.all("/api/chat/send", async (req, res) => {
       createdAt: nowIso,
       senderName: senderName || "CS"
     };
-    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "chat_messages", newMsgId), outboundMsg);
-    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "chat_conversations", targetConvId), {
+    await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "chat_messages", newMsgId), outboundMsg);
+    await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "chat_conversations", targetConvId), {
       lastMessage: text,
       lastMessageAt: nowIso,
       unreadCount: 0,
@@ -3584,7 +4216,7 @@ app.post("/api/chat/fonnte-config", async (req, res) => {
     const cleanToken = (token || "").trim();
     if (!cleanToken) {
       WhatsAppProvider.setFonnteToken(null);
-      await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "settings", "fonnte_config"), {
+      await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "settings", "fonnte_config"), {
         token: "",
         configured: false,
         updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -3592,7 +4224,7 @@ app.post("/api/chat/fonnte-config", async (req, res) => {
       return res.json({ success: true, message: "Token Fonnte berhasil dihapus.", configured: false });
     }
     WhatsAppProvider.setFonnteToken(cleanToken);
-    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "settings", "fonnte_config"), {
+    await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "settings", "fonnte_config"), {
       token: cleanToken,
       configured: true,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -3692,7 +4324,7 @@ Jika pesan ini masuk, notifikasi WA otomatis lead baru via Fonnte sudah berjalan
       providerMessageId: sendRes.providerMessageId
     };
     try {
-      await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "settings", "sales_rotator_config"), { lastSalesNotify: notifyLog }, { merge: true });
+      await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "settings", "sales_rotator_config"), { lastSalesNotify: notifyLog }, { merge: true });
     } catch {
     }
     return res.json({
@@ -3707,6 +4339,103 @@ Jika pesan ini masuk, notifikasi WA otomatis lead baru via Fonnte sudah berjalan
     return res.status(500).json({
       success: false,
       error: err?.message || "Gagal menjalankan tes notifikasi WA Sales PIC."
+    });
+  }
+});
+app.get("/api/automation/config", async (_req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const config2 = await WaAutomationService.getConfig(db);
+    return res.json({ success: true, config: config2 });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal memuat konfigurasi otomatisasi WA."
+    });
+  }
+});
+app.post("/api/automation/config", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const config2 = await WaAutomationService.saveConfig(db, req.body || {});
+    return res.json({ success: true, config: config2 });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal menyimpan konfigurasi otomatisasi WA."
+    });
+  }
+});
+app.all("/api/automation/run-cron", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Cron-Secret");
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(200);
+  }
+  try {
+    const config2 = await WaAutomationService.getConfig(db);
+    const authHeader = String(req.headers.authorization || "");
+    const bearerKey = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const providedKey = String(
+      req.query.key || req.headers["x-cron-secret"] || bearerKey || req.body?.key || ""
+    ).trim();
+    const envSecret = (process.env.CRON_SECRET || "").trim();
+    const validKey = providedKey && (providedKey === config2.cronSecret || envSecret && providedKey === envSecret);
+    if (!validKey) {
+      return res.status(401).json({
+        success: false,
+        error: "Unauthorized: kunci cron (?key=...) tidak valid atau belum disertakan."
+      });
+    }
+    const result = await WaAutomationService.runScheduledAutomation(
+      db,
+      (opts) => sendMessageWithTokenRetry(opts)
+    );
+    return res.status(200).json(result);
+  } catch (err) {
+    console.error("[Automation Cron] Error:", err);
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Terjadi kendala saat menjalankan cron otomatisasi WA."
+    });
+  }
+});
+app.post("/api/automation/test-fu-reminder", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const { salesId } = req.body || {};
+    const result = await WaAutomationService.runFollowUpReminders(
+      db,
+      (opts) => sendMessageWithTokenRetry(opts),
+      { isManualTest: true, targetSalesId: typeof salesId === "string" && salesId ? salesId : void 0 }
+    );
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal menjalankan tes reminder Follow-Up."
+    });
+  }
+});
+app.post("/api/automation/test-daily-recap", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const { salesId, sendAdminOnly } = req.body || {};
+    const result = await WaAutomationService.runDailyLeadsRecap(
+      db,
+      (opts) => sendMessageWithTokenRetry(opts),
+      {
+        isManualTest: true,
+        targetSalesId: typeof salesId === "string" && salesId ? salesId : void 0,
+        sendAdminOnly: Boolean(sendAdminOnly)
+      }
+    );
+    return res.json(result);
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal menjalankan tes rekap leads harian."
     });
   }
 });
@@ -3753,7 +4482,7 @@ app.all("/api/chat/toggle-device-status", async (req, res) => {
       delete process.env.WHATSAPP_FORCE_DISCONNECT;
     }
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "chat_devices", deviceId), {
+    await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "chat_devices", deviceId), {
       id: deviceId,
       name: "CS ARCADIA",
       phone: "6285166318838",
@@ -3773,7 +4502,7 @@ app.all("/api/chat/retry", async (req, res) => {
     }
     const result = await WhatsAppProvider.sendMessage({ phone, text, deviceId });
     const newStatus = result.success ? "sent" : "failed";
-    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "chat_messages", messageId), {
+    await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "chat_messages", messageId), {
       status: newStatus,
       providerMessageId: result.providerMessageId,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -4214,10 +4943,10 @@ app.post("/api/meta/conversion", async (req, res) => {
       standardEventName = "Purchase";
     }
   }
-  const crypto = await import("crypto");
+  const crypto2 = await import("crypto");
   const hashString = (str) => {
     if (!str || str.trim() === "") return null;
-    return crypto.createHash("sha256").update(str.trim().toLowerCase()).digest("hex");
+    return crypto2.createHash("sha256").update(str.trim().toLowerCase()).digest("hex");
   };
   const emailHash = hashString(lead.email || "");
   let phoneRaw = lead.nomorWa || "";
@@ -4398,7 +5127,7 @@ Penting:
     finalNomorWa = normalizePhone(finalNomorWa) || "6281234567890";
     if (!finalNamaProyek || finalNamaProyek.trim() === "") {
       try {
-        const projSnapshot = await (0, import_firestore2.getDocs)((0, import_firestore2.collection)(db, "projects"));
+        const projSnapshot = await (0, import_firestore3.getDocs)((0, import_firestore3.collection)(db, "projects"));
         const firstProj = projSnapshot.docs[0]?.data();
         if (firstProj) {
           finalNamaProyek = firstProj.name;
@@ -4413,10 +5142,10 @@ Penting:
     let inputtedBySalesId = "system";
     let inputtedBySalesName = "System (Ping CRM Webhook)";
     try {
-      const teamSnapshot = await (0, import_firestore2.getDocs)((0, import_firestore2.collection)(db, "team_members"));
+      const teamSnapshot = await (0, import_firestore3.getDocs)((0, import_firestore3.collection)(db, "team_members"));
       const teamMembers = [];
-      teamSnapshot.forEach((doc3) => {
-        teamMembers.push({ id: doc3.id, ...doc3.data() });
+      teamSnapshot.forEach((doc4) => {
+        teamMembers.push({ id: doc4.id, ...doc4.data() });
       });
       if (cs_name) {
         const matchedCs = teamMembers.find(
@@ -4474,7 +5203,7 @@ Penting:
         }
       ]
     };
-    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "leads", leadId), newLead);
+    await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "leads", leadId), newLead);
     const logId = "log-ping-" + Date.now();
     const newLog = {
       id: logId,
@@ -4484,7 +5213,7 @@ Penting:
       timestamp: nowIso,
       details: `Prospek baru '${finalNama}' masuk secara real-time dari Chat CRM Ping, diterima CS '${inputtedBySalesName}' dan berhasil disimpan.`
     };
-    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "user_activity_logs", logId), newLog);
+    await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "user_activity_logs", logId), newLog);
     console.log("Lead berhasil disimpan otomatis:", newLead);
     res.status(200).json({
       success: true,
@@ -4554,7 +5283,7 @@ app.post("/api/webhooks/berdu", async (req, res) => {
     phone = normalizePhone(phone) || "6281234567890";
     if (!projectName || projectName.trim() === "") {
       try {
-        const projSnapshot = await (0, import_firestore2.getDocs)((0, import_firestore2.collection)(db, "projects"));
+        const projSnapshot = await (0, import_firestore3.getDocs)((0, import_firestore3.collection)(db, "projects"));
         const firstProj = projSnapshot.docs[0]?.data();
         if (firstProj) {
           projectName = firstProj.name;
@@ -4569,10 +5298,10 @@ app.post("/api/webhooks/berdu", async (req, res) => {
     let inputtedBySalesId = "system";
     let inputtedBySalesName = "Berdu LP Integrator";
     try {
-      const teamSnapshot = await (0, import_firestore2.getDocs)((0, import_firestore2.collection)(db, "team_members"));
+      const teamSnapshot = await (0, import_firestore3.getDocs)((0, import_firestore3.collection)(db, "team_members"));
       const teamMembers = [];
-      teamSnapshot.forEach((doc3) => {
-        teamMembers.push({ id: doc3.id, ...doc3.data() });
+      teamSnapshot.forEach((doc4) => {
+        teamMembers.push({ id: doc4.id, ...doc4.data() });
       });
       const activeCs = teamMembers.filter((m) => (m.role === "CS" || m.role === "Sales") && m.status === "active");
       if (activeCs.length > 0) {
@@ -4593,13 +5322,13 @@ app.post("/api/webhooks/berdu", async (req, res) => {
           inputtedBySalesId = matchedCs.id;
           inputtedBySalesName = matchedCs.name;
         } else {
-          const leadsSnapshot = await (0, import_firestore2.getDocs)((0, import_firestore2.collection)(db, "leads"));
+          const leadsSnapshot = await (0, import_firestore3.getDocs)((0, import_firestore3.collection)(db, "leads"));
           const leadCounts = {};
           activeCs.forEach((cs) => {
             leadCounts[cs.id] = 0;
           });
-          leadsSnapshot.forEach((doc3) => {
-            const l = doc3.data();
+          leadsSnapshot.forEach((doc4) => {
+            const l = doc4.data();
             if (l.assignedSalesId && leadCounts[l.assignedSalesId] !== void 0) {
               leadCounts[l.assignedSalesId] += 1;
             }
@@ -4653,7 +5382,7 @@ app.post("/api/webhooks/berdu", async (req, res) => {
         }
       ]
     };
-    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "leads", leadId), newLead);
+    await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "leads", leadId), newLead);
     const logId = "log-berdu-" + Date.now();
     const newLog = {
       id: logId,
@@ -4663,7 +5392,7 @@ app.post("/api/webhooks/berdu", async (req, res) => {
       timestamp: nowIso,
       details: `Prospek baru '${name}' masuk dari Landing Page Berdu, otomatis ditugaskan ke CS '${inputtedBySalesName}'.`
     };
-    await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db, "user_activity_logs", logId), newLog);
+    await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "user_activity_logs", logId), newLog);
     console.log("Lead Berdu berhasil disimpan:", newLead);
     const pingCrmUrl = "https://chat.ping.co.id/webhook/eccd7569-d0ce-42bd-96f8-7705c9a48311";
     let pingForwarded = false;

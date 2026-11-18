@@ -1,0 +1,715 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Bell,
+  BarChart3,
+  Clock,
+  Copy,
+  Check,
+  CheckCircle,
+  XCircle,
+  RefreshCw,
+  Zap,
+  Save,
+  ExternalLink,
+  CalendarClock,
+  AlertTriangle,
+  Info,
+} from "lucide-react";
+import { doc, onSnapshot, setDoc } from "firebase/firestore";
+import { db } from "../../firebase";
+import { TeamMember } from "../../types";
+
+type FuStageKey = "1" | "2" | "3" | "4" | "5";
+
+interface FuStageSchedule {
+  enabled: boolean;
+  delayValue: number;
+  delayUnit: "hours" | "days";
+}
+
+interface AutomationConfigState {
+  cronSecret: string;
+  fuReminderEnabled: boolean;
+  fuActiveHoursStart: string;
+  fuActiveHoursEnd: string;
+  fuSchedules: Record<FuStageKey, FuStageSchedule>;
+  fuLastRunAt?: string;
+  fuLastResult?: {
+    success: boolean;
+    sentCount: number;
+    leadsReminded: number;
+    timestamp: string;
+    summary: string;
+    errors?: string[];
+  } | null;
+
+  dailyRecapEnabled: boolean;
+  dailyRecapTime: string;
+  dailyRecapSendToSales: boolean;
+  dailyRecapSendToAdmin: boolean;
+  dailyRecapAdminPhone: string;
+  dailyRecapSkipZeroLeads: boolean;
+  lastDailyRecapDate?: string;
+  dailyRecapLastResult?: {
+    success: boolean;
+    date: string;
+    totalLeadsToday: number;
+    salesNotified: number;
+    adminNotified: boolean;
+    timestamp: string;
+    summary: string;
+    errors?: string[];
+  } | null;
+
+  lastCronPingAt?: string;
+  updatedAt?: string;
+}
+
+const DEFAULT_STATE: AutomationConfigState = {
+  cronSecret: "",
+  fuReminderEnabled: false,
+  fuActiveHoursStart: "08:00",
+  fuActiveHoursEnd: "20:00",
+  fuSchedules: {
+    "1": { enabled: true, delayValue: 2, delayUnit: "hours" },
+    "2": { enabled: true, delayValue: 1, delayUnit: "days" },
+    "3": { enabled: true, delayValue: 3, delayUnit: "days" },
+    "4": { enabled: true, delayValue: 5, delayUnit: "days" },
+    "5": { enabled: true, delayValue: 7, delayUnit: "days" },
+  },
+  fuLastRunAt: "",
+  fuLastResult: null,
+  dailyRecapEnabled: false,
+  dailyRecapTime: "17:00",
+  dailyRecapSendToSales: true,
+  dailyRecapSendToAdmin: true,
+  dailyRecapAdminPhone: "",
+  dailyRecapSkipZeroLeads: true,
+  lastDailyRecapDate: "",
+  dailyRecapLastResult: null,
+  lastCronPingAt: "",
+};
+
+const FU_STAGE_KEYS: FuStageKey[] = ["1", "2", "3", "4", "5"];
+
+interface WaAutomationSettingsPanelProps {
+  effectiveOrigin: string;
+  fonnteStatus: "CONNECTED" | "DISCONNECTED" | "NOT_CONFIGURED" | "ERROR" | null;
+  activeTeamMembers: TeamMember[];
+}
+
+export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps> = ({
+  effectiveOrigin,
+  fonnteStatus,
+  activeTeamMembers,
+}) => {
+  const [config, setConfig] = useState<AutomationConfigState>(DEFAULT_STATE);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testingFu, setTestingFu] = useState(false);
+  const [testingRecap, setTestingRecap] = useState(false);
+  const [runningCronNow, setRunningCronNow] = useState(false);
+  const [copiedCronUrl, setCopiedCronUrl] = useState(false);
+  const [selectedTestSalesId, setSelectedTestSalesId] = useState<string>("");
+
+  const salesOptions = useMemo(
+    () => activeTeamMembers.filter((m) => m.role === "Sales" || m.role === "CS"),
+    [activeTeamMembers]
+  );
+
+  const fallbackAdminMember = useMemo(
+    () => activeTeamMembers.find((m) => m.role === "Admin" || m.role === "Owner" || m.role === "Manager"),
+    [activeTeamMembers]
+  );
+
+  const cronUrl = useMemo(() => {
+    const cleanOrigin = effectiveOrigin.replace(/\/$/, "");
+    const keyPart = config.cronSecret ? `?key=${config.cronSecret}` : "";
+    return `${cleanOrigin}/api/automation/run-cron${keyPart}`;
+  }, [effectiveOrigin, config.cronSecret]);
+
+  // Load via backend API (auto-generates cronSecret if first time) + subscribe real-time to Firestore
+  useEffect(() => {
+    let mounted = true;
+
+    const loadInitial = async () => {
+      try {
+        const res = await fetch("/api/automation/config");
+        if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
+          const data = await res.json();
+          if (mounted && data?.config) {
+            setConfig((prev) => ({
+              ...prev,
+              ...data.config,
+              fuSchedules: { ...DEFAULT_STATE.fuSchedules, ...(data.config.fuSchedules || {}) },
+            }));
+          }
+        }
+      } catch (err) {
+        console.warn("Could not fetch /api/automation/config:", err);
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    };
+
+    loadInitial();
+
+    const unsub = onSnapshot(
+      doc(db, "settings", "wa_automation_config"),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as Partial<AutomationConfigState>;
+        setConfig((prev) => ({
+          ...prev,
+          ...data,
+          fuSchedules: { ...DEFAULT_STATE.fuSchedules, ...(data.fuSchedules || {}) },
+        }));
+        setLoading(false);
+      },
+      (err) => {
+        console.warn("Firestore wa_automation_config listener notice:", err);
+      }
+    );
+
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, []);
+
+  const handleSaveConfig = async (override?: Partial<AutomationConfigState> & { regenerateSecret?: boolean }) => {
+    setSaving(true);
+    setSaveFeedback(null);
+    const merged: AutomationConfigState = {
+      ...config,
+      ...(override || {}),
+      updatedAt: new Date().toISOString(),
+    };
+    setConfig(merged);
+
+    try {
+      const res = await fetch("/api/automation/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fuReminderEnabled: merged.fuReminderEnabled,
+          fuActiveHoursStart: merged.fuActiveHoursStart,
+          fuActiveHoursEnd: merged.fuActiveHoursEnd,
+          fuSchedules: merged.fuSchedules,
+          dailyRecapEnabled: merged.dailyRecapEnabled,
+          dailyRecapTime: merged.dailyRecapTime,
+          dailyRecapSendToSales: merged.dailyRecapSendToSales,
+          dailyRecapSendToAdmin: merged.dailyRecapSendToAdmin,
+          dailyRecapAdminPhone: merged.dailyRecapAdminPhone,
+          dailyRecapSkipZeroLeads: merged.dailyRecapSkipZeroLeads,
+          regenerateSecret: Boolean(override?.regenerateSecret),
+        }),
+      });
+
+      if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
+        const data = await res.json();
+        if (data?.config) {
+          setConfig((prev) => ({ ...prev, ...data.config }));
+        }
+        setSaveFeedback({ ok: true, text: "Pengaturan Otomatisasi WA Fonnte berhasil disimpan!" });
+      } else {
+        // Direct Firestore fallback
+        await setDoc(doc(db, "settings", "wa_automation_config"), merged, { merge: true });
+        setSaveFeedback({ ok: true, text: "Pengaturan berhasil disimpan ke Firestore!" });
+      }
+    } catch (err: any) {
+      try {
+        await setDoc(doc(db, "settings", "wa_automation_config"), merged, { merge: true });
+        setSaveFeedback({ ok: true, text: "Pengaturan tersimpan ke Firestore!" });
+      } catch (fbErr: any) {
+        setSaveFeedback({ ok: false, text: `Gagal menyimpan: ${fbErr?.message || err?.message || "Error"}` });
+      }
+    } finally {
+      setSaving(false);
+      setTimeout(() => setSaveFeedback(null), 4000);
+    }
+  };
+
+  const handleUpdateFuStage = (stage: FuStageKey, patch: Partial<FuStageSchedule>) => {
+    setConfig((prev) => ({
+      ...prev,
+      fuSchedules: {
+        ...prev.fuSchedules,
+        [stage]: {
+          ...prev.fuSchedules[stage],
+          ...patch,
+        },
+      },
+    }));
+  };
+
+  const handleTestFuReminder = async () => {
+    setTestingFu(true);
+    setSaveFeedback(null);
+    try {
+      const res = await fetch("/api/automation/test-fu-reminder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ salesId: selectedTestSalesId || undefined }),
+      });
+      const data = await res.json();
+      setSaveFeedback({
+        ok: Boolean(data?.success),
+        text: data?.summary || data?.error || "Uji kirim Reminder FU selesai.",
+      });
+    } catch (err: any) {
+      setSaveFeedback({ ok: false, text: `Gagal uji Reminder FU: ${err?.message || err}` });
+    } finally {
+      setTestingFu(false);
+    }
+  };
+
+  const handleTestDailyRecap = async () => {
+    setTestingRecap(true);
+    setSaveFeedback(null);
+    try {
+      const res = await fetch("/api/automation/test-daily-recap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ salesId: selectedTestSalesId || undefined }),
+      });
+      const data = await res.json();
+      setSaveFeedback({
+        ok: Boolean(data?.success),
+        text: data?.summary || data?.error || "Uji kirim Rekap Harian selesai.",
+      });
+    } catch (err: any) {
+      setSaveFeedback({ ok: false, text: `Gagal uji Rekap Harian: ${err?.message || err}` });
+    } finally {
+      setTestingRecap(false);
+    }
+  };
+
+  const handleRunCronNow = async () => {
+    if (!config.cronSecret) return;
+    setRunningCronNow(true);
+    setSaveFeedback(null);
+    try {
+      const res = await fetch(`/api/automation/run-cron?key=${encodeURIComponent(config.cronSecret)}`);
+      const data = await res.json();
+      if (res.ok && data?.success) {
+        const fuSum = data.followUpReminder?.summary || "";
+        const recapSum = data.dailyRecap?.summary || "";
+        setSaveFeedback({
+          ok: true,
+          text: `Cron berjalan normal (${data.wibTime?.timeStr || ""} WIB). FU: ${fuSum} | Rekap: ${recapSum}`,
+        });
+      } else {
+        setSaveFeedback({ ok: false, text: data?.error || "Cron gagal dijalankan." });
+      }
+    } catch (err: any) {
+      setSaveFeedback({ ok: false, text: `Gagal menjalankan cron: ${err?.message || err}` });
+    } finally {
+      setRunningCronNow(false);
+    }
+  };
+
+  const handleCopyCronUrl = () => {
+    navigator.clipboard.writeText(cronUrl);
+    setCopiedCronUrl(true);
+    setTimeout(() => setCopiedCronUrl(false), 2500);
+  };
+
+  return (
+    <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+        <div className="flex items-center gap-2">
+          <CalendarClock className="w-4.5 h-4.5 text-emerald-600" />
+          <div>
+            <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100 uppercase tracking-wider">
+              Otomatisasi WA Fonnte: Reminder FU 1–5 & Rekap Harian
+            </h3>
+            <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+              Kirim pengingat Follow-Up 1 s/d 5 terjadwal & laporan total leads harian otomatis ke WA Sales & Admin (Zona Waktu WIB).
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={saving || loading}
+          onClick={() => handleSaveConfig()}
+          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+        >
+          <Save className={`w-3.5 h-3.5 ${saving ? "animate-spin" : ""}`} />
+          <span>{saving ? "Menyimpan..." : "Simpan Jadwal"}</span>
+        </button>
+      </div>
+
+      {fonnteStatus && fonnteStatus !== "CONNECTED" && (
+        <div className="px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[10.5px] flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            Pastikan Token Fonnte di atas sudah tersimpan & status perangkat <strong>CONNECTED</strong> agar pesan otomatis terkirim ke WA tim.
+          </span>
+        </div>
+      )}
+
+      {saveFeedback && (
+        <div
+          className={`px-3 py-2 rounded-lg border text-[11px] font-medium flex items-center gap-2 ${
+            saveFeedback.ok
+              ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+              : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300"
+          }`}
+        >
+          {saveFeedback.ok ? <CheckCircle className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
+          <span>{saveFeedback.text}</span>
+        </div>
+      )}
+
+      {/* Optional Target Sales selector for Uji Kirim */}
+      {salesOptions.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/80 dark:border-slate-800 text-[11px]">
+          <span className="text-slate-600 dark:text-slate-300 font-medium flex items-center gap-1.5">
+            <Info className="w-3.5 h-3.5 text-blue-500" />
+            <span>Target Sales untuk tombol <strong>Tes Kirim</strong> (tidak mengganggu antrean):</span>
+          </span>
+          <select
+            value={selectedTestSalesId}
+            onChange={(e) => setSelectedTestSalesId(e.target.value)}
+            className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-700 dark:text-slate-200 font-medium outline-none"
+          >
+            <option value="">Otomatis (Sales Pertama Aktif)</option>
+            {salesOptions.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.phone || "No. WA kosong"})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* BLOCK 1: Reminder Follow-Up 1-5 */}
+      <div className="p-4 rounded-xl bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-slate-800 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Bell className="w-4 h-4 text-blue-600" />
+            <span className="font-bold text-xs text-slate-800 dark:text-slate-100">
+              1. Reminder Follow-Up 1 – 5 via WA (Mode Rekap Hemat Kuota)
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={testingFu}
+              onClick={handleTestFuReminder}
+              className="px-2.5 py-1 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              <Zap className={`w-3 h-3 ${testingFu ? "animate-pulse" : ""}`} />
+              <span>{testingFu ? "Mengirim Tes..." : "Tes Kirim Reminder FU"}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+            <input
+              type="checkbox"
+              checked={config.fuReminderEnabled}
+              onChange={(e) => setConfig((prev) => ({ ...prev, fuReminderEnabled: e.target.checked }))}
+              className="rounded text-blue-600 focus:ring-0 cursor-pointer"
+            />
+            <span>Aktifkan Pengingat Otomatis Follow-Up 1 s/d 5 ke Sales PIC</span>
+          </label>
+
+          <div className="flex items-center gap-2 text-[10.5px] text-slate-600 dark:text-slate-300">
+            <Clock className="w-3.5 h-3.5 text-slate-400" />
+            <span>Jam Aktif (WIB):</span>
+            <input
+              type="time"
+              value={config.fuActiveHoursStart}
+              onChange={(e) => setConfig((prev) => ({ ...prev, fuActiveHoursStart: e.target.value }))}
+              className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono"
+            />
+            <span>s/d</span>
+            <input
+              type="time"
+              value={config.fuActiveHoursEnd}
+              onChange={(e) => setConfig((prev) => ({ ...prev, fuActiveHoursEnd: e.target.value }))}
+              className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono"
+            />
+          </div>
+        </div>
+
+        {/* Grid 5 Follow-Up Stages */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-1">
+          {FU_STAGE_KEYS.map((stageKey) => {
+            const sched = config.fuSchedules[stageKey];
+            return (
+              <div
+                key={stageKey}
+                className={`p-2.5 rounded-lg border space-y-2 transition-colors ${
+                  sched.enabled
+                    ? "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700"
+                    : "bg-slate-100/70 dark:bg-slate-900/40 border-slate-200/60 dark:border-slate-800 opacity-65"
+                }`}
+              >
+                <label className="flex items-center justify-between cursor-pointer">
+                  <span className="font-bold text-[11px] text-slate-800 dark:text-slate-100">
+                    Follow-Up {stageKey}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={sched.enabled}
+                    onChange={(e) => handleUpdateFuStage(stageKey, { enabled: e.target.checked })}
+                    className="rounded text-blue-600 focus:ring-0 cursor-pointer"
+                  />
+                </label>
+                <div className="text-[9.5px] text-slate-500 dark:text-slate-400">
+                  {stageKey === "1" ? "Setelah lead masuk:" : `Setelah FU ${Number(stageKey) - 1}:`}
+                </div>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    disabled={!sched.enabled}
+                    value={sched.delayValue}
+                    onChange={(e) =>
+                      handleUpdateFuStage(stageKey, { delayValue: Math.max(1, Number(e.target.value) || 1) })
+                    }
+                    className="w-14 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 outline-none"
+                  />
+                  <select
+                    disabled={!sched.enabled}
+                    value={sched.delayUnit}
+                    onChange={(e) =>
+                      handleUpdateFuStage(stageKey, { delayUnit: e.target.value as "hours" | "days" })
+                    }
+                    className="flex-1 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] text-slate-700 dark:text-slate-200 outline-none"
+                  >
+                    <option value="hours">Jam</option>
+                    <option value="days">Hari</option>
+                  </select>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+          * Sistem mengelompokkan seluruh prospek jatuh tempo milik 1 Sales ke dalam <strong>1 pesan WA ringkas</strong> (anti-spam & hemat kuota Fonnte) dan otomatis mengecualikan prospek yang sudah Closing/Booking/NQ.
+        </p>
+
+        {config.fuLastResult && (
+          <div
+            className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] flex items-center gap-1.5 ${
+              config.fuLastResult.success
+                ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {config.fuLastResult.success ? (
+              <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <XCircle className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>
+              <strong>Status FU Terakhir:</strong> {config.fuLastResult.summary} (
+              {new Date(config.fuLastResult.timestamp).toLocaleString("id-ID")})
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* BLOCK 2: Daily Leads Recap per Sales */}
+      <div className="p-4 rounded-xl bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-slate-800 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="w-4 h-4 text-emerald-600" />
+            <span className="font-bold text-xs text-slate-800 dark:text-slate-100">
+              2. Rekap Total Leads Harian per Sales via WA
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={testingRecap}
+            onClick={handleTestDailyRecap}
+            className="px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+          >
+            <Zap className={`w-3 h-3 ${testingRecap ? "animate-pulse" : ""}`} />
+            <span>{testingRecap ? "Mengirim Tes..." : "Tes Kirim Rekap Harian"}</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+            <input
+              type="checkbox"
+              checked={config.dailyRecapEnabled}
+              onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapEnabled: e.target.checked }))}
+              className="rounded text-emerald-600 focus:ring-0 cursor-pointer"
+            />
+            <span>Aktifkan Pengiriman Rekap Leads Harian Otomatis (1x/hari)</span>
+          </label>
+
+          <div className="flex items-center gap-2 text-[10.5px] text-slate-600 dark:text-slate-300">
+            <Clock className="w-3.5 h-3.5 text-slate-400" />
+            <span>Jam Kirim (WIB):</span>
+            <input
+              type="time"
+              value={config.dailyRecapTime}
+              onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapTime: e.target.value }))}
+              className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono font-bold"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 text-[11px]">
+          <label className="flex items-start gap-2 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.dailyRecapSendToSales}
+              onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapSendToSales: e.target.checked }))}
+              className="mt-0.5 rounded text-emerald-600 focus:ring-0 cursor-pointer"
+            />
+            <div>
+              <div className="font-semibold text-slate-700 dark:text-slate-200">Kirim ke WA Masing-Masing Sales</div>
+              <div className="text-[10px] text-slate-500">Berisi total leads hari ini, jumlah sudah di-FU vs T1, dan daftar nama prospeknya.</div>
+            </div>
+          </label>
+
+          <label className="flex items-start gap-2 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.dailyRecapSkipZeroLeads}
+              onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapSkipZeroLeads: e.target.checked }))}
+              className="mt-0.5 rounded text-emerald-600 focus:ring-0 cursor-pointer"
+            />
+            <div>
+              <div className="font-semibold text-slate-700 dark:text-slate-200">Lewati Sales dengan 0 Lead Hari Ini</div>
+              <div className="text-[10px] text-slate-500">Menghemat kuota WA Fonnte jika Sales belum mendapat lead hari ini.</div>
+            </div>
+          </label>
+
+          <div className="md:col-span-2 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.dailyRecapSendToAdmin}
+                onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapSendToAdmin: e.target.checked }))}
+                className="rounded text-emerald-600 focus:ring-0 cursor-pointer"
+              />
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                Kirim Ringkasan Total Seluruh Tim ke WA Admin / Manager
+              </span>
+            </label>
+            {config.dailyRecapSendToAdmin && (
+              <div className="flex flex-wrap items-center gap-2 pl-6">
+                <span className="text-[10.5px] text-slate-500">No. WA Admin Penerima (opsional):</span>
+                <input
+                  type="text"
+                  placeholder={fallbackAdminMember?.phone ? `Otomatis: ${fallbackAdminMember.phone}` : "Contoh: 6285199313354"}
+                  value={config.dailyRecapAdminPhone}
+                  onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapAdminPhone: e.target.value }))}
+                  className="flex-1 min-w-[200px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {config.dailyRecapLastResult && (
+          <div
+            className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] flex items-center gap-1.5 ${
+              config.dailyRecapLastResult.success
+                ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {config.dailyRecapLastResult.success ? (
+              <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <XCircle className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>
+              <strong>Status Rekap Terakhir:</strong> {config.dailyRecapLastResult.summary} (
+              {new Date(config.dailyRecapLastResult.timestamp).toLocaleString("id-ID")})
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* BLOCK 3: Penjadwal Otomatis (cron-job.org) */}
+      <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Clock className="w-4 h-4 text-amber-400" />
+            <span className="font-bold text-xs text-white">
+              3. Penjadwal Otomatis (cron-job.org — Gratis 100%, Setup 2 Menit)
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {config.lastCronPingAt && (
+              <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono">
+                Cron Aktif: {new Date(config.lastCronPingAt).toLocaleString("id-ID")}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={runningCronNow || !config.cronSecret}
+              onClick={handleRunCronNow}
+              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[10px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${runningCronNow ? "animate-spin" : ""}`} />
+              <span>{runningCronNow ? "Mengecek..." : "Uji Jalankan Cron"}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-[10.5px] text-slate-400">
+            Salin <strong>Cron URL</strong> di bawah ini (sudah termasuk kunci pengaman rahasia) lalu tempel ke{" "}
+            <a
+              href="https://cron-job.org"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-emerald-400 hover:underline inline-flex items-center gap-0.5 font-semibold"
+            >
+              cron-job.org <ExternalLink className="w-2.5 h-2.5" />
+            </a>
+            :
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              readOnly
+              value={cronUrl}
+              className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] font-mono text-emerald-300 outline-none select-all"
+            />
+            <button
+              type="button"
+              onClick={handleCopyCronUrl}
+              className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              {copiedCronUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedCronUrl ? "Tersalin!" : "Salin Cron URL"}</span>
+            </button>
+          </div>
+        </div>
+
+        <ol className="list-decimal list-inside space-y-1 text-[10.5px] text-slate-300 leading-relaxed pt-1 border-t border-slate-800">
+          <li>
+            Daftar gratis di <strong className="text-white">cron-job.org</strong> lalu klik tombol <strong className="text-white">Create cronjob</strong>.
+          </li>
+          <li>
+            Isi <strong>Title</strong>: <code className="text-emerald-300">BEST CRM Auto WA</code>, lalu <strong>Paste</strong> Cron URL di atas pada kolom <strong>URL</strong>.
+          </li>
+          <li>
+            Pada bagian <strong>Execution schedule</strong>, pilih <strong className="text-emerald-300">Every 15 minutes</strong>.
+          </li>
+          <li>
+            Klik <strong className="text-white">CREATE</strong>. Setelah terpasang sekali, Anda cukup mengubah jam kirim atau jadwal FU 1–5 langsung dari halaman ini kapan saja!
+          </li>
+        </ol>
+      </div>
+    </div>
+  );
+};

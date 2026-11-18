@@ -9,6 +9,7 @@ import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where, s
 import { WhatsAppProvider } from "./src/lib/whatsappProvider";
 import { LeadService } from "./src/server/leadService";
 import { normalizePhone } from "./src/server/phoneUtils";
+import { WaAutomationService } from "./src/server/waAutomationService";
 import {
   testGeminiConnection,
   executeGeminiRequest,
@@ -42,7 +43,7 @@ if (!isServerlessRuntime) {
       if (!luaContent.includes("/api/webhooks?")) {
         const needle = 'if ngx.var.host == "localhost"';
         if (luaContent.includes(needle)) {
-          const bypassCode = `-- Allow public webhooks and public health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\nif string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") then\n  return\nend\n`;
+          const bypassCode = `-- Allow public webhooks and public health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\nif string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") or string.match(request_uri, "^/api/automation") then\n  return\nend\n`;
           const updated = luaContent.replace(needle, bypassCode + needle);
           fs.writeFileSync(luaPath, updated, "utf8");
           import("child_process").then(({ execSync }) => {
@@ -1025,6 +1026,123 @@ app.post("/api/chat/test-sales-notify", async (req, res) => {
     return res.status(500).json({
       success: false,
       error: err?.message || "Gagal menjalankan tes notifikasi WA Sales PIC."
+    });
+  }
+});
+
+// ======================== WA AUTOMATION (REMINDER FU 1-5 & REKAP HARIAN) ========================
+
+// GET current WA Automation config (auto-generates cronSecret on first load)
+app.get("/api/automation/config", async (_req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const config = await WaAutomationService.getConfig(db);
+    return res.json({ success: true, config });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal memuat konfigurasi otomatisasi WA."
+    });
+  }
+});
+
+// POST save WA Automation config
+app.post("/api/automation/config", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const config = await WaAutomationService.saveConfig(db, req.body || {});
+    return res.json({ success: true, config });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal menyimpan konfigurasi otomatisasi WA."
+    });
+  }
+});
+
+// GET/POST Cron Runner endpoint (called by cron-job.org every 15 minutes)
+app.all("/api/automation/run-cron", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Cron-Secret");
+
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(200);
+  }
+
+  try {
+    const config = await WaAutomationService.getConfig(db);
+    const authHeader = String(req.headers.authorization || "");
+    const bearerKey = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    const providedKey = String(
+      req.query.key ||
+      req.headers["x-cron-secret"] ||
+      bearerKey ||
+      req.body?.key ||
+      ""
+    ).trim();
+
+    const envSecret = (process.env.CRON_SECRET || "").trim();
+    const validKey = providedKey && (providedKey === config.cronSecret || (envSecret && providedKey === envSecret));
+
+    if (!validKey) {
+      return res.status(401).json({
+        success: false,
+        error: "Unauthorized: kunci cron (?key=...) tidak valid atau belum disertakan."
+      });
+    }
+
+    const result = await WaAutomationService.runScheduledAutomation(db, (opts) =>
+      sendMessageWithTokenRetry(opts)
+    );
+    return res.status(200).json(result);
+  } catch (err: any) {
+    console.error("[Automation Cron] Error:", err);
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Terjadi kendala saat menjalankan cron otomatisasi WA."
+    });
+  }
+});
+
+// POST manual test for Follow-Up 1-5 Reminder WA
+app.post("/api/automation/test-fu-reminder", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const { salesId } = req.body || {};
+    const result = await WaAutomationService.runFollowUpReminders(
+      db,
+      (opts) => sendMessageWithTokenRetry(opts),
+      { isManualTest: true, targetSalesId: typeof salesId === "string" && salesId ? salesId : undefined }
+    );
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal menjalankan tes reminder Follow-Up."
+    });
+  }
+});
+
+// POST manual test for Daily Leads Recap WA
+app.post("/api/automation/test-daily-recap", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const { salesId, sendAdminOnly } = req.body || {};
+    const result = await WaAutomationService.runDailyLeadsRecap(
+      db,
+      (opts) => sendMessageWithTokenRetry(opts),
+      {
+        isManualTest: true,
+        targetSalesId: typeof salesId === "string" && salesId ? salesId : undefined,
+        sendAdminOnly: Boolean(sendAdminOnly),
+      }
+    );
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal menjalankan tes rekap leads harian."
     });
   }
 });

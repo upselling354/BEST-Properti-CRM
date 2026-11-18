@@ -53,6 +53,7 @@ import { UserRole } from "../types";
 import { motion, AnimatePresence } from "motion/react";
 import { ShieldCheck, Zap } from "lucide-react";
 import { AiProviderSettings } from "./Settings/AiProviderSettings";
+import { WaAutomationSettingsPanel } from "./Settings/WaAutomationSettingsPanel";
 import { db } from "../firebase";
 import { doc, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 
@@ -2301,6 +2302,13 @@ export const SettingsView: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Card 1B: Otomatisasi WA Fonnte (Reminder FU 1-5 & Rekap Leads Harian) */}
+            <WaAutomationSettingsPanel
+              effectiveOrigin={effectiveOrigin}
+              fonnteStatus={fonnteStatus}
+              activeTeamMembers={activeTeamMembers}
+            />
 
             {/* Card 2: Meta Ads Conversion API (CAPI) Integration */}
             <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
