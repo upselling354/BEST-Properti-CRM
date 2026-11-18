@@ -57,7 +57,7 @@ export default function handler(req: any, res: any): Promise<void> {
         }
       }
 
-      if (targetUrl === "/api/index.cjs" || targetUrl === "/api/index") {
+      if (targetUrl === "/api/index.js" || targetUrl === "/api/index.cjs" || targetUrl === "/api/index") {
         targetUrl = "/api";
       }
 

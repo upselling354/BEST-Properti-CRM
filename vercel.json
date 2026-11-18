@@ -3,15 +3,15 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.cjs": {
+    "api/index.js": {
       "maxDuration": 30,
       "memory": 1024,
-      "includeFiles": "firebase-applet-config.json"
+      "includeFiles": "{firebase-applet-config.json,api/_bundle.cjs}"
     }
   },
   "rewrites": [
-    { "source": "/api", "destination": "/api/index.cjs" },
-    { "source": "/api/(.*)", "destination": "/api/index.cjs?__path=$1" },
+    { "source": "/api", "destination": "/api/index.js" },
+    { "source": "/api/(.*)", "destination": "/api/index.js?__path=$1" },
     { "source": "/((?!api(?:/|$)).*)", "destination": "/index.html" }
   ]
 }
