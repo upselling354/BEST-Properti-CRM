@@ -365,8 +365,12 @@ export const SettingsView: React.FC = () => {
       }
 
       if (lastLog && typeof lastLog === "object") {
-        if (lastLog.status === "error" || lastLog.error) {
-          parserState = { status: "FAILED", message: `Validasi/Parser gagal: ${lastLog.error}` };
+        const isLogSuccess =
+          lastLog.status === "processed_success" ||
+          lastLog.status === "ping_acknowledged" ||
+          lastLog.status === "ignored_duplicate";
+        if (!isLogSuccess && (lastLog.status === "error" || lastLog.error)) {
+          parserState = { status: "FAILED", message: `Validasi/Parser gagal: ${lastLog.error || "Terjadi kesalahan validasi payload"}` };
         } else {
           parserState = { status: "OK", message: `Parser sukses (${lastLog.status || "OK"}). Field diterima: [${(lastLog.rawFieldNames || []).join(", ")}]` };
         }

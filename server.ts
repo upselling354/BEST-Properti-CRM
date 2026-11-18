@@ -416,6 +416,15 @@ app.get("/api/chat/debug-webhook", async (req, res) => {
       const snap = await getDoc(doc(db, "settings", "fonnte_webhook_log"));
       if (snap.exists()) {
         persistentLog = snap.data() as any;
+        if (
+          persistentLog &&
+          (persistentLog.status === "processed_success" ||
+            persistentLog.status === "ping_acknowledged" ||
+            persistentLog.status === "ignored_duplicate") &&
+          persistentLog.error
+        ) {
+          persistentLog = { ...persistentLog, error: undefined };
+        }
       }
     } catch (e: any) {
       if (isQuotaExceededError(e)) {
@@ -571,8 +580,9 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       try {
         await setDoc(doc(db, "settings", "fonnte_webhook_log"), {
           ...logData,
+          error: logData?.error ? String(logData.error) : null,
           updatedAt: new Date().toISOString()
-        }, { merge: true });
+        });
       } catch (persistErr: any) {
         console.warn("[Webhook] Firestore webhook log persistence notice:", persistErr?.message || persistErr);
       }
