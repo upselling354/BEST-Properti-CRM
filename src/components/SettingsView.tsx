@@ -162,8 +162,10 @@ export const SettingsView: React.FC = () => {
 
   useEffect(() => {
     fetchAllAiStatus();
-    fetchFonnteConfig();
     fetchRotatorConfig();
+    fetchFonnteConfig().finally(() => {
+      runFullDiagnosticAudit();
+    });
   }, []);
 
   // Fonnte WhatsApp Gateway Integration State
@@ -290,9 +292,40 @@ export const SettingsView: React.FC = () => {
       ? { status: "OK", message: "Endpoint /api/webhooks/whatsapp aktif (HTTP 200) & siap menerima POST Fonnte" }
       : { status: "FAILED", message: endpointResult.error || `Endpoint tidak dapat diakses (HTTP ${endpointResult.status})` };
 
-    // Step C: Fonnte config
-    const currentToken = fonnteToken.trim();
-    const hasConfig = currentToken !== "" && !currentToken.includes("NOT_CONFIGURED");
+    // Step C: Fonnte config (resolve from React state, localStorage, Firestore, or server API to prevent mount race conditions)
+    let resolvedToken = fonnteToken.trim();
+    if (!resolvedToken || resolvedToken.includes("NOT_CONFIGURED")) {
+      const savedLocal = (localStorage.getItem("best_crm_fonnte_token") || "").trim();
+      if (savedLocal) {
+        resolvedToken = savedLocal;
+      }
+    }
+    if (!resolvedToken || resolvedToken.includes("NOT_CONFIGURED")) {
+      try {
+        const snap = await getDoc(doc(db, "settings", "fonnte_config"));
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data?.token && typeof data.token === "string" && data.token.trim() !== "") {
+            const tok = data.token.trim();
+            const masked = tok.length > 8 ? `${tok.slice(0, 4)}••••••••${tok.slice(-4)}` : tok;
+            resolvedToken = masked;
+            setFonnteToken(masked);
+            setFonnteStatus((prev) => prev || "CONNECTED");
+          }
+        }
+      } catch {
+        // fallback handled below
+      }
+    }
+    if ((!resolvedToken || resolvedToken.includes("NOT_CONFIGURED")) && serverOk) {
+      const cfgResult = await safeFetchJson("/api/chat/fonnte-config");
+      if (cfgResult.ok && cfgResult.data?.configured) {
+        resolvedToken = cfgResult.data.maskedToken || "CONFIGURED";
+        setFonnteToken(cfgResult.data.maskedToken || "");
+        setFonnteStatus((prev) => prev || "CONNECTED");
+      }
+    }
+    const hasConfig = resolvedToken !== "" && !resolvedToken.includes("NOT_CONFIGURED");
     const fonnteState: { status: "OK" | "FAILED"; message: string } = hasConfig
       ? { status: "OK", message: `Token Fonnte tersimpan (${fonnteDeviceInfo?.phone ? `WA: +${fonnteDeviceInfo.phone}` : "Token Ready"})` }
       : { status: "FAILED", message: "Token Fonnte belum tersimpan di CRM. Masukkan token di Section 1." };
@@ -359,10 +392,6 @@ export const SettingsView: React.FC = () => {
     });
     setCheckingWebhookDebug(false);
   };
-
-  useEffect(() => {
-    runFullDiagnosticAudit();
-  }, []);
 
   const handleSimulateWebhookLead = async () => {
     setSimulatingWebhook(true);

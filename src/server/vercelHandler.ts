@@ -8,6 +8,17 @@ export const config = {
   },
 };
 
+function sendJsonSafe(res: any, statusCode: number, payload: any) {
+  if (!res || res.headersSent || res.writableEnded) return;
+  try {
+    res.statusCode = statusCode;
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(payload));
+  } catch (writeErr) {
+    console.error("[Vercel Serverless] Failed sending JSON fallback:", writeErr);
+  }
+}
+
 export default function handler(req: any, res: any): Promise<void> {
   return new Promise<void>((resolve) => {
     try {
@@ -63,22 +74,18 @@ export default function handler(req: any, res: any): Promise<void> {
       app(req, res, (err: any) => {
         if (err) {
           console.error("[Vercel Serverless Function Express Error]:", err);
-          if (!res.headersSent) {
-            res.setHeader("Content-Type", "application/json");
-            res.status(500).json({
-              error: "Vercel Serverless Execution Error",
-              message: err?.message || String(err),
-              path: req.url,
-              method: req.method
-            });
-          }
+          sendJsonSafe(res, 500, {
+            error: "Vercel Serverless Execution Error",
+            message: err?.message || String(err),
+            path: req.url,
+            method: req.method
+          });
           resolve();
         } else {
           // Express finished middleware stack without sending headers (e.g. 404 unmatched route)
           if (!res.headersSent) {
             console.warn(`[Vercel Serverless] Unmatched API Route: ${req.method} ${req.url}`);
-            res.setHeader("Content-Type", "application/json");
-            res.status(404).json({
+            sendJsonSafe(res, 404, {
               error: "Endpoint Not Found",
               message: `Endpoint ${req.method} ${req.url} tidak ditemukan di server API.`,
               path: req.url,
@@ -100,15 +107,12 @@ export default function handler(req: any, res: any): Promise<void> {
       });
     } catch (err: any) {
       console.error("[Vercel Serverless Function Crash]:", err);
-      if (!res.headersSent) {
-        res.setHeader("Content-Type", "application/json");
-        res.status(500).json({
-          error: "Vercel Serverless Execution Error",
-          message: err?.message || String(err),
-          path: req?.url,
-          method: req?.method
-        });
-      }
+      sendJsonSafe(res, 500, {
+        error: "Vercel Serverless Execution Error",
+        message: err?.message || String(err),
+        path: req?.url,
+        method: req?.method
+      });
       resolve();
     }
   });
