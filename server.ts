@@ -609,7 +609,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       const isPing = !rawPayload || Object.keys(rawPayload).length === 0 || rawPayload.test || rawPayload.ping || rawPayload.type === "ping";
       const isGroupMsg = rawPayload?.isgroup === true || rawPayload?.isgroup === "true" || String(rawPayload?.sender || "").includes("@g.us");
       const hasMessageContent = Boolean(rawPayload?.message || rawPayload?.text || rawPayload?.pesan);
-      const isLidPayload = Boolean(rawPayload?.senderlid || String(rawPayload?.sender || "").includes("@lid") || (hasMessageContent && (rawPayload?.sender || rawPayload?.pengirim)));
+      const isLidPayload = !isGroupMsg && Boolean(rawPayload?.senderlid || String(rawPayload?.sender || "").includes("@lid") || (hasMessageContent && (rawPayload?.sender || rawPayload?.pengirim)));
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = isPing
           ? "ping_acknowledged"
@@ -625,9 +625,11 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
         success: true,
         ignored: !isPing,
         reason: isGroupMsg ? "group_message_ignored" : isLidPayload ? "whatsapp_lid_without_phone_ignored" : undefined,
-        message: isLidPayload
-          ? "Webhook WhatsApp LID (tanpa nomor HP valid) diabaikan agar tidak membuat lead duplikat."
-          : "WhatsApp Webhook online & ready. Ping or non-message payload acknowledged."
+        message: isGroupMsg
+          ? "Pesan grup WhatsApp diabaikan agar tidak masuk sebagai lead pribadi."
+          : isLidPayload
+            ? "Webhook WhatsApp LID (tanpa nomor HP valid) diabaikan agar tidak membuat lead duplikat."
+            : "WhatsApp Webhook online & ready. Ping or non-message payload acknowledged."
       });
     }
 
@@ -1060,7 +1062,7 @@ app.post("/api/chat/test-sales-notify", async (req, res) => {
 app.get("/api/automation/config", async (_req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   try {
-    const config = await WaAutomationService.getConfig(db);
+    const config = await WaAutomationService.getConfig(db, true);
     return res.json({ success: true, config });
   } catch (err: any) {
     return res.status(500).json({

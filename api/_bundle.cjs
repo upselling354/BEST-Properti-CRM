@@ -1303,10 +1303,23 @@ var WaAutomationService = class {
   static {
     this.CONFIG_DOC_ID = "wa_automation_config";
   }
+  static {
+    this.CONFIG_CACHE_TTL_MS = 3e4;
+  }
+  static {
+    this.cachedConfig = null;
+  }
+  static {
+    this.cachedConfigAt = 0;
+  }
   /**
-   * Load or auto-initialize automation configuration from Firestore
+   * Load or auto-initialize automation configuration from Firestore (with 30s in-memory hot cache)
    */
-  static async getConfig(db2) {
+  static async getConfig(db2, forceFresh = false) {
+    const nowMs = Date.now();
+    if (!forceFresh && this.cachedConfig && nowMs - this.cachedConfigAt < this.CONFIG_CACHE_TTL_MS) {
+      return this.cachedConfig;
+    }
     const ref = (0, import_firestore2.doc)(db2, "settings", this.CONFIG_DOC_ID);
     const snap = await (0, import_firestore2.getDoc)(ref);
     if (snap.exists()) {
@@ -1330,17 +1343,21 @@ var WaAutomationService = class {
       if (!data.cronSecret) {
         await (0, import_firestore2.setDoc)(ref, { cronSecret: merged.cronSecret, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }, { merge: true });
       }
+      this.cachedConfig = merged;
+      this.cachedConfigAt = nowMs;
       return merged;
     }
     const fresh = createDefaultAutomationConfig();
     await (0, import_firestore2.setDoc)(ref, fresh);
+    this.cachedConfig = fresh;
+    this.cachedConfigAt = nowMs;
     return fresh;
   }
   /**
    * Save updated automation configuration from Admin Settings UI
    */
   static async saveConfig(db2, updates) {
-    const current = await this.getConfig(db2);
+    const current = await this.getConfig(db2, true);
     const parsedCooldown = Number(updates.autoReplyCooldownHours);
     const nextConfig = {
       ...current,
@@ -1363,6 +1380,8 @@ var WaAutomationService = class {
       updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     };
     await (0, import_firestore2.setDoc)((0, import_firestore2.doc)(db2, "settings", this.CONFIG_DOC_ID), nextConfig, { merge: true });
+    this.cachedConfig = nextConfig;
+    this.cachedConfigAt = Date.now();
     return nextConfig;
   }
   /**
@@ -1580,6 +1599,19 @@ ${rendered}`;
           timestamp: nowIso,
           summary: "Reminder Follow-Up 1-5 sedang nonaktif.",
           skippedReason: "disabled"
+        };
+      }
+      const hasAnyEnabledStage = ["1", "2", "3", "4", "5"].some(
+        (k) => Boolean(config2.fuSchedules?.[k]?.enabled)
+      );
+      if (!hasAnyEnabledStage) {
+        return {
+          success: true,
+          sentCount: 0,
+          leadsReminded: 0,
+          timestamp: nowIso,
+          summary: "Semua tahap Reminder Follow-Up 1-5 sedang dinonaktifkan.",
+          skippedReason: "all_stages_disabled"
         };
       }
       const startMin = parseHHmmToMinutes(config2.fuActiveHoursStart, 8 * 60);
@@ -1967,7 +1999,7 @@ Laporan otomatis oleh BEST Properti CRM.`;
    */
   static async runScheduledAutomation(db2, sendFn) {
     const nowIso = (/* @__PURE__ */ new Date()).toISOString();
-    const config2 = await this.getConfig(db2);
+    const config2 = await this.getConfig(db2, true);
     await (0, import_firestore2.setDoc)(
       (0, import_firestore2.doc)(db2, "settings", this.CONFIG_DOC_ID),
       { lastCronPingAt: nowIso },
@@ -4188,7 +4220,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       const isPing = !rawPayload || Object.keys(rawPayload).length === 0 || rawPayload.test || rawPayload.ping || rawPayload.type === "ping";
       const isGroupMsg = rawPayload?.isgroup === true || rawPayload?.isgroup === "true" || String(rawPayload?.sender || "").includes("@g.us");
       const hasMessageContent = Boolean(rawPayload?.message || rawPayload?.text || rawPayload?.pesan);
-      const isLidPayload = Boolean(rawPayload?.senderlid || String(rawPayload?.sender || "").includes("@lid") || hasMessageContent && (rawPayload?.sender || rawPayload?.pengirim));
+      const isLidPayload = !isGroupMsg && Boolean(rawPayload?.senderlid || String(rawPayload?.sender || "").includes("@lid") || hasMessageContent && (rawPayload?.sender || rawPayload?.pengirim));
       if (lastWebhookDebugLog) {
         lastWebhookDebugLog.status = isPing ? "ping_acknowledged" : isGroupMsg ? "ignored_group_message" : isLidPayload ? "ignored_lid_no_phone" : "ignored_non_message_payload";
         await persistWebhookLogToFirestore(lastWebhookDebugLog);
@@ -4198,7 +4230,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
         success: true,
         ignored: !isPing,
         reason: isGroupMsg ? "group_message_ignored" : isLidPayload ? "whatsapp_lid_without_phone_ignored" : void 0,
-        message: isLidPayload ? "Webhook WhatsApp LID (tanpa nomor HP valid) diabaikan agar tidak membuat lead duplikat." : "WhatsApp Webhook online & ready. Ping or non-message payload acknowledged."
+        message: isGroupMsg ? "Pesan grup WhatsApp diabaikan agar tidak masuk sebagai lead pribadi." : isLidPayload ? "Webhook WhatsApp LID (tanpa nomor HP valid) diabaikan agar tidak membuat lead duplikat." : "WhatsApp Webhook online & ready. Ping or non-message payload acknowledged."
       });
     }
     const { providerMessageId, phone, customerName, text, timestamp, deviceId, provider, source, campaign, adset, ad } = normalized;
@@ -4578,7 +4610,7 @@ Jika pesan ini masuk, notifikasi WA otomatis lead baru via Fonnte sudah berjalan
 app.get("/api/automation/config", async (_req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   try {
-    const config2 = await WaAutomationService.getConfig(db);
+    const config2 = await WaAutomationService.getConfig(db, true);
     return res.json({ success: true, config: config2 });
   } catch (err) {
     return res.status(500).json({

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   BarChart3,
@@ -140,6 +140,14 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
   const [runningCronNow, setRunningCronNow] = useState(false);
   const [copiedCronUrl, setCopiedCronUrl] = useState(false);
   const [selectedTestSalesId, setSelectedTestSalesId] = useState<string>("");
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const isDirtyRef = useRef(false);
+
+  const updateDraftConfig = (updater: (prev: AutomationConfigState) => AutomationConfigState) => {
+    isDirtyRef.current = true;
+    setHasUnsavedChanges(true);
+    setConfig(updater);
+  };
 
   const salesOptions = useMemo(
     () => activeTeamMembers.filter((m) => m.role === "Sales" || m.role === "CS"),
@@ -188,11 +196,26 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
       (snap) => {
         if (!snap.exists()) return;
         const data = snap.data() as Partial<AutomationConfigState>;
-        setConfig((prev) => ({
-          ...prev,
-          ...data,
-          fuSchedules: { ...DEFAULT_STATE.fuSchedules, ...(data.fuSchedules || {}) },
-        }));
+        setConfig((prev) => {
+          // If Admin is currently editing fields, preserve their unsaved draft and only merge live status/log updates
+          if (isDirtyRef.current) {
+            return {
+              ...prev,
+              cronSecret: data.cronSecret || prev.cronSecret,
+              lastCronPingAt: data.lastCronPingAt ?? prev.lastCronPingAt,
+              autoReplyLastResult: data.autoReplyLastResult ?? prev.autoReplyLastResult,
+              fuLastRunAt: data.fuLastRunAt ?? prev.fuLastRunAt,
+              fuLastResult: data.fuLastResult ?? prev.fuLastResult,
+              lastDailyRecapDate: data.lastDailyRecapDate ?? prev.lastDailyRecapDate,
+              dailyRecapLastResult: data.dailyRecapLastResult ?? prev.dailyRecapLastResult,
+            };
+          }
+          return {
+            ...prev,
+            ...data,
+            fuSchedules: { ...DEFAULT_STATE.fuSchedules, ...(data.fuSchedules || {}) },
+          };
+        });
         setLoading(false);
       },
       (err) => {
@@ -245,15 +268,21 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
         if (data?.config) {
           setConfig((prev) => ({ ...prev, ...data.config }));
         }
+        isDirtyRef.current = false;
+        setHasUnsavedChanges(false);
         setSaveFeedback({ ok: true, text: "Pengaturan Otomatisasi WA Fonnte berhasil disimpan!" });
       } else {
         // Direct Firestore fallback
         await setDoc(doc(db, "settings", "wa_automation_config"), merged, { merge: true });
+        isDirtyRef.current = false;
+        setHasUnsavedChanges(false);
         setSaveFeedback({ ok: true, text: "Pengaturan berhasil disimpan ke Firestore!" });
       }
     } catch (err: any) {
       try {
         await setDoc(doc(db, "settings", "wa_automation_config"), merged, { merge: true });
+        isDirtyRef.current = false;
+        setHasUnsavedChanges(false);
         setSaveFeedback({ ok: true, text: "Pengaturan tersimpan ke Firestore!" });
       } catch (fbErr: any) {
         setSaveFeedback({ ok: false, text: `Gagal menyimpan: ${fbErr?.message || err?.message || "Error"}` });
@@ -265,7 +294,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
   };
 
   const handleUpdateFuStage = (stage: FuStageKey, patch: Partial<FuStageSchedule>) => {
-    setConfig((prev) => ({
+    updateDraftConfig((prev) => ({
       ...prev,
       fuSchedules: {
         ...prev.fuSchedules,
@@ -278,7 +307,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
   };
 
   const handleInsertVariable = (token: string) => {
-    setConfig((prev) => ({
+    updateDraftConfig((prev) => ({
       ...prev,
       autoReplyTemplate: `${prev.autoReplyTemplate}${prev.autoReplyTemplate.endsWith(" ") || !prev.autoReplyTemplate ? "" : " "}${token}`,
     }));
@@ -406,15 +435,22 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          disabled={saving || loading}
-          onClick={() => handleSaveConfig()}
-          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
-        >
-          <Save className={`w-3.5 h-3.5 ${saving ? "animate-spin" : ""}`} />
-          <span>{saving ? "Menyimpan..." : "Simpan Pengaturan"}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {hasUnsavedChanges && (
+            <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+              Belum disimpan
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={saving || loading}
+            onClick={() => handleSaveConfig()}
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+          >
+            <Save className={`w-3.5 h-3.5 ${saving ? "animate-spin" : ""}`} />
+            <span>{saving ? "Menyimpan..." : "Simpan Pengaturan"}</span>
+          </button>
+        </div>
       </div>
 
       {fonnteStatus && fonnteStatus !== "CONNECTED" && (
@@ -495,7 +531,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
             <input
               type="checkbox"
               checked={config.autoReplyEnabled}
-              onChange={(e) => setConfig((prev) => ({ ...prev, autoReplyEnabled: e.target.checked }))}
+              onChange={(e) => updateDraftConfig((prev) => ({ ...prev, autoReplyEnabled: e.target.checked }))}
               className="rounded text-indigo-600 focus:ring-0 cursor-pointer"
             />
             <span>Aktifkan Balasan Otomatis (Auto-Reply) saat Lead Masuk</span>
@@ -505,7 +541,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
             <input
               type="checkbox"
               checked={config.autoReplySaveToChat}
-              onChange={(e) => setConfig((prev) => ({ ...prev, autoReplySaveToChat: e.target.checked }))}
+              onChange={(e) => updateDraftConfig((prev) => ({ ...prev, autoReplySaveToChat: e.target.checked }))}
               className="rounded text-indigo-600 focus:ring-0 cursor-pointer"
             />
             <span>Catat balasan otomatis di ruang Chat CRM</span>
@@ -525,7 +561,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
               type="radio"
               name="autoReplyMode"
               checked={config.autoReplyMode === "new_lead_only"}
-              onChange={() => setConfig((prev) => ({ ...prev, autoReplyMode: "new_lead_only" }))}
+              onChange={() => updateDraftConfig((prev) => ({ ...prev, autoReplyMode: "new_lead_only" }))}
               className="mt-0.5 text-indigo-600 focus:ring-0 cursor-pointer"
             />
             <div>
@@ -549,7 +585,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
               type="radio"
               name="autoReplyMode"
               checked={config.autoReplyMode === "cooldown"}
-              onChange={() => setConfig((prev) => ({ ...prev, autoReplyMode: "cooldown" }))}
+              onChange={() => updateDraftConfig((prev) => ({ ...prev, autoReplyMode: "cooldown" }))}
               className="mt-0.5 text-indigo-600 focus:ring-0 cursor-pointer"
             />
             <div className="flex-1 space-y-1">
@@ -564,7 +600,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
                   max={720}
                   value={config.autoReplyCooldownHours}
                   onChange={(e) =>
-                    setConfig((prev) => ({
+                    updateDraftConfig((prev) => ({
                       ...prev,
                       autoReplyCooldownHours: Math.max(1, Math.min(720, Number(e.target.value) || 24)),
                     }))
@@ -611,7 +647,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           <textarea
             rows={3}
             value={config.autoReplyTemplate}
-            onChange={(e) => setConfig((prev) => ({ ...prev, autoReplyTemplate: e.target.value }))}
+            onChange={(e) => updateDraftConfig((prev) => ({ ...prev, autoReplyTemplate: e.target.value }))}
             placeholder={DEFAULT_AUTO_REPLY_TEMPLATE}
             className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11.5px] text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500 leading-relaxed"
           />
@@ -671,7 +707,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
             <input
               type="checkbox"
               checked={config.fuReminderEnabled}
-              onChange={(e) => setConfig((prev) => ({ ...prev, fuReminderEnabled: e.target.checked }))}
+              onChange={(e) => updateDraftConfig((prev) => ({ ...prev, fuReminderEnabled: e.target.checked }))}
               className="rounded text-blue-600 focus:ring-0 cursor-pointer"
             />
             <span>Aktifkan Pengingat Otomatis Follow-Up 1 s/d 5 ke Sales PIC</span>
@@ -683,14 +719,14 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
             <input
               type="time"
               value={config.fuActiveHoursStart}
-              onChange={(e) => setConfig((prev) => ({ ...prev, fuActiveHoursStart: e.target.value }))}
+              onChange={(e) => updateDraftConfig((prev) => ({ ...prev, fuActiveHoursStart: e.target.value }))}
               className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono"
             />
             <span>s/d</span>
             <input
               type="time"
               value={config.fuActiveHoursEnd}
-              onChange={(e) => setConfig((prev) => ({ ...prev, fuActiveHoursEnd: e.target.value }))}
+              onChange={(e) => updateDraftConfig((prev) => ({ ...prev, fuActiveHoursEnd: e.target.value }))}
               className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono"
             />
           </div>
@@ -802,7 +838,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
             <input
               type="checkbox"
               checked={config.dailyRecapEnabled}
-              onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapEnabled: e.target.checked }))}
+              onChange={(e) => updateDraftConfig((prev) => ({ ...prev, dailyRecapEnabled: e.target.checked }))}
               className="rounded text-emerald-600 focus:ring-0 cursor-pointer"
             />
             <span>Aktifkan Pengiriman Rekap Leads Harian Otomatis (1x/hari)</span>
@@ -814,7 +850,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
             <input
               type="time"
               value={config.dailyRecapTime}
-              onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapTime: e.target.value }))}
+              onChange={(e) => updateDraftConfig((prev) => ({ ...prev, dailyRecapTime: e.target.value }))}
               className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-mono font-bold"
             />
           </div>
@@ -825,7 +861,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
             <input
               type="checkbox"
               checked={config.dailyRecapSendToSales}
-              onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapSendToSales: e.target.checked }))}
+              onChange={(e) => updateDraftConfig((prev) => ({ ...prev, dailyRecapSendToSales: e.target.checked }))}
               className="mt-0.5 rounded text-emerald-600 focus:ring-0 cursor-pointer"
             />
             <div>
@@ -838,7 +874,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
             <input
               type="checkbox"
               checked={config.dailyRecapSkipZeroLeads}
-              onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapSkipZeroLeads: e.target.checked }))}
+              onChange={(e) => updateDraftConfig((prev) => ({ ...prev, dailyRecapSkipZeroLeads: e.target.checked }))}
               className="mt-0.5 rounded text-emerald-600 focus:ring-0 cursor-pointer"
             />
             <div>
@@ -852,7 +888,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
               <input
                 type="checkbox"
                 checked={config.dailyRecapSendToAdmin}
-                onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapSendToAdmin: e.target.checked }))}
+                onChange={(e) => updateDraftConfig((prev) => ({ ...prev, dailyRecapSendToAdmin: e.target.checked }))}
                 className="rounded text-emerald-600 focus:ring-0 cursor-pointer"
               />
               <span className="font-semibold text-slate-700 dark:text-slate-200">
@@ -866,7 +902,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
                   type="text"
                   placeholder={fallbackAdminMember?.phone ? `Otomatis: ${fallbackAdminMember.phone}` : "Contoh: 6285199313354"}
                   value={config.dailyRecapAdminPhone}
-                  onChange={(e) => setConfig((prev) => ({ ...prev, dailyRecapAdminPhone: e.target.value }))}
+                  onChange={(e) => updateDraftConfig((prev) => ({ ...prev, dailyRecapAdminPhone: e.target.value }))}
                   className="flex-1 min-w-[200px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono text-slate-700 dark:text-slate-200 outline-none"
                 />
               </div>

@@ -270,11 +270,19 @@ function sanitizeSchedules(input: any): Record<FuStageKey, FuStageSchedule> {
 
 export class WaAutomationService {
   private static readonly CONFIG_DOC_ID = "wa_automation_config";
+  private static readonly CONFIG_CACHE_TTL_MS = 30_000;
+  private static cachedConfig: WaAutomationConfig | null = null;
+  private static cachedConfigAt = 0;
 
   /**
-   * Load or auto-initialize automation configuration from Firestore
+   * Load or auto-initialize automation configuration from Firestore (with 30s in-memory hot cache)
    */
-  static async getConfig(db: Firestore): Promise<WaAutomationConfig> {
+  static async getConfig(db: Firestore, forceFresh = false): Promise<WaAutomationConfig> {
+    const nowMs = Date.now();
+    if (!forceFresh && this.cachedConfig && nowMs - this.cachedConfigAt < this.CONFIG_CACHE_TTL_MS) {
+      return this.cachedConfig;
+    }
+
     const ref = doc(db, "settings", this.CONFIG_DOC_ID);
     const snap = await getDoc(ref);
 
@@ -308,11 +316,15 @@ export class WaAutomationService {
       if (!data.cronSecret) {
         await setDoc(ref, { cronSecret: merged.cronSecret, updatedAt: new Date().toISOString() }, { merge: true });
       }
+      this.cachedConfig = merged;
+      this.cachedConfigAt = nowMs;
       return merged;
     }
 
     const fresh = createDefaultAutomationConfig();
     await setDoc(ref, fresh);
+    this.cachedConfig = fresh;
+    this.cachedConfigAt = nowMs;
     return fresh;
   }
 
@@ -323,7 +335,7 @@ export class WaAutomationService {
     db: Firestore,
     updates: Partial<WaAutomationConfig> & { regenerateSecret?: boolean }
   ): Promise<WaAutomationConfig> {
-    const current = await this.getConfig(db);
+    const current = await this.getConfig(db, true);
     const parsedCooldown = Number(updates.autoReplyCooldownHours);
     const nextConfig: WaAutomationConfig = {
       ...current,
@@ -375,6 +387,8 @@ export class WaAutomationService {
     };
 
     await setDoc(doc(db, "settings", this.CONFIG_DOC_ID), nextConfig, { merge: true });
+    this.cachedConfig = nextConfig;
+    this.cachedConfigAt = Date.now();
     return nextConfig;
   }
 
@@ -659,6 +673,20 @@ export class WaAutomationService {
           timestamp: nowIso,
           summary: "Reminder Follow-Up 1-5 sedang nonaktif.",
           skippedReason: "disabled",
+        };
+      }
+
+      const hasAnyEnabledStage = (["1", "2", "3", "4", "5"] as FuStageKey[]).some(
+        (k) => Boolean(config.fuSchedules?.[k]?.enabled)
+      );
+      if (!hasAnyEnabledStage) {
+        return {
+          success: true,
+          sentCount: 0,
+          leadsReminded: 0,
+          timestamp: nowIso,
+          summary: "Semua tahap Reminder Follow-Up 1-5 sedang dinonaktifkan.",
+          skippedReason: "all_stages_disabled",
         };
       }
 
@@ -1167,7 +1195,7 @@ export class WaAutomationService {
    */
   static async runScheduledAutomation(db: Firestore, sendFn: WaSendFn) {
     const nowIso = new Date().toISOString();
-    const config = await this.getConfig(db);
+    const config = await this.getConfig(db, true);
 
     await setDoc(
       doc(db, "settings", this.CONFIG_DOC_ID),
