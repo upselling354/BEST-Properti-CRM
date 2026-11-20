@@ -14,6 +14,7 @@ import {
   CalendarClock,
   AlertTriangle,
   Info,
+  MessageSquareText,
 } from "lucide-react";
 import { doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "../../firebase";
@@ -29,6 +30,23 @@ interface FuStageSchedule {
 
 interface AutomationConfigState {
   cronSecret: string;
+
+  autoReplyEnabled: boolean;
+  autoReplyMode: "new_lead_only" | "cooldown";
+  autoReplyCooldownHours: number;
+  autoReplyTemplate: string;
+  autoReplySaveToChat: boolean;
+  autoReplyLastResult?: {
+    success: boolean;
+    leadName: string;
+    targetPhone: string;
+    mode: "new_lead_only" | "cooldown" | "manual_test";
+    timestamp: string;
+    summary: string;
+    previewText?: string;
+    error?: string | null;
+  } | null;
+
   fuReminderEnabled: boolean;
   fuActiveHoursStart: string;
   fuActiveHoursEnd: string;
@@ -65,8 +83,17 @@ interface AutomationConfigState {
   updatedAt?: string;
 }
 
+const DEFAULT_AUTO_REPLY_TEMPLATE =
+  "Halo {name}! Terima kasih telah menghubungi kami. Pesan Anda sudah kami terima dan akan segera dibantu oleh tim marketing kami ({sales}). Mohon ditunggu sebentar ya 🙏";
+
 const DEFAULT_STATE: AutomationConfigState = {
   cronSecret: "",
+  autoReplyEnabled: false,
+  autoReplyMode: "new_lead_only",
+  autoReplyCooldownHours: 24,
+  autoReplyTemplate: DEFAULT_AUTO_REPLY_TEMPLATE,
+  autoReplySaveToChat: true,
+  autoReplyLastResult: null,
   fuReminderEnabled: false,
   fuActiveHoursStart: "08:00",
   fuActiveHoursEnd: "20:00",
@@ -107,6 +134,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testingAutoReply, setTestingAutoReply] = useState(false);
   const [testingFu, setTestingFu] = useState(false);
   const [testingRecap, setTestingRecap] = useState(false);
   const [runningCronNow, setRunningCronNow] = useState(false);
@@ -193,6 +221,11 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          autoReplyEnabled: merged.autoReplyEnabled,
+          autoReplyMode: merged.autoReplyMode,
+          autoReplyCooldownHours: merged.autoReplyCooldownHours,
+          autoReplyTemplate: merged.autoReplyTemplate,
+          autoReplySaveToChat: merged.autoReplySaveToChat,
           fuReminderEnabled: merged.fuReminderEnabled,
           fuActiveHoursStart: merged.fuActiveHoursStart,
           fuActiveHoursEnd: merged.fuActiveHoursEnd,
@@ -243,6 +276,48 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
       },
     }));
   };
+
+  const handleInsertVariable = (token: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      autoReplyTemplate: `${prev.autoReplyTemplate}${prev.autoReplyTemplate.endsWith(" ") || !prev.autoReplyTemplate ? "" : " "}${token}`,
+    }));
+  };
+
+  const handleTestAutoReply = async () => {
+    setTestingAutoReply(true);
+    setSaveFeedback(null);
+    try {
+      const res = await fetch("/api/automation/test-auto-reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          salesId: selectedTestSalesId || undefined,
+          template: config.autoReplyTemplate,
+        }),
+      });
+      const data = await res.json();
+      setSaveFeedback({
+        ok: Boolean(data?.success),
+        text: data?.summary || data?.error || "Uji kirim Auto-Reply selesai.",
+      });
+    } catch (err: any) {
+      setSaveFeedback({ ok: false, text: `Gagal uji Auto-Reply: ${err?.message || err}` });
+    } finally {
+      setTestingAutoReply(false);
+    }
+  };
+
+  const autoReplyPreviewText = useMemo(() => {
+    const sampleSales =
+      (selectedTestSalesId ? salesOptions.find((m) => m.id === selectedTestSalesId)?.name : null) ||
+      salesOptions[0]?.name ||
+      "Wanda";
+    return (config.autoReplyTemplate || DEFAULT_AUTO_REPLY_TEMPLATE)
+      .replace(/\{name\}|\{nama\}/gi, "Budi")
+      .replace(/\{sales\}|\{cs\}/gi, sampleSales)
+      .replace(/\{proyek\}|\{project\}/gi, "Arcadia Townhouse");
+  }, [config.autoReplyTemplate, selectedTestSalesId, salesOptions]);
 
   const handleTestFuReminder = async () => {
     setTestingFu(true);
@@ -324,10 +399,10 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           <CalendarClock className="w-4.5 h-4.5 text-emerald-600" />
           <div>
             <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100 uppercase tracking-wider">
-              Otomatisasi WA Fonnte: Reminder FU 1–5 & Rekap Harian
+              Otomatisasi WA Fonnte: Auto-Reply Lead Baru, Reminder FU 1–5 & Rekap Harian
             </h3>
             <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
-              Kirim pengingat Follow-Up 1 s/d 5 terjadwal & laporan total leads harian otomatis ke WA Sales & Admin (Zona Waktu WIB).
+              Balas otomatis prospek baru secara real-time, kirim pengingat Follow-Up 1 s/d 5 terjadwal, & laporan total leads harian ke WA Sales/Admin (WIB).
             </p>
           </div>
         </div>
@@ -338,7 +413,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
         >
           <Save className={`w-3.5 h-3.5 ${saving ? "animate-spin" : ""}`} />
-          <span>{saving ? "Menyimpan..." : "Simpan Jadwal"}</span>
+          <span>{saving ? "Menyimpan..." : "Simpan Pengaturan"}</span>
         </button>
       </div>
 
@@ -346,7 +421,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
         <div className="px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[10.5px] flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>
-            Pastikan Token Fonnte di atas sudah tersimpan & status perangkat <strong>CONNECTED</strong> agar pesan otomatis terkirim ke WA tim.
+            Pastikan Token Fonnte di atas sudah tersimpan & status perangkat <strong>CONNECTED</strong> agar pesan otomatis terkirim ke WA tim & prospek.
           </span>
         </div>
       )}
@@ -369,7 +444,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200/80 dark:border-slate-800 text-[11px]">
           <span className="text-slate-600 dark:text-slate-300 font-medium flex items-center gap-1.5">
             <Info className="w-3.5 h-3.5 text-blue-500" />
-            <span>Target Sales untuk tombol <strong>Tes Kirim</strong> (tidak mengganggu antrean):</span>
+            <span>Target WA untuk tombol <strong>Tes Kirim</strong> (tidak mengganggu antrean):</span>
           </span>
           <select
             value={selectedTestSalesId}
@@ -386,13 +461,196 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
         </div>
       )}
 
-      {/* BLOCK 1: Reminder Follow-Up 1-5 */}
+      {/* BLOCK 1: Real-Time Auto-Reply Lead Baru via Webhook */}
+      <div className="p-4 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200/80 dark:border-indigo-900/60 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MessageSquareText className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <span className="font-bold text-xs text-slate-800 dark:text-slate-100">
+              1. Auto-Reply Lead Baru Otomatis (Real-Time via Webhook Fonnte)
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-[9.5px] font-bold">
+              REAL-TIME (Tanpa Cron)
+            </span>
+            <button
+              type="button"
+              disabled={testingAutoReply}
+              onClick={handleTestAutoReply}
+              className="px-2.5 py-1 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-[10.5px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+            >
+              <Zap className={`w-3 h-3 ${testingAutoReply ? "animate-pulse" : ""}`} />
+              <span>{testingAutoReply ? "Mengirim Tes..." : "Tes Kirim Auto-Reply"}</span>
+            </button>
+          </div>
+        </div>
+
+        <p className="text-[10.5px] text-slate-600 dark:text-slate-300 leading-relaxed">
+          Menggantikan fitur <em>Autoreply</em> bawaan Fonnte (yang otomatis dinonaktifkan Fonnte saat Webhook CRM aktif). Prospek baru langsung mendapat balasan otomatis dalam hitungan detik tanpa mengganggu obrolan CS.
+        </p>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+            <input
+              type="checkbox"
+              checked={config.autoReplyEnabled}
+              onChange={(e) => setConfig((prev) => ({ ...prev, autoReplyEnabled: e.target.checked }))}
+              className="rounded text-indigo-600 focus:ring-0 cursor-pointer"
+            />
+            <span>Aktifkan Balasan Otomatis (Auto-Reply) saat Lead Masuk</span>
+          </label>
+
+          <label className="flex items-center gap-2 cursor-pointer text-[10.5px] text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={config.autoReplySaveToChat}
+              onChange={(e) => setConfig((prev) => ({ ...prev, autoReplySaveToChat: e.target.checked }))}
+              className="rounded text-indigo-600 focus:ring-0 cursor-pointer"
+            />
+            <span>Catat balasan otomatis di ruang Chat CRM</span>
+          </label>
+        </div>
+
+        {/* Mode Selector (Anti-Spam) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+          <label
+            className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+              config.autoReplyMode === "new_lead_only"
+                ? "bg-white dark:bg-slate-900 border-indigo-400 dark:border-indigo-600"
+                : "bg-white/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800"
+            }`}
+          >
+            <input
+              type="radio"
+              name="autoReplyMode"
+              checked={config.autoReplyMode === "new_lead_only"}
+              onChange={() => setConfig((prev) => ({ ...prev, autoReplyMode: "new_lead_only" }))}
+              className="mt-0.5 text-indigo-600 focus:ring-0 cursor-pointer"
+            />
+            <div>
+              <div className="font-semibold text-slate-800 dark:text-slate-100">
+                Hanya Lead Baru (1x Sapaan Pertama — Direkomendasikan)
+              </div>
+              <div className="text-[10px] text-slate-500">
+                Hanya membalas 1x saat prospek baru pertama kali chat. Paling hemat kuota & tidak mengganggu saat CS sedang berdialog.
+              </div>
+            </div>
+          </label>
+
+          <label
+            className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer transition-colors ${
+              config.autoReplyMode === "cooldown"
+                ? "bg-white dark:bg-slate-900 border-indigo-400 dark:border-indigo-600"
+                : "bg-white/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800"
+            }`}
+          >
+            <input
+              type="radio"
+              name="autoReplyMode"
+              checked={config.autoReplyMode === "cooldown"}
+              onChange={() => setConfig((prev) => ({ ...prev, autoReplyMode: "cooldown" }))}
+              className="mt-0.5 text-indigo-600 focus:ring-0 cursor-pointer"
+            />
+            <div className="flex-1 space-y-1">
+              <div className="font-semibold text-slate-800 dark:text-slate-100">
+                Lead Baru + Balas Lagi Setelah Jeda (Anti-Spam)
+              </div>
+              <div className="flex items-center gap-1.5 text-[10px] text-slate-500 flex-wrap">
+                <span>Balas lagi jika prospek lama chat setelah jeda</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={config.autoReplyCooldownHours}
+                  onChange={(e) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      autoReplyCooldownHours: Math.max(1, Math.min(720, Number(e.target.value) || 24)),
+                    }))
+                  }
+                  className="w-14 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 outline-none"
+                />
+                <span>jam</span>
+              </div>
+            </div>
+          </label>
+        </div>
+
+        {/* Template Textarea & Quick Variable Chips */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              Isi Pesan Balasan Otomatis:
+            </span>
+            <div className="flex flex-wrap items-center gap-1 text-[10px]">
+              <span className="text-slate-500">Sisipkan variabel:</span>
+              <button
+                type="button"
+                onClick={() => handleInsertVariable("{name}")}
+                className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-indigo-700 dark:text-indigo-300 font-mono hover:bg-indigo-50 cursor-pointer"
+              >
+                {"{name}"}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleInsertVariable("{sales}")}
+                className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-indigo-700 dark:text-indigo-300 font-mono hover:bg-indigo-50 cursor-pointer"
+              >
+                {"{sales}"}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleInsertVariable("{proyek}")}
+                className="px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-indigo-700 dark:text-indigo-300 font-mono hover:bg-indigo-50 cursor-pointer"
+              >
+                {"{proyek}"}
+              </button>
+            </div>
+          </div>
+          <textarea
+            rows={3}
+            value={config.autoReplyTemplate}
+            onChange={(e) => setConfig((prev) => ({ ...prev, autoReplyTemplate: e.target.value }))}
+            placeholder={DEFAULT_AUTO_REPLY_TEMPLATE}
+            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11.5px] text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500 leading-relaxed"
+          />
+          <div className="px-3 py-2 rounded-lg bg-white/90 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 text-[10.5px] text-slate-600 dark:text-slate-300">
+            <div className="font-semibold text-slate-500 dark:text-slate-400 text-[9.5px] uppercase tracking-wider mb-0.5">
+              Pratinjau Pesan ke Prospek:
+            </div>
+            <div className="whitespace-pre-wrap leading-relaxed">{autoReplyPreviewText}</div>
+          </div>
+        </div>
+
+        {config.autoReplyLastResult && (
+          <div
+            className={`px-2.5 py-1.5 rounded-lg border text-[10.5px] flex items-center gap-1.5 ${
+              config.autoReplyLastResult.success
+                ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {config.autoReplyLastResult.success ? (
+              <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <XCircle className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>
+              <strong>Status Auto-Reply Terakhir:</strong> {config.autoReplyLastResult.summary} (
+              {new Date(config.autoReplyLastResult.timestamp).toLocaleString("id-ID")})
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* BLOCK 2: Reminder Follow-Up 1-5 */}
       <div className="p-4 rounded-xl bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200/80 dark:border-slate-800 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-blue-600" />
             <span className="font-bold text-xs text-slate-800 dark:text-slate-100">
-              1. Reminder Follow-Up 1 – 5 via WA (Mode Rekap Hemat Kuota)
+              2. Reminder Follow-Up 1 – 5 via WA (Mode Rekap Hemat Kuota)
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -525,7 +783,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           <div className="flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-emerald-600" />
             <span className="font-bold text-xs text-slate-800 dark:text-slate-100">
-              2. Rekap Total Leads Harian per Sales via WA
+              3. Rekap Total Leads Harian per Sales via WA
             </span>
           </div>
           <button
@@ -643,7 +901,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-amber-400" />
             <span className="font-bold text-xs text-white">
-              3. Penjadwal Otomatis (cron-job.org — Gratis 100%, Setup 2 Menit)
+              4. Penjadwal Otomatis untuk Reminder FU & Rekap Harian (cron-job.org — Gratis 100%)
             </span>
           </div>
           <div className="flex items-center gap-2">

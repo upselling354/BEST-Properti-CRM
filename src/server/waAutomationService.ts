@@ -42,8 +42,28 @@ export interface DailyRecapRunResult {
   errors?: string[];
 }
 
+export interface AutoReplyRunResult {
+  success: boolean;
+  leadName: string;
+  targetPhone: string;
+  mode: "new_lead_only" | "cooldown" | "manual_test";
+  timestamp: string;
+  summary: string;
+  previewText?: string;
+  error?: string | null;
+}
+
 export interface WaAutomationConfig {
   cronSecret: string;
+
+  // Feature 0: Auto-Reply Lead Baru via Webhook (Replaces Fonnte Native Autoreply)
+  autoReplyEnabled: boolean;
+  autoReplyMode: "new_lead_only" | "cooldown";
+  autoReplyCooldownHours: number;
+  autoReplyTemplate: string;
+  autoReplySaveToChat: boolean;
+  autoReplyLastResult?: AutoReplyRunResult | null;
+
   // Feature 1: Reminder Follow-Up 1-5
   fuReminderEnabled: boolean;
   fuActiveHoursStart: string; // HH:mm WIB
@@ -91,9 +111,44 @@ export const DEFAULT_FU_SCHEDULES: Record<FuStageKey, FuStageSchedule> = {
   "5": { enabled: true, delayValue: 7, delayUnit: "days" },
 };
 
+export const DEFAULT_AUTO_REPLY_TEMPLATE =
+  "Halo {name}! Terima kasih telah menghubungi kami. Pesan Anda sudah kami terima dan akan segera dibantu oleh tim marketing kami ({sales}). Mohon ditunggu sebentar ya 🙏";
+
+// Short-term in-memory anti-duplicate guard (prevents double reply if Fonnte retries webhook rapidly)
+const recentAutoReplyLock = new Map<string, number>();
+
+export function renderAutoReplyTemplate(
+  template: string,
+  vars: { leadName?: string; salesName?: string; projectName?: string }
+): string {
+  const rawName = String(vars.leadName || "").trim();
+  const isGenericName =
+    !rawName ||
+    /^whatsapp\s+\d+/i.test(rawName) ||
+    /^prospek\s+\d+/i.test(rawName) ||
+    /^[\d+\-\s~._]+$/.test(rawName);
+  const safeName = isGenericName ? "Bapak/Ibu" : rawName;
+  const safeSales = String(vars.salesName || "").trim() || "Tim Marketing Kami";
+  const safeProject = String(vars.projectName || "").trim() || "Properti Kami";
+
+  return String(template || DEFAULT_AUTO_REPLY_TEMPLATE)
+    .replace(/\{name\}|\{nama\}/gi, safeName)
+    .replace(/\{sales\}|\{cs\}/gi, safeSales)
+    .replace(/\{proyek\}|\{project\}/gi, safeProject)
+    .trim();
+}
+
 export function createDefaultAutomationConfig(cronSecret?: string): WaAutomationConfig {
   return {
     cronSecret: cronSecret || crypto.randomBytes(16).toString("hex"),
+
+    autoReplyEnabled: false,
+    autoReplyMode: "new_lead_only",
+    autoReplyCooldownHours: 24,
+    autoReplyTemplate: DEFAULT_AUTO_REPLY_TEMPLATE,
+    autoReplySaveToChat: true,
+    autoReplyLastResult: null,
+
     fuReminderEnabled: false,
     fuActiveHoursStart: "08:00",
     fuActiveHoursEnd: "20:00",
@@ -230,6 +285,18 @@ export class WaAutomationService {
         ...defaults,
         ...data,
         cronSecret: data.cronSecret && data.cronSecret.trim().length >= 8 ? data.cronSecret.trim() : defaults.cronSecret,
+        autoReplyEnabled: Boolean(data.autoReplyEnabled),
+        autoReplyMode: data.autoReplyMode === "cooldown" ? "cooldown" : "new_lead_only",
+        autoReplyCooldownHours:
+          Number.isFinite(Number(data.autoReplyCooldownHours)) && Number(data.autoReplyCooldownHours) >= 1
+            ? Math.min(720, Math.round(Number(data.autoReplyCooldownHours)))
+            : defaults.autoReplyCooldownHours,
+        autoReplyTemplate:
+          typeof data.autoReplyTemplate === "string" && data.autoReplyTemplate.trim().length > 0
+            ? data.autoReplyTemplate
+            : defaults.autoReplyTemplate,
+        autoReplySaveToChat:
+          typeof data.autoReplySaveToChat === "boolean" ? data.autoReplySaveToChat : defaults.autoReplySaveToChat,
         fuSchedules: sanitizeSchedules(data.fuSchedules),
         fuActiveHoursStart: data.fuActiveHoursStart || defaults.fuActiveHoursStart,
         fuActiveHoursEnd: data.fuActiveHoursEnd || defaults.fuActiveHoursEnd,
@@ -257,11 +324,28 @@ export class WaAutomationService {
     updates: Partial<WaAutomationConfig> & { regenerateSecret?: boolean }
   ): Promise<WaAutomationConfig> {
     const current = await this.getConfig(db);
+    const parsedCooldown = Number(updates.autoReplyCooldownHours);
     const nextConfig: WaAutomationConfig = {
       ...current,
       cronSecret: updates.regenerateSecret
         ? crypto.randomBytes(16).toString("hex")
         : current.cronSecret,
+      autoReplyEnabled:
+        updates.autoReplyEnabled !== undefined ? Boolean(updates.autoReplyEnabled) : current.autoReplyEnabled,
+      autoReplyMode:
+        updates.autoReplyMode === "cooldown" || updates.autoReplyMode === "new_lead_only"
+          ? updates.autoReplyMode
+          : current.autoReplyMode,
+      autoReplyCooldownHours:
+        updates.autoReplyCooldownHours !== undefined && Number.isFinite(parsedCooldown) && parsedCooldown >= 1
+          ? Math.min(720, Math.round(parsedCooldown))
+          : current.autoReplyCooldownHours,
+      autoReplyTemplate:
+        typeof updates.autoReplyTemplate === "string"
+          ? updates.autoReplyTemplate.trim().slice(0, 2000) || DEFAULT_AUTO_REPLY_TEMPLATE
+          : current.autoReplyTemplate,
+      autoReplySaveToChat:
+        updates.autoReplySaveToChat !== undefined ? Boolean(updates.autoReplySaveToChat) : current.autoReplySaveToChat,
       fuReminderEnabled:
         updates.fuReminderEnabled !== undefined ? Boolean(updates.fuReminderEnabled) : current.fuReminderEnabled,
       fuActiveHoursStart:
@@ -292,6 +376,250 @@ export class WaAutomationService {
 
     await setDoc(doc(db, "settings", this.CONFIG_DOC_ID), nextConfig, { merge: true });
     return nextConfig;
+  }
+
+  /**
+   * Feature 0: Real-Time Auto-Reply for Inbound WhatsApp Leads (via Webhook)
+   * Safe & non-blocking: never breaks lead creation, Chat CRM, or Sales Rotator.
+   */
+  static async handleInboundAutoReply(
+    db: Firestore,
+    sendFn: WaSendFn,
+    params: {
+      phone: string;
+      leadId?: string;
+      leadName?: string;
+      leadAction?: string;
+      conversationId?: string;
+      assignedSalesName?: string;
+      deviceId?: string;
+      isSimulation?: boolean;
+    }
+  ): Promise<{ sent: boolean; skippedReason?: string; error?: string; providerMessageId?: string }> {
+    try {
+      if (params.isSimulation) {
+        return { sent: false, skippedReason: "simulation_ignored" };
+      }
+
+      const cleanPhone = normalizePhone(params.phone);
+      if (!isLikelyRealPhoneNumber(cleanPhone)) {
+        return { sent: false, skippedReason: "invalid_phone" };
+      }
+
+      // Guard against self-reply loop if sender matches Fonnte device phone
+      if (params.deviceId && normalizePhone(params.deviceId) === cleanPhone) {
+        return { sent: false, skippedReason: "self_device" };
+      }
+
+      const config = await this.getConfig(db);
+      if (!config.autoReplyEnabled) {
+        return { sent: false, skippedReason: "disabled" };
+      }
+
+      const template = (config.autoReplyTemplate || "").trim();
+      if (!template) {
+        return { sent: false, skippedReason: "empty_template" };
+      }
+
+      // Short-term in-memory anti-duplicate guard (60 seconds per phone)
+      const nowMs = Date.now();
+      const lastMemMs = recentAutoReplyLock.get(cleanPhone) || 0;
+      if (nowMs - lastMemMs < 60_000) {
+        return { sent: false, skippedReason: "recent_memory_lock" };
+      }
+
+      const isBrandNewLead = params.leadAction === "created";
+
+      // Mode 1: Reply strictly once when a brand-new lead chats in
+      if (config.autoReplyMode === "new_lead_only" && !isBrandNewLead) {
+        return { sent: false, skippedReason: "existing_lead_new_only_mode" };
+      }
+
+      // Inspect lead doc for project name & lastAutoReplyAt (needed for cooldown & anti-duplicate)
+      let projectName = "";
+      let lastAutoReplyMs = 0;
+      if (params.leadId) {
+        try {
+          const leadSnap = await getDoc(doc(db, "leads", params.leadId));
+          if (leadSnap.exists()) {
+            const leadData = leadSnap.data() as any;
+            projectName = String(leadData.namaProyek || "").trim();
+            lastAutoReplyMs = parseTimestampMs(leadData.lastAutoReplyAt);
+          }
+        } catch (leadReadErr) {
+          console.warn("[WaAutomation] Non-fatal error reading lead for auto-reply:", leadReadErr);
+        }
+      }
+
+      // Anti-duplicate persistent guard (even across serverless cold starts)
+      if (lastAutoReplyMs > 0) {
+        if (config.autoReplyMode === "new_lead_only") {
+          return { sent: false, skippedReason: "already_replied_lead" };
+        }
+        const cooldownMs = Math.max(1, config.autoReplyCooldownHours || 24) * 3_600_000;
+        if (nowMs - lastAutoReplyMs < cooldownMs) {
+          return { sent: false, skippedReason: "cooldown_active" };
+        }
+      }
+
+      // Lock phone in memory before outbound HTTP call
+      recentAutoReplyLock.set(cleanPhone, nowMs);
+      if (recentAutoReplyLock.size > 500) {
+        const oldestKey = recentAutoReplyLock.keys().next().value;
+        if (oldestKey) recentAutoReplyLock.delete(oldestKey);
+      }
+
+      const replyText = renderAutoReplyTemplate(template, {
+        leadName: params.leadName,
+        salesName: params.assignedSalesName,
+        projectName,
+      });
+
+      const sendRes = await sendFn({ phone: cleanPhone, text: replyText });
+      const nowIso = new Date().toISOString();
+
+      if (sendRes.success) {
+        // Persist outbound auto-reply in Chat CRM (keeps unreadCount intact so Sales still sees unread badge!)
+        if (config.autoReplySaveToChat) {
+          try {
+            const targetConvId = params.conversationId || `conv-${cleanPhone}`;
+            const autoMsgId = `msg-auto-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+            await setDoc(doc(db, "chat_messages", autoMsgId), {
+              id: autoMsgId,
+              conversationId: targetConvId,
+              providerMessageId: sendRes.providerMessageId || autoMsgId,
+              direction: "outbound",
+              text: replyText,
+              status: "sent",
+              createdAt: nowIso,
+              senderName: "Auto-Reply CRM",
+            });
+            await setDoc(
+              doc(db, "chat_conversations", targetConvId),
+              {
+                lastAutoReplyAt: nowIso,
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            );
+          } catch (chatErr) {
+            console.warn("[WaAutomation] Notice saving auto-reply to Chat CRM:", chatErr);
+          }
+        }
+
+        if (params.leadId) {
+          try {
+            await setDoc(doc(db, "leads", params.leadId), { lastAutoReplyAt: nowIso }, { merge: true });
+          } catch (leadMarkErr) {
+            console.warn("[WaAutomation] Notice marking lastAutoReplyAt on lead:", leadMarkErr);
+          }
+        }
+      }
+
+      const logEntry: AutoReplyRunResult = {
+        success: Boolean(sendRes.success),
+        leadName: params.leadName || `+${cleanPhone}`,
+        targetPhone: cleanPhone,
+        mode: config.autoReplyMode,
+        timestamp: nowIso,
+        summary: sendRes.success
+          ? `Auto-Reply berhasil terkirim ke ${params.leadName || cleanPhone} (+${cleanPhone}).`
+          : `Auto-Reply ke ${params.leadName || cleanPhone} (+${cleanPhone}) gagal: ${sendRes.error || "Error Fonnte"}`,
+        previewText: replyText.slice(0, 180),
+        error: sendRes.success ? null : sendRes.error || "Error Fonnte",
+      };
+
+      try {
+        await setDoc(doc(db, "settings", this.CONFIG_DOC_ID), { autoReplyLastResult: logEntry }, { merge: true });
+      } catch (cfgErr) {
+        console.warn("[WaAutomation] Notice saving autoReplyLastResult:", cfgErr);
+      }
+
+      return {
+        sent: Boolean(sendRes.success),
+        providerMessageId: sendRes.providerMessageId,
+        error: sendRes.success ? undefined : sendRes.error,
+      };
+    } catch (err: any) {
+      console.warn("[WaAutomation] Safe catch in handleInboundAutoReply:", err?.message || err);
+      return { sent: false, error: err?.message || String(err) };
+    }
+  }
+
+  /**
+   * Manual 1-click preview test for Auto-Reply Lead Baru (sends to chosen Sales/Admin number, never touches leads/chats)
+   */
+  static async testAutoReply(
+    db: Firestore,
+    sendFn: WaSendFn,
+    options: { targetPhone?: string; targetSalesId?: string; templateOverride?: string }
+  ): Promise<AutoReplyRunResult> {
+    const nowIso = new Date().toISOString();
+    const config = await this.getConfig(db);
+
+    const hasExplicitPhone = typeof options.targetPhone === "string" && options.targetPhone.trim().length > 0;
+    let resolvedPhone = hasExplicitPhone ? normalizePhone(options.targetPhone || "") : "";
+    let sampleSalesName = "Tim Marketing";
+    let recipientLabel = resolvedPhone ? `+${resolvedPhone}` : "";
+
+    if (!hasExplicitPhone) {
+      const teamMembers = await LeadService.getActiveTeamMembers(db);
+      const chosenMember =
+        (options.targetSalesId ? teamMembers.find((m) => m.id === options.targetSalesId) : null) ||
+        teamMembers.find((m) => (m.role === "Sales" || m.role === "CS") && isLikelyRealPhoneNumber(m.phone)) ||
+        teamMembers.find((m) => isLikelyRealPhoneNumber(m.phone));
+
+      if (chosenMember && chosenMember.phone) {
+        resolvedPhone = normalizePhone(chosenMember.phone);
+        sampleSalesName = chosenMember.name || sampleSalesName;
+        recipientLabel = `${chosenMember.name} (+${resolvedPhone})`;
+      }
+    }
+
+    if (!isLikelyRealPhoneNumber(resolvedPhone)) {
+      return {
+        success: false,
+        leadName: "Tes Auto-Reply",
+        targetPhone: "",
+        mode: "manual_test",
+        timestamp: nowIso,
+        summary: "Nomor WA tujuan uji coba belum valid. Pilih Sales atau masukkan nomor WA tujuan terlebih dahulu.",
+        error: "Nomor WA tujuan tidak valid",
+      };
+    }
+
+    const templateToUse =
+      typeof options.templateOverride === "string" && options.templateOverride.trim().length > 0
+        ? options.templateOverride.trim()
+        : config.autoReplyTemplate;
+
+    const rendered = renderAutoReplyTemplate(templateToUse, {
+      leadName: "Budi (Contoh Prospek)",
+      salesName: sampleSalesName,
+      projectName: "Arcadia Townhouse",
+    });
+
+    const testMessage = `🤖 *[TES AUTO-REPLY LEAD BARU - BEST CRM]*\n\n${rendered}`;
+    const sendRes = await sendFn({ phone: resolvedPhone, text: testMessage });
+
+    const result: AutoReplyRunResult = {
+      success: Boolean(sendRes.success),
+      leadName: recipientLabel || `+${resolvedPhone}`,
+      targetPhone: resolvedPhone,
+      mode: "manual_test",
+      timestamp: nowIso,
+      summary: sendRes.success
+        ? `Tes Auto-Reply berhasil terkirim ke ${recipientLabel}.`
+        : `Tes Auto-Reply ke ${recipientLabel} gagal: ${sendRes.error || "Error Fonnte"}`,
+      previewText: rendered.slice(0, 180),
+      error: sendRes.success ? null : sendRes.error || "Error Fonnte",
+    };
+
+    try {
+      await setDoc(doc(db, "settings", this.CONFIG_DOC_ID), { autoReplyLastResult: result }, { merge: true });
+    } catch {}
+
+    return result;
   }
 
   /**

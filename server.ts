@@ -731,6 +731,29 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       return res.status(200).json({ success: false, handled: true, error: result.error || "Gagal memproses data lead prospek" });
     }
 
+    // 3. Optional Real-Time Auto-Reply to Inbound Lead (non-blocking, replaces disabled Fonnte native autoreply)
+    let autoReplyStatus: { sent: boolean; skippedReason?: string; error?: string } | null = null;
+    if (!isSimulated && result.phone) {
+      try {
+        autoReplyStatus = await WaAutomationService.handleInboundAutoReply(
+          db,
+          (opts) => sendMessageWithTokenRetry(opts),
+          {
+            phone: result.phone,
+            leadId: result.leadId,
+            leadName: result.leadName,
+            leadAction: result.leadAction,
+            conversationId: result.conversationId,
+            assignedSalesName: result.assignedSalesName,
+            deviceId,
+            isSimulation: isSimulated,
+          }
+        );
+      } catch (autoReplyErr: any) {
+        console.warn("[Webhook] Auto-reply notice (non-blocking):", autoReplyErr?.message || autoReplyErr);
+      }
+    }
+
     recentWhatsAppMessages.unshift({
       id: result.messageId,
       phone: result.phone,
@@ -759,7 +782,8 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       customerName: result.leadName,
       phone: result.phone,
       assignedSalesId: result.assignedSalesId,
-      assignedSalesName: result.assignedSalesName
+      assignedSalesName: result.assignedSalesName,
+      autoReply: autoReplyStatus
     });
   } catch (err: any) {
     if (isQuotaExceededError(err)) {
@@ -1143,6 +1167,29 @@ app.post("/api/automation/test-daily-recap", async (req, res) => {
     return res.status(500).json({
       success: false,
       error: err?.message || "Gagal menjalankan tes rekap leads harian."
+    });
+  }
+});
+
+// POST manual test for Auto-Reply Lead Baru WA (sends preview to chosen test Sales/phone)
+app.post("/api/automation/test-auto-reply", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const { salesId, targetPhone, template } = req.body || {};
+    const result = await WaAutomationService.testAutoReply(
+      db,
+      (opts) => sendMessageWithTokenRetry(opts),
+      {
+        targetSalesId: typeof salesId === "string" && salesId ? salesId : undefined,
+        targetPhone: typeof targetPhone === "string" && targetPhone ? targetPhone : undefined,
+        templateOverride: typeof template === "string" ? template : undefined,
+      }
+    );
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal menjalankan tes Auto-Reply Lead Baru."
     });
   }
 });
