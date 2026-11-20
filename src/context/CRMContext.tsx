@@ -669,7 +669,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const seen = new Set<string>();
           const deduped: Lead[] = [];
           for (const l of parsed) {
-            if (l && l.id && !seen.has(l.id)) {
+            if (l && l.id && l.id !== "lead-7" && !seen.has(l.id)) {
               l.createdAt = normalizeIsoDate(l.createdAt, l.id);
               if (l.updatedAt) l.updatedAt = normalizeIsoDate(l.updatedAt, l.id);
               if (l.lastFollowUpDate) l.lastFollowUpDate = normalizeIsoDate(l.lastFollowUpDate, l.id);
@@ -682,31 +682,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               deduped.push(l);
             }
           }
-          const hasOctober = deduped.some((l: Lead) => typeof l.createdAt === "string" && l.createdAt.startsWith("2026-10"));
-          if (!hasOctober) {
-            for (const l of octoberSeedLeads) {
-              if (l && l.id && !seen.has(l.id)) {
-                seen.add(l.id);
-                deduped.push(l);
-              }
-            }
-          }
           return deduped;
         }
       } catch (e) {
         console.error("Error parsing saved leads:", e);
       }
     }
-    const combined = [...octoberSeedLeads, ...initialLeads];
-    const seen = new Set<string>();
-    const deduped: Lead[] = [];
-    for (const l of combined) {
-      if (l && l.id && !seen.has(l.id)) {
-        seen.add(l.id);
-        deduped.push(l);
-      }
-    }
-    return deduped;
+    return [];
   });
 
   const [activities, setActivities] = useState<DailyActivity[]>(() => {
@@ -870,32 +852,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved ? JSON.parse(saved) === "true" : false;
   });
 
-  const [notifications, setNotifications] = useState<Array<{ id: string; text: string; time: string; read: boolean; type: string; leadId?: string }>>([
-    {
-      id: "n-1",
-      text: "WhatsApp Meta Lead baru masuk dari Facebook Ads: 'Roni Wijaya'",
-      time: "5 menit yang lalu",
-      read: false,
-      type: "lead",
-      leadId: "lead-7",
-    },
-    {
-      id: "n-2",
-      text: "Reminder: Lead 'Dewi Lestari' perlu follow up Tahap 6 (Negosiasi) hari ini!",
-      time: "2 jam yang lalu",
-      read: false,
-      type: "reminder",
-      leadId: "lead-2",
-    },
-    {
-      id: "n-3",
-      text: "Closing Lead 'Fahri Hamzah' dari sales 'Adit Nugroho' terkonfirmasi lunas oleh Finance.",
-      time: "1 hari yang lalu",
-      read: true,
-      type: "closing",
-      leadId: "lead-6",
-    },
-  ]);
+  const [notifications, setNotifications] = useState<Array<{ id: string; text: string; time: string; read: boolean; type: string; leadId?: string }>>([]);
 
   // Safe mutation handler with deterministic ID, deduplication, and lifecycle tracking
   const persistMutation = async (
@@ -984,53 +941,18 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await syncNow();
   };
 
-  // Ensure "Roni Wijaya" is present in leads to keep the system fully integrated and aligned
+  // Deduplicate leads and clean any stale legacy dummy "lead-7" (Roni Wijaya) from local browser cache
   useEffect(() => {
     setLeads((prev) => {
       const seen = new Set<string>();
-      const deduped: Lead[] = [];
+      const cleaned: Lead[] = [];
       for (const l of prev) {
-        if (l && l.id && !seen.has(l.id)) {
+        if (l && l.id && l.id !== "lead-7" && !seen.has(l.id)) {
           seen.add(l.id);
-          deduped.push(l);
+          cleaned.push(l);
         }
       }
-      const roniExists = deduped.some((l) => l.id === "lead-7" || l.nama === "Roni Wijaya");
-      if (!roniExists) {
-        const roniLead: Lead = {
-          id: "lead-7",
-          nama: "Roni Wijaya",
-          nomorWa: "6289988776655",
-          pekerjaan: "Pengusaha Muda",
-          domisili: "Sleman",
-          namaProyek: "Arcadia Townhouse",
-          typeMinat: "Tipe 45 (Amaris)",
-          sumberLeads: "Meta Ads Facebook",
-          pembayaran: "Cash Keras",
-          status: "Cold Leads",
-          kategoriLeads: "Database Baru",
-          followUpStage: 1,
-          catatan: "Masuk via form iklan Meta Ads Facebook. Tertarik dengan perumahan Arcadia Townhouse Cimahi. No WA aktif.",
-          assignedSalesId: "user-2", // Adit Nugroho
-          createdAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(), // 5 minutes ago
-          updatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-          lastFollowUpDate: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-          followUpHistory: [
-            {
-              id: "f-7-1",
-              date: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
-              stage: 1,
-              note: "Data leads masuk dari iklan Meta Facebook Ads. Dialokasikan otomatis ke Sales Adit Nugroho.",
-              status: "Tersambung",
-              type: "whatsapp",
-              performedBy: "System",
-            },
-          ],
-        };
-        persistMutation("leads", "lead-7", "set", roniLead);
-        return [roniLead, ...deduped];
-      }
-      return deduped;
+      return cleaned;
     });
   }, []);
 
@@ -1143,6 +1065,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const leadsSnap = await getDocs(query(collection(db, "leads"), limit(1)));
             if (leadsSnap.empty) {
               for (const item of initialLeads) {
+                if (item.id === "lead-7") continue;
                 await setDoc(doc(db, "leads", item.id), item);
               }
             }
@@ -1192,7 +1115,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const loadedLeads: Lead[] = [];
           for (const d of snapshot.docs) {
             const raw = d.data() as Lead;
-            if (raw && raw.id && !seen.has(raw.id)) {
+            if (raw && raw.id && raw.id !== "lead-7" && !seen.has(raw.id)) {
               const normalizedCreatedAt = normalizeIsoDate(raw.createdAt, raw.id);
               const l: Lead = {
                 ...raw,
@@ -1211,13 +1134,9 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               loadedLeads.push(l);
             }
           }
-          if (loadedLeads.length > 0) {
-            // Guarantee strictly descending chronological order
-            loadedLeads.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-            setLeads(loadedLeads);
-          } else {
-            setLeads(prev => prev.length > 0 ? prev : [...octoberSeedLeads, ...initialLeads]);
-          }
+          // Guarantee strictly descending chronological order (never re-inject dummy seed leads)
+          loadedLeads.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+          setLeads(loadedLeads);
         }, (error) => handleSyncError("data leads", error));
 
         // Activities: Scoped with limit, ordered newest first
