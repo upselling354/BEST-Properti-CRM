@@ -23,7 +23,9 @@ import {
   ArrowRight,
   Download,
   Copy,
-  ExternalLink
+  ExternalLink,
+  MessageCircle,
+  Save
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Attendance } from "../types";
@@ -192,10 +194,37 @@ export const AttendanceView: React.FC = () => {
 
   // --- Selfie Camera state ---
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const fileCameraInputRef = useRef<HTMLInputElement | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [videoStream, setVideoStream] = useState<MediaStream | null>(null);
   const [selfiePhoto, setSelfiePhoto] = useState<string>("");
   const [cameraError, setCameraError] = useState<string | null>(null);
+
+  const handleCameraFileCapture = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const maxW = 360;
+        const scale = Math.min(1, maxW / img.width);
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compressed = canvas.toDataURL("image/jpeg", 0.78);
+          setSelfiePhoto(compressed);
+          stopCamera();
+        }
+      };
+      img.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
 
   // Fallback high-quality preset pictures for quick mobile use
   const presetPhotos = [
@@ -218,7 +247,7 @@ export const AttendanceView: React.FC = () => {
       }
     } catch (err: any) {
       console.warn("Camera block:", err);
-      setCameraError("Kamera tidak dapat aktif dalam sandbox. Silakan klik Selfie Cepat.");
+      setCameraError("Kamera live dibatasi browser/sandbox. Klik tombol Ambil Foto Kamera HP di bawah.");
     }
   };
 
@@ -270,15 +299,67 @@ export const AttendanceView: React.FC = () => {
     setCatatanAktivitas(note);
   };
 
+  // --- Admin WA Coordinator Setting Controls ---
+  const [coordinatorPhoneDraft, setCoordinatorPhoneDraft] = useState<string>(attendanceSettings?.coordinatorPhone || "");
+  const [savedAttSettingsBadge, setSavedAttSettingsBadge] = useState<boolean>(false);
+
+  useEffect(() => {
+    setCoordinatorPhoneDraft(attendanceSettings?.coordinatorPhone || "");
+  }, [attendanceSettings?.coordinatorPhone]);
+
+  const fallbackAdminPhone = React.useMemo(() => {
+    const admin = masterTeamMembers.find(
+      (m) => !m.isDeleted && (m.role === "Admin" || m.role === "Owner" || m.role === "Manager") && m.phone
+    );
+    return admin?.phone || "";
+  }, [masterTeamMembers]);
+
+  const normalizeWaNumberClient = (raw?: string): string => {
+    const digits = String(raw || "").replace(/\D/g, "");
+    if (!digits) return "";
+    if (digits.startsWith("0")) return `62${digits.slice(1)}`;
+    if (digits.startsWith("8")) return `62${digits}`;
+    return digits;
+  };
+
+  const primaryCoordinatorPhone = React.useMemo(() => {
+    const rawList = (attendanceSettings?.coordinatorPhone || "").trim();
+    if (rawList) {
+      const first = rawList.split(/[,;\n]+/).map((s) => normalizeWaNumberClient(s)).find((p) => p.length >= 10);
+      if (first) return first;
+    }
+    return normalizeWaNumberClient(fallbackAdminPhone);
+  }, [attendanceSettings?.coordinatorPhone, fallbackAdminPhone]);
+
+  // --- Post-Absen WA Report & Redirect Banner State (Opsi 3 Gabungan) ---
+  const [waReportBanner, setWaReportBanner] = useState<{
+    type: "check_in" | "check_out";
+    messageText: string;
+    waRedirectUrl: string;
+    fonnteState: "idle" | "sending" | "sent" | "error" | "skipped";
+    fonnteNote?: string;
+  } | null>(null);
+
   // Leave / Absent Permit Form (Owner / Manager / Admin access)
   const [selectedStaffLeave, setSelectedStaffLeave] = useState<string>("");
-  const [leaveDateInput, setLeaveDateInput] = useState<string>(new Date().toISOString().split("T")[0]);
+  const getWibTodayStr = () => {
+    const wib = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth() + 1)}-${pad(wib.getUTCDate())}`;
+  };
+  const getWibTimeStr = () => {
+    const wib = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${pad(wib.getUTCHours())}:${pad(wib.getUTCMinutes())}`;
+  };
+
+  const [leaveDateInput, setLeaveDateInput] = useState<string>(() => getWibTodayStr());
   const [leaveType, setLeaveType] = useState<"Sakit" | "Izin">("Izin");
   const [leaveReason, setLeaveReason] = useState<string>("");
   const [leaveSuccess, setLeaveSuccess] = useState<boolean>(false);
 
-  // Active dates
-  const todayStr = new Date().toISOString().split("T")[0];
+  // Active dates (WIB UTC+7 so early-morning check-ins match today's Indonesian date)
+  const todayStr = getWibTodayStr();
 
   // Check if current user has already checked in or out today
   const todayRecord = attendances.find(
@@ -311,6 +392,107 @@ export const AttendanceView: React.FC = () => {
   const [checkInSuccess, setCheckInSuccess] = useState(false);
   const [checkOutSuccess, setCheckOutSuccess] = useState(false);
 
+  const triggerAttendanceWaDispatch = (payload: {
+    type: "check_in" | "check_out";
+    salesName: string;
+    tanggal: string;
+    waktu: string;
+    status?: string;
+    address: string;
+    googleMaps: string;
+    leadsFollowUp?: number;
+    surveyCount?: number;
+    bookingCount?: number;
+    canvassingLocation?: string;
+    canvassingFlyers?: number;
+    canvassingLeads?: number;
+    catatanAktivitas?: string;
+  }) => {
+    const messageText =
+      payload.type === "check_in"
+        ? `📍 *LAPORAN ABSEN MASUK (BEST CRM)*\n\n` +
+          `• Nama: *${payload.salesName}*\n` +
+          `• Tanggal: ${payload.tanggal}\n` +
+          `• Waktu: ${payload.waktu} WIB\n` +
+          `• Status: ${payload.status === "Terlambat" ? "⚠️ Terlambat" : "✅ Hadir"}\n` +
+          `• Lokasi: ${payload.address}\n` +
+          `• Google Maps: ${payload.googleMaps}`
+        : `🏁 *LAPORAN ABSEN PULANG (BEST CRM)*\n\n` +
+          `• Nama: *${payload.salesName}*\n` +
+          `• Tanggal: ${payload.tanggal}\n` +
+          `• Waktu Pulang: ${payload.waktu} WIB\n` +
+          `• Follow-Up: *${payload.leadsFollowUp || 0}* | Survey: *${payload.surveyCount || 0}* | Booking: *${payload.bookingCount || 0}*\n` +
+          (payload.canvassingLocation
+            ? `• Canvassing: ${payload.canvassingLocation} (${payload.canvassingFlyers || 0} flyer, ${payload.canvassingLeads || 0} leads)\n`
+            : "") +
+          (payload.catatanAktivitas ? `• Catatan: ${payload.catatanAktivitas}\n` : "") +
+          `• Lokasi: ${payload.address}\n` +
+          `• Google Maps: ${payload.googleMaps}`;
+
+    const waRedirectUrl = primaryCoordinatorPhone
+      ? `https://wa.me/${primaryCoordinatorPhone}?text=${encodeURIComponent(messageText)}`
+      : `https://wa.me/?text=${encodeURIComponent(messageText)}`;
+
+    const shouldSendFonnte = attendanceSettings?.notifyViaFonnte !== false;
+
+    setWaReportBanner({
+      type: payload.type,
+      messageText,
+      waRedirectUrl,
+      fonnteState: shouldSendFonnte ? "sending" : "skipped",
+      fonnteNote: shouldSendFonnte
+        ? "Mengirim laporan absensi otomatis ke WA Admin/Koordinator..."
+        : "Notifikasi otomatis Fonnte dinonaktifkan. Gunakan tombol Redirect WA di bawah jika perlu.",
+    });
+
+    if (!shouldSendFonnte) return;
+
+    fetch("/api/attendance/notify-wa", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...payload,
+        coordinatorPhone: attendanceSettings?.coordinatorPhone || "",
+        messageText,
+      }),
+    })
+      .then((r) => r.json())
+      .then((res) => {
+        if (res?.success) {
+          setWaReportBanner((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  fonnteState: "sent",
+                  fonnteNote: `Laporan WA otomatis terkirim ke ${res.sentCount || 1} nomor Koordinator/Admin via Fonnte.`,
+                }
+              : prev
+          );
+        } else {
+          setWaReportBanner((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  fonnteState: "error",
+                  fonnteNote: res?.error || "Notifikasi Fonnte belum terkirim. Anda tetap bisa klik tombol Redirect WA di bawah.",
+                }
+              : prev
+          );
+        }
+      })
+      .catch(() => {
+        setWaReportBanner((prev) =>
+          prev
+            ? {
+                ...prev,
+                fonnteState: "error",
+                fonnteNote: "Koneksi Fonnte sedang sibuk. Anda tetap bisa klik tombol Redirect WA di bawah.",
+              }
+            : prev
+        );
+      });
+  };
+
   const handleCheckInSubmit = (delayLabel?: "Hadir" | "Terlambat") => {
     setGpsLoading(true);
     setCheckInSuccess(false);
@@ -332,7 +514,7 @@ export const AttendanceView: React.FC = () => {
 
     // Fallback if no selfie is available
     if (!finalSelfie) {
-      finalSelfie = "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80";
+      finalSelfie = currentUser?.avatar || "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=150&auto=format&fit=crop&q=80";
       setSelfiePhoto(finalSelfie);
     }
 
@@ -362,9 +544,21 @@ export const AttendanceView: React.FC = () => {
       const gpsString = `📍 ${lat.toFixed(5)}, ${lng.toFixed(5)} (${selectedSite})`;
       const googleMapsLink = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 
-      checkIn(finalSelfie, gpsString, delayLabel, acc, resolvedAddress, googleMapsLink, "N/A");
+      const createdRecord = checkIn(finalSelfie, gpsString, delayLabel, acc, resolvedAddress, googleMapsLink, "N/A");
       setCheckInSuccess(true);
       setGpsLoading(false);
+
+      // Opsi 3 Gabungan: auto-notify via Fonnte + prepare 1-click WA redirect button
+      triggerAttendanceWaDispatch({
+        type: "check_in",
+        salesName: createdRecord?.salesName || currentUser?.name || "Sales",
+        tanggal: createdRecord?.tanggal || getWibTodayStr(),
+        waktu: (createdRecord?.checkInTime || getWibTimeStr()).slice(0, 5),
+        status: createdRecord?.status || delayLabel || "Hadir",
+        address: resolvedAddress,
+        googleMaps: googleMapsLink,
+      });
+
       setTimeout(() => {
         setCheckInSuccess(false);
       }, 4000);
@@ -375,6 +569,15 @@ export const AttendanceView: React.FC = () => {
     e.preventDefault();
     setGpsLoading(true);
     setCheckOutSuccess(false);
+
+    // Capture current form values before clearing state
+    const snapLeadsFu = leadsFollowUp;
+    const snapSurvey = surveyCount;
+    const snapBooking = bookingCount;
+    const snapNote = catatanAktivitas;
+    const snapCanvLoc = isCanvassingActive ? canvassingLocation : "";
+    const snapCanvFlyers = isCanvassingActive ? canvassingFlyers : 0;
+    const snapCanvLeads = isCanvassingActive ? canvassingLeads : 0;
 
     fetchGeolocation(async (lat, lng, acc) => {
       let resolvedAddress = gpsAddress;
@@ -403,21 +606,38 @@ export const AttendanceView: React.FC = () => {
 
       checkOut(
         gpsString, 
-        leadsFollowUp, 
-        surveyCount, 
-        bookingCount, 
-        catatanAktivitas, 
+        snapLeadsFu, 
+        snapSurvey, 
+        snapBooking, 
+        snapNote, 
         acc, 
         resolvedAddress, 
         googleMapsLink, 
         "N/A",
-        isCanvassingActive ? canvassingLocation : "",
-        isCanvassingActive ? canvassingFlyers : 0,
-        isCanvassingActive ? canvassingLeads : 0,
+        snapCanvLoc,
+        snapCanvFlyers,
+        snapCanvLeads,
         isCanvassingActive ? canvassingPotential : ""
       );
       setCheckOutSuccess(true);
       setGpsLoading(false);
+
+      // Opsi 3 Gabungan: auto-notify Check-Out report via Fonnte + prepare 1-click WA redirect button
+      triggerAttendanceWaDispatch({
+        type: "check_out",
+        salesName: currentUser?.name || "Sales",
+        tanggal: getWibTodayStr(),
+        waktu: getWibTimeStr(),
+        address: resolvedAddress,
+        googleMaps: googleMapsLink,
+        leadsFollowUp: snapLeadsFu,
+        surveyCount: snapSurvey,
+        bookingCount: snapBooking,
+        canvassingLocation: snapCanvLoc,
+        canvassingFlyers: snapCanvFlyers,
+        canvassingLeads: snapCanvLeads,
+        catatanAktivitas: snapNote,
+      });
       
       // Clear metrics
       setLeadsFollowUp(0);
@@ -651,17 +871,17 @@ export const AttendanceView: React.FC = () => {
         </div>
       </div>
 
-      {/* 1.5 MANAGEMENT SETTING PANEL: SET ATTENDANCE WORK HOURS */}
+      {/* 1.5 MANAGEMENT SETTING PANEL: WORK HOURS & WA COORDINATOR NOTIFICATION */}
       {isManagement && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl sm:rounded-2xl shadow-xs space-y-3">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h3 className="text-sm font-black text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                 <Sliders className="w-4 h-4 text-orange-500" />
-                Pengaturan Jam Kerja Sales (Batas Absensi)
+                Pengaturan Jam Kerja & Laporan WA Absensi
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Tentukan jam batas absensi masuk pagi. Sales yang melakukan check-in setelah waktu ini akan otomatis berstatus <span className="text-amber-600 dark:text-amber-400 font-bold">Terlambat</span>.
+                Atur batas jam masuk (WIB) serta nomor WA Admin / Koordinator Marketing penerima laporan absensi otomatis.
               </p>
             </div>
             <div className="flex items-center gap-2.5 w-full sm:w-auto">
@@ -672,6 +892,55 @@ export const AttendanceView: React.FC = () => {
                 onChange={(e) => updateAttendanceSettings({ lateThreshold: e.target.value })}
                 className="px-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-mono font-bold text-slate-800 dark:text-slate-200 focus:outline-none w-28 text-center"
               />
+            </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1 shrink-0">
+                <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
+                No. WA Admin / Koordinator:
+              </span>
+              <input
+                type="text"
+                value={coordinatorPhoneDraft}
+                onChange={(e) => setCoordinatorPhoneDraft(e.target.value)}
+                placeholder={fallbackAdminPhone ? `Otomatis: ${fallbackAdminPhone} (pisahkan koma jika >1)` : "Contoh: 6285199313354"}
+                className="flex-1 min-w-[200px] px-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs font-mono text-slate-800 dark:text-slate-200 focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  updateAttendanceSettings({ coordinatorPhone: coordinatorPhoneDraft.trim() });
+                  setSavedAttSettingsBadge(true);
+                  setTimeout(() => setSavedAttSettingsBadge(false), 2500);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Save className="w-3 h-3" />
+                <span>{savedAttSettingsBadge ? "Tersimpan!" : "Simpan"}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-700 dark:text-slate-300">
+              <label className="flex items-center gap-1.5 cursor-pointer font-semibold">
+                <input
+                  type="checkbox"
+                  checked={attendanceSettings?.notifyViaFonnte !== false}
+                  onChange={(e) => updateAttendanceSettings({ notifyViaFonnte: e.target.checked })}
+                  className="rounded text-emerald-600 focus:ring-0 cursor-pointer"
+                />
+                <span>Kirim Otomatis via Fonnte</span>
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer font-semibold">
+                <input
+                  type="checkbox"
+                  checked={attendanceSettings?.showWaRedirect !== false}
+                  onChange={(e) => updateAttendanceSettings({ showWaRedirect: e.target.checked })}
+                  className="rounded text-emerald-600 focus:ring-0 cursor-pointer"
+                />
+                <span>Tampilkan Tombol Redirect WA</span>
+              </label>
             </div>
           </div>
         </div>
@@ -780,6 +1049,56 @@ export const AttendanceView: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
           
           <div className="lg:col-span-8 space-y-4">
+            {/* POST-ABSEN WA STATUS & 1-CLICK REDIRECT BANNER (Opsi 3 Gabungan) */}
+            {waReportBanner && (
+              <div className="p-3.5 sm:p-4 rounded-xl sm:rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 space-y-2.5 shadow-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <CheckCircle className="w-4.5 h-4.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-black text-emerald-800 dark:text-emerald-300">
+                        {waReportBanner.type === "check_in"
+                          ? "Absen Masuk Berhasil Terekam di Aplikasi!"
+                          : "Absen Pulang & Laporan Kinerja Berhasil Terekam!"}
+                      </div>
+                      <div className="text-[11px] text-emerald-700 dark:text-emerald-300/90">
+                        {waReportBanner.fonnteState === "sending" && "⏳ "}
+                        {waReportBanner.fonnteState === "sent" && "✅ "}
+                        {waReportBanner.fonnteState === "error" && "⚠️ "}
+                        {waReportBanner.fonnteNote}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setWaReportBanner(null)}
+                    className="p-1 text-emerald-600/70 hover:text-emerald-800 cursor-pointer"
+                    title="Tutup"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {attendanceSettings?.showWaRedirect !== false && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <a
+                      href={waReportBanner.waRedirectUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow-xs transition-colors"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Buka & Kirim ke WA Koordinator</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <span className="text-[10px] text-emerald-700/80 dark:text-emerald-400/80">
+                      (Opsional: klik jika ingin membuka chat WA langsung / melampirkan foto selfie tambahan)
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
                 {/* A. CHECK-IN WORKFLOW */}
             {!hasCheckedInToday ? (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-6 rounded-xl sm:rounded-2xl shadow-xs relative">
@@ -810,6 +1129,15 @@ export const AttendanceView: React.FC = () => {
                         <Camera className="w-3 h-3 text-emerald-500" /> 1. Pratinjau Selfie Lapangan
                       </span>
 
+                      <input
+                        ref={fileCameraInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="user"
+                        onChange={handleCameraFileCapture}
+                        className="hidden"
+                      />
+
                       {selfiePhoto ? (
                         <div className="w-full h-40 rounded-lg border-2 border-emerald-500 overflow-hidden relative bg-slate-950 flex items-center justify-center shadow-md">
                           <img src={selfiePhoto} alt="Selfie" className="w-full h-full object-cover" />
@@ -830,33 +1158,57 @@ export const AttendanceView: React.FC = () => {
                           <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
                           
                           {cameraError && (
-                            <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-2 bg-slate-950/90 text-red-400 text-[10px]">
-                              <CameraOff className="w-6 h-6 mb-1 text-red-500" />
-                              <p>{cameraError}</p>
+                            <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-3 bg-slate-950/90 text-amber-300 text-[10px] gap-1.5">
+                              <CameraOff className="w-5 h-5 text-amber-400" />
+                              <p className="leading-snug">{cameraError}</p>
+                              <button
+                                type="button"
+                                onClick={() => fileCameraInputRef.current?.click()}
+                                className="mt-0.5 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-[10px] px-3 py-1.5 rounded-lg cursor-pointer inline-flex items-center gap-1 shadow-sm"
+                              >
+                                <Camera className="w-3 h-3" /> Ambil Foto Kamera HP
+                              </button>
                             </div>
                           )}
 
-                          <div className="absolute bottom-2 left-0 right-0 flex justify-center gap-1.5 px-2">
-                            <button
-                              type="button"
-                              onClick={captureSnapshot}
-                              disabled={!!cameraError}
-                              className="bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-[10px] px-3 py-1 rounded cursor-pointer disabled:opacity-40 shadow-sm"
-                            >
-                              Kunci Foto (Snap)
-                            </button>
-                          </div>
+                          {!cameraError && (
+                            <div className="absolute bottom-2 left-0 right-0 flex justify-center gap-1.5 px-2">
+                              <button
+                                type="button"
+                                onClick={captureSnapshot}
+                                className="bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-black text-[10px] px-3 py-1 rounded cursor-pointer shadow-sm"
+                              >
+                                Kunci Foto (Snap)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => fileCameraInputRef.current?.click()}
+                                className="bg-slate-800/90 hover:bg-slate-700 text-white font-bold text-[10px] px-2.5 py-1 rounded cursor-pointer shadow-sm"
+                              >
+                                Kamera HP
+                              </button>
+                            </div>
+                          )}
                         </div>
                       ) : (
-                        <div className="w-full h-40 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center text-center p-3">
+                        <div className="w-full h-40 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col items-center justify-center text-center p-3 gap-1.5">
                           <Camera className="w-7 h-7 text-slate-400 animate-pulse" />
-                          <button
-                            type="button"
-                            onClick={startCamera}
-                            className="mt-2 bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] px-3 py-1.5 rounded font-black cursor-pointer inline-flex items-center gap-1 shadow-sm"
-                          >
-                            <Camera className="w-3 h-3" /> Aktifkan Kamera
-                          </button>
+                          <div className="flex flex-wrap justify-center gap-1.5 mt-1">
+                            <button
+                              type="button"
+                              onClick={startCamera}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] px-3 py-1.5 rounded font-black cursor-pointer inline-flex items-center gap-1 shadow-sm"
+                            >
+                              <Camera className="w-3 h-3" /> Aktifkan Kamera
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => fileCameraInputRef.current?.click()}
+                              className="bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-[10px] px-3 py-1.5 rounded font-bold cursor-pointer inline-flex items-center gap-1"
+                            >
+                              Kamera HP
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>

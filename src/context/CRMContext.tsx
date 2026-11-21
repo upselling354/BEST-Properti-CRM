@@ -82,7 +82,7 @@ interface CRMContextType {
     address?: string,
     googleMaps?: string,
     radiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A"
-  ) => void;
+  ) => Attendance | null;
   checkOut: (
     gpsString: string, 
     leadsFollowUp: number, 
@@ -143,8 +143,16 @@ interface CRMContextType {
   }) => void;
   attendanceSettings: {
     lateThreshold: string;
+    coordinatorPhone?: string;
+    notifyViaFonnte?: boolean;
+    showWaRedirect?: boolean;
   };
-  updateAttendanceSettings: (settings: { lateThreshold: string }) => void;
+  updateAttendanceSettings: (settings: {
+    lateThreshold?: string;
+    coordinatorPhone?: string;
+    notifyViaFonnte?: boolean;
+    showWaRedirect?: boolean;
+  }) => void;
   adMetrics: AdMetric[];
   adKpiTargets: AdKpiTargets;
   addAdMetric: (metric: Omit<AdMetric, "id">) => void;
@@ -1223,7 +1231,21 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ]);
         if (targetsSnap.exists()) setDailyTargets(targetsSnap.data());
         if (weightsSnap.exists()) setKpiWeights(weightsSnap.data());
-        if (attConfigSnap.exists()) setAttendanceSettings(attConfigSnap.data() as { lateThreshold: string });
+        if (attConfigSnap.exists()) {
+          const remoteAttCfg = attConfigSnap.data() as any;
+          setAttendanceSettings((prev) => {
+            const merged = {
+              lateThreshold: remoteAttCfg.lateThreshold || prev.lateThreshold || "08:30",
+              coordinatorPhone: typeof remoteAttCfg.coordinatorPhone === "string" ? remoteAttCfg.coordinatorPhone : (prev.coordinatorPhone || ""),
+              notifyViaFonnte: typeof remoteAttCfg.notifyViaFonnte === "boolean" ? remoteAttCfg.notifyViaFonnte : (prev.notifyViaFonnte ?? true),
+              showWaRedirect: typeof remoteAttCfg.showWaRedirect === "boolean" ? remoteAttCfg.showWaRedirect : (prev.showWaRedirect ?? true),
+            };
+            try {
+              localStorage.setItem("best_crm_attendance_settings", JSON.stringify(merged));
+            } catch {}
+            return merged;
+          });
+        }
         if (adKpiSnap.exists()) setAdKpiTargets(adKpiSnap.data() as AdKpiTargets);
         if (contentKpiSnap.exists()) setContentKpiTargets(contentKpiSnap.data() as ContentKpiTargets);
       } catch (settingsErr) {
@@ -1983,20 +2005,52 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const [attendanceSettings, setAttendanceSettings] = useState(() => {
-    const saved = localStorage.getItem("best_crm_attendance_settings");
-    return saved ? JSON.parse(saved) : { lateThreshold: "08:30" };
+  const [attendanceSettings, setAttendanceSettings] = useState<{
+    lateThreshold: string;
+    coordinatorPhone?: string;
+    notifyViaFonnte?: boolean;
+    showWaRedirect?: boolean;
+  }>(() => {
+    try {
+      const saved = localStorage.getItem("best_crm_attendance_settings");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          lateThreshold: parsed?.lateThreshold || "08:30",
+          coordinatorPhone: typeof parsed?.coordinatorPhone === "string" ? parsed.coordinatorPhone : "",
+          notifyViaFonnte: typeof parsed?.notifyViaFonnte === "boolean" ? parsed.notifyViaFonnte : true,
+          showWaRedirect: typeof parsed?.showWaRedirect === "boolean" ? parsed.showWaRedirect : true,
+        };
+      }
+    } catch {}
+    return {
+      lateThreshold: "08:30",
+      coordinatorPhone: "",
+      notifyViaFonnte: true,
+      showWaRedirect: true,
+    };
   });
 
-  const updateAttendanceSettings = (newSettings: { lateThreshold: string }) => {
-    setAttendanceSettings(newSettings);
-    localStorage.setItem("best_crm_attendance_settings", JSON.stringify(newSettings));
-    persistMutation("settings", "attendance_config", "set", newSettings);
+  const updateAttendanceSettings = (newSettings: {
+    lateThreshold?: string;
+    coordinatorPhone?: string;
+    notifyViaFonnte?: boolean;
+    showWaRedirect?: boolean;
+  }) => {
+    const merged = {
+      ...attendanceSettings,
+      ...newSettings,
+    };
+    setAttendanceSettings(merged);
+    try {
+      localStorage.setItem("best_crm_attendance_settings", JSON.stringify(merged));
+    } catch {}
+    persistMutation("settings", "attendance_config", "set", merged);
     addActivityLog(
       currentUser?.id || "system",
       currentUser?.name || "System",
-      "Update Batas Absensi",
-      `Mengubah jam batas terlambat masuk kerja menjadi ${newSettings.lateThreshold}`
+      "Update Pengaturan Absensi",
+      `Memperbarui pengaturan absensi (Batas masuk: ${merged.lateThreshold}, WA Koordinator: ${merged.coordinatorPhone || "Auto Admin"})`
     );
   };
 
@@ -2870,6 +2924,17 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => clearTimeout(timer);
   }, [attendances]);
 
+  const getWibDateAndTime = (date: Date = new Date()) => {
+    const wib = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const todayStr = `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth() + 1)}-${pad(wib.getUTCDate())}`;
+    const hours = wib.getUTCHours();
+    const minutes = wib.getUTCMinutes();
+    const seconds = wib.getUTCSeconds();
+    const timeStr = `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+    return { todayStr, timeStr, hours, minutes };
+  };
+
   const checkIn = (
     selfieBase64: string, 
     gpsString: string, 
@@ -2878,22 +2943,23 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     address?: string,
     googleMaps?: string,
     radiusStatus?: "Dalam Radius" | "Luar Radius" | "N/A"
-  ) => {
-    if (!currentUser) return;
-    const now = new Date();
-    const todayStr = now.toISOString().split("T")[0];
-    const timeStr = now.toLocaleTimeString("id-ID", { hour12: false });
+  ): Attendance | null => {
+    if (!currentUser) return null;
+    const { todayStr, timeStr, hours, minutes } = getWibDateAndTime(new Date());
     
-    const exists = attendances.some(att => att.salesId === currentUser.id && att.tanggal === todayStr);
-    if (exists) return;
+    const existing = attendances.find(att => att.salesId === currentUser.id && att.tanggal === todayStr);
+    if (existing) return existing;
 
     let status: "Hadir" | "Terlambat" = "Hadir";
     if (delayLabel) {
       status = delayLabel;
     } else {
-      const [hours, minutes] = timeStr.split(":").map(Number);
-      const [limitHours, limitMinutes] = attendanceSettings.lateThreshold.split(":").map(Number);
-      if (hours > limitHours || (hours === limitHours && minutes > limitMinutes)) {
+      const [limitHours, limitMinutes] = (attendanceSettings.lateThreshold || "08:30").split(/[:.]/).map(Number);
+      if (
+        Number.isFinite(limitHours) &&
+        Number.isFinite(limitMinutes) &&
+        (hours > limitHours || (hours === limitHours && minutes > limitMinutes))
+      ) {
         status = "Terlambat";
       }
     }
@@ -2919,20 +2985,22 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentUser.id,
       currentUser.name,
       "Absen Masuk (Check-In)",
-      `Melakukan presensi masuk pada pukul ${timeStr} dengan status keaktifan ${status} (${radiusStatus || "N/A"})`
+      `Melakukan presensi masuk pada pukul ${timeStr} WIB dengan status keaktifan ${status} (${radiusStatus || "N/A"})`
     );
 
     // Dispatch real-time notification
     setNotifications((prev) => [
       {
         id: "notif-" + Date.now(),
-        text: `Presensi Masuk: ${currentUser.name} telah Check-In pukul ${timeStr} (${status}).`,
+        text: `Presensi Masuk: ${currentUser.name} telah Check-In pukul ${timeStr} WIB (${status}).`,
         time: "Baru saja",
         read: false,
         type: "system",
       },
       ...prev,
     ]);
+
+    return newRecord;
   };
 
   const checkOut = (
@@ -2951,9 +3019,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     canvassingPotential?: "Tinggi" | "Sedang" | "Rendah" | ""
   ) => {
     if (!currentUser) return;
-    const now = new Date();
-    const todayStr = now.toISOString().split("T")[0];
-    const timeStr = now.toLocaleTimeString("id-ID", { hour12: false });
+    const { todayStr, timeStr } = getWibDateAndTime(new Date());
 
     setAttendances(prev => prev.map(att => {
       if (att.salesId === currentUser.id && att.tanggal === todayStr) {

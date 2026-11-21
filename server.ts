@@ -8,7 +8,7 @@ import { initializeApp, getApps, getApp } from "firebase/app";
 import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where, setLogLevel } from "firebase/firestore";
 import { WhatsAppProvider } from "./src/lib/whatsappProvider";
 import { LeadService } from "./src/server/leadService";
-import { normalizePhone } from "./src/server/phoneUtils";
+import { normalizePhone, isLikelyRealPhoneNumber } from "./src/server/phoneUtils";
 import { WaAutomationService } from "./src/server/waAutomationService";
 import {
   testGeminiConnection,
@@ -43,7 +43,7 @@ if (!isServerlessRuntime) {
       if (!luaContent.includes("/api/webhooks?")) {
         const needle = 'if ngx.var.host == "localhost"';
         if (luaContent.includes(needle)) {
-          const bypassCode = `-- Allow public webhooks and public health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\nif string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") or string.match(request_uri, "^/api/automation") then\n  return\nend\n`;
+          const bypassCode = `-- Allow public webhooks and public health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\nif string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") or string.match(request_uri, "^/api/automation") or string.match(request_uri, "^/api/attendance") then\n  return\nend\n`;
           const updated = luaContent.replace(needle, bypassCode + needle);
           fs.writeFileSync(luaPath, updated, "utf8");
           import("child_process").then(({ execSync }) => {
@@ -1192,6 +1192,150 @@ app.post("/api/automation/test-auto-reply", async (req, res) => {
     return res.status(500).json({
       success: false,
       error: err?.message || "Gagal menjalankan tes Auto-Reply Lead Baru."
+    });
+  }
+});
+
+// ======================== ATTENDANCE WA NOTIFICATION (ADMIN / KOORDINATOR MARKETING) ========================
+app.post("/api/attendance/notify-wa", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const {
+      type,
+      salesName,
+      tanggal,
+      waktu,
+      status,
+      address,
+      googleMaps,
+      leadsFollowUp,
+      surveyCount,
+      bookingCount,
+      canvassingLocation,
+      canvassingFlyers,
+      canvassingLeads,
+      catatanAktivitas,
+      coordinatorPhone,
+      messageText,
+    } = req.body || {};
+
+    if (!salesName || (type !== "check_in" && type !== "check_out")) {
+      return res.status(400).json({
+        success: false,
+        error: "Payload absensi tidak lengkap (type & salesName wajib diisi)."
+      });
+    }
+
+    // 1. Resolve target WA number(s): explicit request -> Firestore settings/attendance_config -> fallback Admin/Manager in team_members
+    let rawPhoneList = typeof coordinatorPhone === "string" ? coordinatorPhone.trim() : "";
+    if (!rawPhoneList) {
+      try {
+        const cfgSnap = await getDoc(doc(db, "settings", "attendance_config"));
+        if (cfgSnap.exists()) {
+          const cfgData = cfgSnap.data() as any;
+          if (typeof cfgData?.coordinatorPhone === "string" && cfgData.coordinatorPhone.trim()) {
+            rawPhoneList = cfgData.coordinatorPhone.trim();
+          }
+        }
+      } catch (cfgErr) {
+        console.warn("[Attendance WA] Notice reading attendance_config:", cfgErr);
+      }
+    }
+
+    const validTargets: string[] = [];
+    if (rawPhoneList) {
+      for (const part of rawPhoneList.split(/[,;\n]+/)) {
+        const cleaned = normalizePhone(part.trim());
+        if (isLikelyRealPhoneNumber(cleaned) && !validTargets.includes(cleaned)) {
+          validTargets.push(cleaned);
+        }
+      }
+    }
+
+    if (validTargets.length === 0) {
+      try {
+        const members = await LeadService.getActiveTeamMembers(db);
+        const fallbackAdmin = members.find(
+          (m) => (m.role === "Admin" || m.role === "Owner" || m.role === "Manager") && isLikelyRealPhoneNumber(m.phone)
+        );
+        if (fallbackAdmin?.phone) {
+          validTargets.push(normalizePhone(fallbackAdmin.phone));
+        }
+      } catch (teamErr) {
+        console.warn("[Attendance WA] Notice resolving fallback admin:", teamErr);
+      }
+    }
+
+    if (validTargets.length === 0) {
+      return res.status(200).json({
+        success: false,
+        sentCount: 0,
+        error: "No. WA Admin / Koordinator Marketing belum diatur di Pengaturan Absensi atau Manajemen Tim."
+      });
+    }
+
+    // 2. Build clean WhatsApp report text (use pre-formatted messageText if provided, otherwise build server-side)
+    const cleanText =
+      typeof messageText === "string" && messageText.trim().length > 0
+        ? messageText.trim().slice(0, 2000)
+        : type === "check_in"
+          ? `📍 *LAPORAN ABSEN MASUK (BEST CRM)*\n\n` +
+            `• Nama: *${salesName}*\n` +
+            `• Tanggal: ${tanggal || "-"}\n` +
+            `• Waktu: ${waktu || "-"} WIB\n` +
+            `• Status: ${status === "Terlambat" ? "⚠️ Terlambat" : "✅ Hadir"}\n` +
+            `• Lokasi: ${address || "-"}\n` +
+            (googleMaps ? `• Google Maps: ${googleMaps}` : "")
+          : `🏁 *LAPORAN ABSEN PULANG (BEST CRM)*\n\n` +
+            `• Nama: *${salesName}*\n` +
+            `• Tanggal: ${tanggal || "-"}\n` +
+            `• Waktu Pulang: ${waktu || "-"} WIB\n` +
+            `• Follow-Up: *${Number(leadsFollowUp || 0)}* | Survey: *${Number(surveyCount || 0)}* | Booking: *${Number(bookingCount || 0)}*\n` +
+            (canvassingLocation
+              ? `• Canvassing: ${canvassingLocation} (${Number(canvassingFlyers || 0)} flyer, ${Number(canvassingLeads || 0)} leads)\n`
+              : "") +
+            (catatanAktivitas ? `• Catatan: ${catatanAktivitas}\n` : "") +
+            `• Lokasi: ${address || "-"}\n` +
+            (googleMaps ? `• Google Maps: ${googleMaps}` : "");
+
+    let sentCount = 0;
+    const errors: string[] = [];
+    for (let i = 0; i < validTargets.length; i++) {
+      const targetPhone = validTargets[i];
+      const sendRes = await sendMessageWithTokenRetry({ phone: targetPhone, text: cleanText });
+      if (sendRes.success) {
+        sentCount++;
+      } else {
+        errors.push(`+${targetPhone}: ${sendRes.error || "Gagal kirim"}`);
+      }
+    }
+
+    const notifyLog = {
+      success: sentCount > 0 && errors.length === 0,
+      type,
+      salesName,
+      targetPhones: validTargets,
+      sentCount,
+      timestamp: new Date().toISOString(),
+      error: errors.length > 0 ? errors.join("; ") : null,
+    };
+
+    try {
+      await setDoc(doc(db, "settings", "attendance_config"), { lastNotifyLog: notifyLog }, { merge: true });
+    } catch {}
+
+    return res.status(200).json({
+      success: sentCount > 0,
+      sentCount,
+      targetPhones: validTargets,
+      error: errors.length > 0 ? errors.join("; ") : undefined,
+    });
+  } catch (err: any) {
+    console.warn("[Attendance WA] Safe catch:", err?.message || err);
+    return res.status(200).json({
+      success: false,
+      sentCount: 0,
+      error: err?.message || "Kendala saat mengirim notifikasi WA absensi."
     });
   }
 });

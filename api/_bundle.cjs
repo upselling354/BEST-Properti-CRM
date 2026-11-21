@@ -66,7 +66,7 @@ function isWhatsAppLidOrNonPhoneJid(rawPhone) {
   }
   return false;
 }
-function isLikelyRealPhoneNumber(rawPhone) {
+function isLikelyRealPhoneNumber2(rawPhone) {
   if (isWhatsAppLidOrNonPhoneJid(rawPhone)) return false;
   const normalized = normalizePhone(rawPhone);
   if (!normalized || normalized.length < 9 || normalized.length > 15) return false;
@@ -171,10 +171,10 @@ var FonnteWhatsAppProvider = class {
       const candStr = String(candidate).trim();
       if (!candStr) continue;
       const candDigits = candStr.replace(/\D/g, "");
-      if (senderLidDigits && candDigits === senderLidDigits && !isLikelyRealPhoneNumber(candStr)) {
+      if (senderLidDigits && candDigits === senderLidDigits && !isLikelyRealPhoneNumber2(candStr)) {
         continue;
       }
-      if (isLikelyRealPhoneNumber(candStr)) {
+      if (isLikelyRealPhoneNumber2(candStr)) {
         rawPhone = candStr;
         break;
       }
@@ -1394,7 +1394,7 @@ var WaAutomationService = class {
         return { sent: false, skippedReason: "simulation_ignored" };
       }
       const cleanPhone = normalizePhone(params.phone);
-      if (!isLikelyRealPhoneNumber(cleanPhone)) {
+      if (!isLikelyRealPhoneNumber2(cleanPhone)) {
         return { sent: false, skippedReason: "invalid_phone" };
       }
       if (params.deviceId && normalizePhone(params.deviceId) === cleanPhone) {
@@ -1524,14 +1524,14 @@ var WaAutomationService = class {
     let recipientLabel = resolvedPhone ? `+${resolvedPhone}` : "";
     if (!hasExplicitPhone) {
       const teamMembers = await LeadService.getActiveTeamMembers(db2);
-      const chosenMember = (options.targetSalesId ? teamMembers.find((m) => m.id === options.targetSalesId) : null) || teamMembers.find((m) => (m.role === "Sales" || m.role === "CS") && isLikelyRealPhoneNumber(m.phone)) || teamMembers.find((m) => isLikelyRealPhoneNumber(m.phone));
+      const chosenMember = (options.targetSalesId ? teamMembers.find((m) => m.id === options.targetSalesId) : null) || teamMembers.find((m) => (m.role === "Sales" || m.role === "CS") && isLikelyRealPhoneNumber2(m.phone)) || teamMembers.find((m) => isLikelyRealPhoneNumber2(m.phone));
       if (chosenMember && chosenMember.phone) {
         resolvedPhone = normalizePhone(chosenMember.phone);
         sampleSalesName = chosenMember.name || sampleSalesName;
         recipientLabel = `${chosenMember.name} (+${resolvedPhone})`;
       }
     }
-    if (!isLikelyRealPhoneNumber(resolvedPhone)) {
+    if (!isLikelyRealPhoneNumber2(resolvedPhone)) {
       return {
         success: false,
         leadName: "Tes Auto-Reply",
@@ -1672,8 +1672,8 @@ ${rendered}`;
       }
     }
     if (options.isManualTest && dueBySalesId.size === 0) {
-      const salesPool = teamMembers.filter((m) => (m.role === "Sales" || m.role === "CS") && isLikelyRealPhoneNumber(m.phone));
-      const fallbackMember = (options.targetSalesId ? teamMembers.find((m) => m.id === options.targetSalesId) : null) || salesPool[0] || teamMembers.find((m) => isLikelyRealPhoneNumber(m.phone));
+      const salesPool = teamMembers.filter((m) => (m.role === "Sales" || m.role === "CS") && isLikelyRealPhoneNumber2(m.phone));
+      const fallbackMember = (options.targetSalesId ? teamMembers.find((m) => m.id === options.targetSalesId) : null) || salesPool[0] || teamMembers.find((m) => isLikelyRealPhoneNumber2(m.phone));
       if (!fallbackMember || !fallbackMember.phone) {
         return {
           success: false,
@@ -1738,7 +1738,7 @@ ${sampleLines.join("\n")}
     for (let i = 0; i < entries.length; i++) {
       const { member, items } = entries[i];
       const targetPhone = normalizePhone(member.phone);
-      if (!isLikelyRealPhoneNumber(targetPhone)) continue;
+      if (!isLikelyRealPhoneNumber2(targetPhone)) continue;
       items.sort((a, b) => Number(a.stage) - Number(b.stage) || b.elapsedMs - a.elapsedMs);
       const shown = items.slice(0, 10);
       const remaining = items.length - shown.length;
@@ -1908,10 +1908,10 @@ Mohon segera lakukan follow-up & perbarui tahapan FU di BEST CRM. Semangat closi
     let adminNotified = false;
     const prefix = options.isManualTest ? "[TES] " : "";
     if (config2.dailyRecapSendToSales && !options.sendAdminOnly) {
-      const recipients = options.targetSalesId ? allStats.filter((s) => s.salesKey === options.targetSalesId) : options.isManualTest ? allStats.filter((s) => isLikelyRealPhoneNumber(s.phone)).slice(0, 1) : allStats;
+      const recipients = options.targetSalesId ? allStats.filter((s) => s.salesKey === options.targetSalesId) : options.isManualTest ? allStats.filter((s) => isLikelyRealPhoneNumber2(s.phone)).slice(0, 1) : allStats;
       for (let i = 0; i < recipients.length; i++) {
         const st = recipients[i];
-        if (!isLikelyRealPhoneNumber(st.phone)) continue;
+        if (!isLikelyRealPhoneNumber2(st.phone)) continue;
         if (!options.isManualTest && config2.dailyRecapSkipZeroLeads && st.leads.length === 0) {
           continue;
         }
@@ -1945,9 +1945,9 @@ Tetap semangat follow-up & closing! \u{1F4AA}`;
     if (config2.dailyRecapSendToAdmin) {
       const explicitAdminPhone = normalizePhone(config2.dailyRecapAdminPhone);
       const fallbackAdmin = teamMembers.find(
-        (m) => (m.role === "Admin" || m.role === "Owner" || m.role === "Manager") && isLikelyRealPhoneNumber(m.phone)
+        (m) => (m.role === "Admin" || m.role === "Owner" || m.role === "Manager") && isLikelyRealPhoneNumber2(m.phone)
       );
-      const adminPhone = isLikelyRealPhoneNumber(explicitAdminPhone) ? explicitAdminPhone : fallbackAdmin ? normalizePhone(fallbackAdmin.phone) : "";
+      const adminPhone = isLikelyRealPhoneNumber2(explicitAdminPhone) ? explicitAdminPhone : fallbackAdmin ? normalizePhone(fallbackAdmin.phone) : "";
       if (adminPhone) {
         const totalFuDone = todayLeads.filter((l) => Number(l.followUpStage || 1) > 1).length;
         const totalWaiting = todayLeads.length - totalFuDone;
@@ -3818,7 +3818,7 @@ if (!isServerlessRuntime) {
         if (luaContent.includes(needle)) {
           const bypassCode = `-- Allow public webhooks and public health check to bypass auth bridge
 local request_uri = ngx.var.uri or ""
-if string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") or string.match(request_uri, "^/api/automation") then
+if string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") or string.match(request_uri, "^/api/automation") or string.match(request_uri, "^/api/attendance") then
   return
 end
 `;
@@ -4722,6 +4722,132 @@ app.post("/api/automation/test-auto-reply", async (req, res) => {
     return res.status(500).json({
       success: false,
       error: err?.message || "Gagal menjalankan tes Auto-Reply Lead Baru."
+    });
+  }
+});
+app.post("/api/attendance/notify-wa", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const {
+      type,
+      salesName,
+      tanggal,
+      waktu,
+      status,
+      address,
+      googleMaps,
+      leadsFollowUp,
+      surveyCount,
+      bookingCount,
+      canvassingLocation,
+      canvassingFlyers,
+      canvassingLeads,
+      catatanAktivitas,
+      coordinatorPhone,
+      messageText
+    } = req.body || {};
+    if (!salesName || type !== "check_in" && type !== "check_out") {
+      return res.status(400).json({
+        success: false,
+        error: "Payload absensi tidak lengkap (type & salesName wajib diisi)."
+      });
+    }
+    let rawPhoneList = typeof coordinatorPhone === "string" ? coordinatorPhone.trim() : "";
+    if (!rawPhoneList) {
+      try {
+        const cfgSnap = await (0, import_firestore3.getDoc)((0, import_firestore3.doc)(db, "settings", "attendance_config"));
+        if (cfgSnap.exists()) {
+          const cfgData = cfgSnap.data();
+          if (typeof cfgData?.coordinatorPhone === "string" && cfgData.coordinatorPhone.trim()) {
+            rawPhoneList = cfgData.coordinatorPhone.trim();
+          }
+        }
+      } catch (cfgErr) {
+        console.warn("[Attendance WA] Notice reading attendance_config:", cfgErr);
+      }
+    }
+    const validTargets = [];
+    if (rawPhoneList) {
+      for (const part of rawPhoneList.split(/[,;\n]+/)) {
+        const cleaned = normalizePhone(part.trim());
+        if (isLikelyRealPhoneNumber(cleaned) && !validTargets.includes(cleaned)) {
+          validTargets.push(cleaned);
+        }
+      }
+    }
+    if (validTargets.length === 0) {
+      try {
+        const members = await LeadService.getActiveTeamMembers(db);
+        const fallbackAdmin = members.find(
+          (m) => (m.role === "Admin" || m.role === "Owner" || m.role === "Manager") && isLikelyRealPhoneNumber(m.phone)
+        );
+        if (fallbackAdmin?.phone) {
+          validTargets.push(normalizePhone(fallbackAdmin.phone));
+        }
+      } catch (teamErr) {
+        console.warn("[Attendance WA] Notice resolving fallback admin:", teamErr);
+      }
+    }
+    if (validTargets.length === 0) {
+      return res.status(200).json({
+        success: false,
+        sentCount: 0,
+        error: "No. WA Admin / Koordinator Marketing belum diatur di Pengaturan Absensi atau Manajemen Tim."
+      });
+    }
+    const cleanText = typeof messageText === "string" && messageText.trim().length > 0 ? messageText.trim().slice(0, 2e3) : type === "check_in" ? `\u{1F4CD} *LAPORAN ABSEN MASUK (BEST CRM)*
+
+\u2022 Nama: *${salesName}*
+\u2022 Tanggal: ${tanggal || "-"}
+\u2022 Waktu: ${waktu || "-"} WIB
+\u2022 Status: ${status === "Terlambat" ? "\u26A0\uFE0F Terlambat" : "\u2705 Hadir"}
+\u2022 Lokasi: ${address || "-"}
+` + (googleMaps ? `\u2022 Google Maps: ${googleMaps}` : "") : `\u{1F3C1} *LAPORAN ABSEN PULANG (BEST CRM)*
+
+\u2022 Nama: *${salesName}*
+\u2022 Tanggal: ${tanggal || "-"}
+\u2022 Waktu Pulang: ${waktu || "-"} WIB
+\u2022 Follow-Up: *${Number(leadsFollowUp || 0)}* | Survey: *${Number(surveyCount || 0)}* | Booking: *${Number(bookingCount || 0)}*
+` + (canvassingLocation ? `\u2022 Canvassing: ${canvassingLocation} (${Number(canvassingFlyers || 0)} flyer, ${Number(canvassingLeads || 0)} leads)
+` : "") + (catatanAktivitas ? `\u2022 Catatan: ${catatanAktivitas}
+` : "") + `\u2022 Lokasi: ${address || "-"}
+` + (googleMaps ? `\u2022 Google Maps: ${googleMaps}` : "");
+    let sentCount = 0;
+    const errors = [];
+    for (let i = 0; i < validTargets.length; i++) {
+      const targetPhone = validTargets[i];
+      const sendRes = await sendMessageWithTokenRetry({ phone: targetPhone, text: cleanText });
+      if (sendRes.success) {
+        sentCount++;
+      } else {
+        errors.push(`+${targetPhone}: ${sendRes.error || "Gagal kirim"}`);
+      }
+    }
+    const notifyLog = {
+      success: sentCount > 0 && errors.length === 0,
+      type,
+      salesName,
+      targetPhones: validTargets,
+      sentCount,
+      timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+      error: errors.length > 0 ? errors.join("; ") : null
+    };
+    try {
+      await (0, import_firestore3.setDoc)((0, import_firestore3.doc)(db, "settings", "attendance_config"), { lastNotifyLog: notifyLog }, { merge: true });
+    } catch {
+    }
+    return res.status(200).json({
+      success: sentCount > 0,
+      sentCount,
+      targetPhones: validTargets,
+      error: errors.length > 0 ? errors.join("; ") : void 0
+    });
+  } catch (err) {
+    console.warn("[Attendance WA] Safe catch:", err?.message || err);
+    return res.status(200).json({
+      success: false,
+      sentCount: 0,
+      error: err?.message || "Kendala saat mengirim notifikasi WA absensi."
     });
   }
 });
