@@ -657,6 +657,14 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       }
     }
 
+    // Load cached automation config (30s in-memory cache, zero overhead) for session window & Sales re-inquiry alert
+    let automationCfgForWebhook: Awaited<ReturnType<typeof WaAutomationService.getConfig>> | null = null;
+    try {
+      automationCfgForWebhook = await WaAutomationService.getConfig(db);
+    } catch (cfgLoadErr) {
+      console.warn("[Webhook] Notice loading automation config (using defaults):", cfgLoadErr);
+    }
+
     // 2. Delegate to centralized LeadService (atomic deduplication, lead matching, assignment, chat persistence)
     const result = await LeadService.processInboundWhatsApp(db, {
       phone,
@@ -671,6 +679,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       adset,
       ad,
       isSimulation: isSimulated,
+      reInquirySessionHours: automationCfgForWebhook?.reInquirySessionHours || 24,
       onNewLeadAssigned: async ({ lead, salesMember, notifySalesViaWhatsApp }) => {
         if (!notifySalesViaWhatsApp || !salesMember?.phone) return;
         const targetSalesPhone = normalizePhone(salesMember.phone);
@@ -713,6 +722,53 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
         } else {
           console.log(`[Webhook] Notifikasi WA lead baru terkirim ke Sales ${salesMember.name} (${targetSalesPhone})`);
         }
+      },
+      onExistingLeadReInquiry: async ({ lead, inboundCount, detectedSource, text: incomingText }) => {
+        if (automationCfgForWebhook && automationCfgForWebhook.notifySalesOnReInquiry === false) return;
+        try {
+          const teamMembers = await LeadService.getActiveTeamMembers(db);
+          const assignedMember =
+            (lead.assignedSalesId && teamMembers.find((m) => m.id === lead.assignedSalesId)) ||
+            (lead.assignedSalesName &&
+              teamMembers.find((m) => m.name.trim().toLowerCase() === lead.assignedSalesName!.trim().toLowerCase())) ||
+            null;
+          const fallbackAdmin = teamMembers.find(
+            (m) => (m.role === "Admin" || m.role === "Owner" || m.role === "Manager") && isLikelyRealPhoneNumber(m.phone)
+          );
+          const targetMember =
+            assignedMember && isLikelyRealPhoneNumber(assignedMember.phone) ? assignedMember : fallbackAdmin;
+
+          if (!targetMember?.phone) return;
+          const targetPhone = normalizePhone(targetMember.phone);
+          if (!isLikelyRealPhoneNumber(targetPhone)) return;
+
+          const firstDate = lead.createdAt ? lead.createdAt.split("T")[0] : "-";
+          const projInfo = lead.namaProyek
+            ? `\n• Proyek: *${lead.namaProyek}*${lead.typeMinat ? ` (${lead.typeMinat})` : ""}`
+            : "";
+          const snippet = incomingText.length > 180 ? `${incomingText.slice(0, 180)}...` : incomingText;
+          const reInquiryMsg =
+            `🔁 *LEAD LAMA MASUK KEMBALI (Ke-${inboundCount}x)*\n\n` +
+            `Halo *${targetMember.name}*, prospek database lama menghubungi WA kembali:\n` +
+            `• Nama: *${lead.nama}*\n` +
+            `• No. WA: +${lead.nomorWa}\n` +
+            `• Riwayat Masuk: *Sudah ${inboundCount}x masuk WA* (Daftar awal: ${firstDate})\n` +
+            `• Sumber Terbaru: ${detectedSource}${projInfo}\n` +
+            `• Pesan: "${snippet}"\n\n` +
+            `👉 Segera follow-up ulang sekarang:\nwa.me/${lead.nomorWa}`;
+
+          const sendRes = await sendMessageWithTokenRetry({
+            phone: targetPhone,
+            text: reInquiryMsg,
+          });
+          if (!sendRes.success) {
+            console.warn(`[Webhook] Notifikasi WA Re-Inquiry ke ${targetMember.name} (${targetPhone}) gagal:`, sendRes.error);
+          } else {
+            console.log(`[Webhook] Notifikasi WA Re-Inquiry (${inboundCount}x) terkirim ke ${targetMember.name} (${targetPhone})`);
+          }
+        } catch (reErr: any) {
+          console.warn("[Webhook] Notice sending Sales Re-Inquiry WA alert:", reErr?.message || reErr);
+        }
       }
     });
 
@@ -733,7 +789,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       return res.status(200).json({ success: false, handled: true, error: result.error || "Gagal memproses data lead prospek" });
     }
 
-    // 3. Optional Real-Time Auto-Reply to Inbound Lead (non-blocking, replaces disabled Fonnte native autoreply)
+    // 3. Optional Real-Time Auto-Reply to Inbound Lead (New Lead + Returning Re-Inquiry Lead, non-blocking)
     let autoReplyStatus: { sent: boolean; skippedReason?: string; error?: string } | null = null;
     if (!isSimulated && result.phone) {
       try {
@@ -749,6 +805,8 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
             assignedSalesName: result.assignedSalesName,
             deviceId,
             isSimulation: isSimulated,
+            isReInquirySession: result.isReInquirySession,
+            inboundCount: result.inboundCount,
           }
         );
       } catch (autoReplyErr: any) {
@@ -785,6 +843,8 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       phone: result.phone,
       assignedSalesId: result.assignedSalesId,
       assignedSalesName: result.assignedSalesName,
+      isReInquirySession: Boolean(result.isReInquirySession),
+      inboundCount: result.inboundCount || 1,
       autoReply: autoReplyStatus
     });
   } catch (err: any) {

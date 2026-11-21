@@ -83,10 +83,17 @@ export interface ProcessInboundLeadOptions {
   adset?: string;
   ad?: string;
   isSimulation?: boolean;
+  reInquirySessionHours?: number;
   onNewLeadAssigned?: (payload: {
     lead: Lead;
     salesMember: TeamMember | null;
     notifySalesViaWhatsApp: boolean;
+  }) => Promise<void>;
+  onExistingLeadReInquiry?: (payload: {
+    lead: Lead;
+    inboundCount: number;
+    detectedSource: string;
+    text: string;
   }) => Promise<void>;
 }
 
@@ -101,6 +108,10 @@ export interface ProcessInboundLeadResult {
   assignedSalesName: string;
   conversationId: string;
   messageId: string;
+  isReInquirySession?: boolean;
+  inboundCount?: number;
+  lastInboundAt?: string;
+  detectedSource?: string;
   error?: string;
 }
 
@@ -368,6 +379,9 @@ export class LeadService {
     let leadAction: "created" | "updated_existing" = "created";
     let assignedSalesId = "";
     let assignedSalesName = "";
+    let isReInquirySession = false;
+    let resolvedInboundCount = 1;
+    let resolvedDetectedSource = "WhatsApp / Fonnte";
 
     // 3. Resolve customer name (reject blank, phone duplicates, fallback prefixes, and symbol-only names like "~")
     const hasAlphanumeric = (val: string) => /[A-Za-z0-9]/.test(val);
@@ -430,15 +444,33 @@ export class LeadService {
         detectedSource = options.source.trim();
       }
 
+      const isSimulatedLead = !!options.isSimulation || options.deviceId === "test-simulasi-ui";
+      const sessionWindowHours = Math.max(1, Math.min(720, Number(options.reInquirySessionHours) || 24));
+      const sessionWindowMs = sessionWindowHours * 3_600_000;
+      const nowMs = Date.parse(nowIso) || Date.now();
+      const prevInboundIso = matchedLeadData.lastInboundAt || matchedLeadData.createdAt || "";
+      const prevInboundMs = prevInboundIso ? Date.parse(prevInboundIso) : 0;
+      isReInquirySession = !Number.isFinite(prevInboundMs) || prevInboundMs <= 0 || (nowMs - prevInboundMs) >= sessionWindowMs;
+
+      const prevCount = Number.isFinite(Number(matchedLeadData.inboundCount)) && Number(matchedLeadData.inboundCount) >= 1
+        ? Math.floor(Number(matchedLeadData.inboundCount))
+        : 1;
+      resolvedInboundCount = isReInquirySession ? prevCount + 1 : prevCount;
+      resolvedDetectedSource = detectedSource;
+
       const existingHistory: FollowUpHistory[] = Array.isArray(matchedLeadData.followUpHistory) 
         ? [...matchedLeadData.followUpHistory] 
         : [];
+
+      const historyPrefix = isReInquirySession
+        ? `[🔁 Masuk Kembali ke-${resolvedInboundCount}x via ${detectedSource}]`
+        : `[Pesan WhatsApp Masuk via ${detectedSource}]`;
 
       const newHistoryItem: FollowUpHistory = {
         id: `hist-wa-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         date: nowIso,
         stage: matchedLeadData.followUpStage || 1,
-        note: `[Pesan WhatsApp Masuk via ${detectedSource}]: "${text}"${explicitCampaign ? ` (Campaign: ${explicitCampaign})` : ""}`,
+        note: `${historyPrefix}: "${text}"${explicitCampaign ? ` (Campaign: ${explicitCampaign})` : ""}`,
         status: matchedLeadData.status || "Cold Leads",
         type: "whatsapp",
         performedBy: "Konsumen (WhatsApp)"
@@ -448,6 +480,9 @@ export class LeadService {
       const updatePayload: Partial<Lead> = {
         updatedAt: nowIso,
         lastFollowUpDate: nowIso,
+        lastInboundAt: nowIso,
+        inboundCount: resolvedInboundCount,
+        lastInboundSource: detectedSource,
         followUpHistory: existingHistory
       };
 
@@ -460,7 +495,30 @@ export class LeadService {
       }
 
       await setDoc(doc(db, "leads", activeLeadId), updatePayload, { merge: true });
-      console.log(`[LeadService] Successfully updated existing lead ${activeLeadId} (${finalCustomerName}) [Source: ${updatePayload.sumberLeads || matchedLeadData.sumberLeads}]`);
+      console.log(
+        `[LeadService] Successfully updated existing lead ${activeLeadId} (${finalCustomerName}) [Source: ${updatePayload.sumberLeads || matchedLeadData.sumberLeads}] [InboundCount: ${resolvedInboundCount}x, NewSession: ${isReInquirySession}]`
+      );
+
+      // Notify Sales PIC when an existing lead returns in a new session (non-blocking / safe)
+      if (!isSimulatedLead && isReInquirySession && options.onExistingLeadReInquiry) {
+        try {
+          const mergedLead: Lead = {
+            ...matchedLeadData,
+            id: activeLeadId,
+            ...updatePayload,
+            nama: finalCustomerName || matchedLeadData.nama,
+            nomorWa: canonicalPhone,
+          };
+          await options.onExistingLeadReInquiry({
+            lead: mergedLead,
+            inboundCount: resolvedInboundCount,
+            detectedSource,
+            text,
+          });
+        } catch (reInquiryErr) {
+          console.warn("[LeadService] Existing lead re-inquiry callback notice:", reInquiryErr);
+        }
+      }
     } else {
       // --- NEW LEAD CREATION ---
       leadAction = "created";
@@ -578,6 +636,9 @@ export class LeadService {
       assignedSalesId = assignment.id;
       assignedSalesName = assignment.name;
 
+      resolvedInboundCount = 1;
+      resolvedDetectedSource = detectedSource;
+
       const newLead: Lead = {
         id: activeLeadId,
         nama: finalCustomerName,
@@ -600,6 +661,9 @@ export class LeadService {
         createdAt: nowIso,
         updatedAt: nowIso,
         lastFollowUpDate: nowIso,
+        lastInboundAt: nowIso,
+        inboundCount: 1,
+        lastInboundSource: detectedSource,
         isSimulation: isSimulatedLead,
         followUpHistory: [
           {
@@ -716,7 +780,11 @@ export class LeadService {
       assignedSalesId,
       assignedSalesName,
       conversationId,
-      messageId: newMsgId
+      messageId: newMsgId,
+      isReInquirySession,
+      inboundCount: resolvedInboundCount,
+      lastInboundAt: nowIso,
+      detectedSource: resolvedDetectedSource
     };
   }
 

@@ -46,7 +46,7 @@ export interface AutoReplyRunResult {
   success: boolean;
   leadName: string;
   targetPhone: string;
-  mode: "new_lead_only" | "cooldown" | "manual_test";
+  mode: "new_lead_only" | "cooldown" | "re_inquiry" | "manual_test";
   timestamp: string;
   summary: string;
   previewText?: string;
@@ -56,12 +56,16 @@ export interface AutoReplyRunResult {
 export interface WaAutomationConfig {
   cronSecret: string;
 
-  // Feature 0: Auto-Reply Lead Baru via Webhook (Replaces Fonnte Native Autoreply)
+  // Feature 0: Auto-Reply Lead Baru & Re-Inquiry via Webhook (Replaces Fonnte Native Autoreply)
   autoReplyEnabled: boolean;
   autoReplyMode: "new_lead_only" | "cooldown";
   autoReplyCooldownHours: number;
   autoReplyTemplate: string;
   autoReplySaveToChat: boolean;
+  autoReplyReInquiryEnabled: boolean;
+  autoReplyReInquiryTemplate: string;
+  reInquirySessionHours: number;
+  notifySalesOnReInquiry: boolean;
   autoReplyLastResult?: AutoReplyRunResult | null;
 
   // Feature 1: Reminder Follow-Up 1-5
@@ -114,27 +118,32 @@ export const DEFAULT_FU_SCHEDULES: Record<FuStageKey, FuStageSchedule> = {
 export const DEFAULT_AUTO_REPLY_TEMPLATE =
   "Halo {name}! Terima kasih telah menghubungi kami. Pesan Anda sudah kami terima dan akan segera dibantu oleh tim marketing kami ({sales}). Mohon ditunggu sebentar ya 🙏";
 
+export const DEFAULT_REINQUIRY_AUTO_REPLY_TEMPLATE =
+  "Halo Kak {name}! Terima kasih telah menghubungi kami kembali mengenai {proyek}. Tim konsultan kami ({sales}) akan segera membantu memberikan info terbarunya ya 🙏";
+
 // Short-term in-memory anti-duplicate guard (prevents double reply if Fonnte retries webhook rapidly)
 const recentAutoReplyLock = new Map<string, number>();
 
 export function renderAutoReplyTemplate(
   template: string,
-  vars: { leadName?: string; salesName?: string; projectName?: string }
+  vars: { leadName?: string; salesName?: string; projectName?: string; inboundCount?: number }
 ): string {
   const rawName = String(vars.leadName || "").trim();
   const isGenericName =
     !rawName ||
     /^whatsapp\s+\d+/i.test(rawName) ||
-    /^prospek\s+\d+/i.test(rawName) ||
+    /^prospek\s+(wa\s+)?[\d(]/i.test(rawName) ||
     /^[\d+\-\s~._]+$/.test(rawName);
   const safeName = isGenericName ? "Bapak/Ibu" : rawName;
   const safeSales = String(vars.salesName || "").trim() || "Tim Marketing Kami";
   const safeProject = String(vars.projectName || "").trim() || "Properti Kami";
+  const safeCount = String(vars.inboundCount && vars.inboundCount >= 1 ? vars.inboundCount : 1);
 
   return String(template || DEFAULT_AUTO_REPLY_TEMPLATE)
     .replace(/\{name\}|\{nama\}/gi, safeName)
     .replace(/\{sales\}|\{cs\}/gi, safeSales)
     .replace(/\{proyek\}|\{project\}/gi, safeProject)
+    .replace(/\{count\}|\{kali\}/gi, safeCount)
     .trim();
 }
 
@@ -147,6 +156,10 @@ export function createDefaultAutomationConfig(cronSecret?: string): WaAutomation
     autoReplyCooldownHours: 24,
     autoReplyTemplate: DEFAULT_AUTO_REPLY_TEMPLATE,
     autoReplySaveToChat: true,
+    autoReplyReInquiryEnabled: true,
+    autoReplyReInquiryTemplate: DEFAULT_REINQUIRY_AUTO_REPLY_TEMPLATE,
+    reInquirySessionHours: 24,
+    notifySalesOnReInquiry: true,
     autoReplyLastResult: null,
 
     fuReminderEnabled: false,
@@ -305,6 +318,22 @@ export class WaAutomationService {
             : defaults.autoReplyTemplate,
         autoReplySaveToChat:
           typeof data.autoReplySaveToChat === "boolean" ? data.autoReplySaveToChat : defaults.autoReplySaveToChat,
+        autoReplyReInquiryEnabled:
+          typeof data.autoReplyReInquiryEnabled === "boolean"
+            ? data.autoReplyReInquiryEnabled
+            : defaults.autoReplyReInquiryEnabled,
+        autoReplyReInquiryTemplate:
+          typeof data.autoReplyReInquiryTemplate === "string" && data.autoReplyReInquiryTemplate.trim().length > 0
+            ? data.autoReplyReInquiryTemplate
+            : defaults.autoReplyReInquiryTemplate,
+        reInquirySessionHours:
+          Number.isFinite(Number(data.reInquirySessionHours)) && Number(data.reInquirySessionHours) >= 1
+            ? Math.min(720, Math.round(Number(data.reInquirySessionHours)))
+            : defaults.reInquirySessionHours,
+        notifySalesOnReInquiry:
+          typeof data.notifySalesOnReInquiry === "boolean"
+            ? data.notifySalesOnReInquiry
+            : defaults.notifySalesOnReInquiry,
         fuSchedules: sanitizeSchedules(data.fuSchedules),
         fuActiveHoursStart: data.fuActiveHoursStart || defaults.fuActiveHoursStart,
         fuActiveHoursEnd: data.fuActiveHoursEnd || defaults.fuActiveHoursEnd,
@@ -337,6 +366,7 @@ export class WaAutomationService {
   ): Promise<WaAutomationConfig> {
     const current = await this.getConfig(db, true);
     const parsedCooldown = Number(updates.autoReplyCooldownHours);
+    const parsedReInquiryHours = Number(updates.reInquirySessionHours);
     const nextConfig: WaAutomationConfig = {
       ...current,
       cronSecret: updates.regenerateSecret
@@ -358,6 +388,22 @@ export class WaAutomationService {
           : current.autoReplyTemplate,
       autoReplySaveToChat:
         updates.autoReplySaveToChat !== undefined ? Boolean(updates.autoReplySaveToChat) : current.autoReplySaveToChat,
+      autoReplyReInquiryEnabled:
+        updates.autoReplyReInquiryEnabled !== undefined
+          ? Boolean(updates.autoReplyReInquiryEnabled)
+          : current.autoReplyReInquiryEnabled,
+      autoReplyReInquiryTemplate:
+        typeof updates.autoReplyReInquiryTemplate === "string"
+          ? updates.autoReplyReInquiryTemplate.trim().slice(0, 2000) || DEFAULT_REINQUIRY_AUTO_REPLY_TEMPLATE
+          : current.autoReplyReInquiryTemplate,
+      reInquirySessionHours:
+        updates.reInquirySessionHours !== undefined && Number.isFinite(parsedReInquiryHours) && parsedReInquiryHours >= 1
+          ? Math.min(720, Math.round(parsedReInquiryHours))
+          : current.reInquirySessionHours,
+      notifySalesOnReInquiry:
+        updates.notifySalesOnReInquiry !== undefined
+          ? Boolean(updates.notifySalesOnReInquiry)
+          : current.notifySalesOnReInquiry,
       fuReminderEnabled:
         updates.fuReminderEnabled !== undefined ? Boolean(updates.fuReminderEnabled) : current.fuReminderEnabled,
       fuActiveHoursStart:
@@ -408,6 +454,8 @@ export class WaAutomationService {
       assignedSalesName?: string;
       deviceId?: string;
       isSimulation?: boolean;
+      isReInquirySession?: boolean;
+      inboundCount?: number;
     }
   ): Promise<{ sent: boolean; skippedReason?: string; error?: string; providerMessageId?: string }> {
     try {
@@ -430,7 +478,14 @@ export class WaAutomationService {
         return { sent: false, skippedReason: "disabled" };
       }
 
-      const template = (config.autoReplyTemplate || "").trim();
+      const isBrandNewLead = params.leadAction === "created";
+      const isReturningLeadSession =
+        params.leadAction === "updated_existing" && Boolean(params.isReInquirySession);
+      const useReInquiryFlow = isReturningLeadSession && config.autoReplyReInquiryEnabled;
+
+      const template = useReInquiryFlow
+        ? (config.autoReplyReInquiryTemplate || config.autoReplyTemplate || "").trim()
+        : (config.autoReplyTemplate || "").trim();
       if (!template) {
         return { sent: false, skippedReason: "empty_template" };
       }
@@ -442,10 +497,8 @@ export class WaAutomationService {
         return { sent: false, skippedReason: "recent_memory_lock" };
       }
 
-      const isBrandNewLead = params.leadAction === "created";
-
-      // Mode 1: Reply strictly once when a brand-new lead chats in
-      if (config.autoReplyMode === "new_lead_only" && !isBrandNewLead) {
+      // Mode 1: Reply on brand-new leads OR returning old leads in a fresh session (when enabled)
+      if (config.autoReplyMode === "new_lead_only" && !isBrandNewLead && !useReInquiryFlow) {
         return { sent: false, skippedReason: "existing_lead_new_only_mode" };
       }
 
@@ -467,12 +520,18 @@ export class WaAutomationService {
 
       // Anti-duplicate persistent guard (even across serverless cold starts)
       if (lastAutoReplyMs > 0) {
-        if (config.autoReplyMode === "new_lead_only") {
+        if (useReInquiryFlow) {
+          const reInquiryCooldownMs = Math.max(1, config.reInquirySessionHours || config.autoReplyCooldownHours || 24) * 3_600_000;
+          if (nowMs - lastAutoReplyMs < reInquiryCooldownMs) {
+            return { sent: false, skippedReason: "reinquiry_cooldown_active" };
+          }
+        } else if (config.autoReplyMode === "new_lead_only") {
           return { sent: false, skippedReason: "already_replied_lead" };
-        }
-        const cooldownMs = Math.max(1, config.autoReplyCooldownHours || 24) * 3_600_000;
-        if (nowMs - lastAutoReplyMs < cooldownMs) {
-          return { sent: false, skippedReason: "cooldown_active" };
+        } else {
+          const cooldownMs = Math.max(1, config.autoReplyCooldownHours || 24) * 3_600_000;
+          if (nowMs - lastAutoReplyMs < cooldownMs) {
+            return { sent: false, skippedReason: "cooldown_active" };
+          }
         }
       }
 
@@ -487,6 +546,7 @@ export class WaAutomationService {
         leadName: params.leadName,
         salesName: params.assignedSalesName,
         projectName,
+        inboundCount: params.inboundCount,
       });
 
       const sendRes = await sendFn({ phone: cleanPhone, text: replyText });
@@ -534,10 +594,10 @@ export class WaAutomationService {
         success: Boolean(sendRes.success),
         leadName: params.leadName || `+${cleanPhone}`,
         targetPhone: cleanPhone,
-        mode: config.autoReplyMode,
+        mode: useReInquiryFlow ? "re_inquiry" : config.autoReplyMode,
         timestamp: nowIso,
         summary: sendRes.success
-          ? `Auto-Reply berhasil terkirim ke ${params.leadName || cleanPhone} (+${cleanPhone}).`
+          ? `Auto-Reply${useReInquiryFlow ? ` (Lead Lama ke-${params.inboundCount || 2}x)` : ""} berhasil terkirim ke ${params.leadName || cleanPhone} (+${cleanPhone}).`
           : `Auto-Reply ke ${params.leadName || cleanPhone} (+${cleanPhone}) gagal: ${sendRes.error || "Error Fonnte"}`,
         previewText: replyText.slice(0, 180),
         error: sendRes.success ? null : sendRes.error || "Error Fonnte",
@@ -649,6 +709,30 @@ export class WaAutomationService {
       result.push(data);
     }
     return result;
+  }
+
+  /**
+   * Fetch returning (re-inquiry) old leads that contacted WA today without mixing into brand-new lead counts (Cara A)
+   */
+  private static async fetchTodayReInquiryLeads(db: Firestore, wibDateStr: string): Promise<Lead[]> {
+    try {
+      const snap = await getDocs(query(collection(db, "leads"), orderBy("lastInboundAt", "desc"), limit(100)));
+      const result: Lead[] = [];
+      for (const d of snap.docs) {
+        const data = { id: d.id, ...d.data() } as Lead;
+        if (!data || !data.id || data.isSimulation === true || data.id === "lead-7") continue;
+        if (
+          data.lastInboundAt &&
+          toWibDateStr(data.lastInboundAt) === wibDateStr &&
+          toWibDateStr(data.createdAt) !== wibDateStr
+        ) {
+          result.push(data);
+        }
+      }
+      return result;
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -990,8 +1074,9 @@ export class WaAutomationService {
       }
     }
 
-    const [recentLeads, teamMembers] = await Promise.all([
+    const [recentLeads, todayRepeatLeads, teamMembers] = await Promise.all([
       this.fetchRecentRealLeads(db),
+      this.fetchTodayReInquiryLeads(db, wib.dateStr),
       LeadService.getActiveTeamMembers(db),
     ]);
 
@@ -1011,6 +1096,7 @@ export class WaAutomationService {
       salesName: string;
       phone: string;
       leads: Lead[];
+      repeatLeads: Lead[];
       followedUpCount: number;
       waitingFuCount: number;
       sourceCounts: Record<string, number>;
@@ -1026,13 +1112,14 @@ export class WaAutomationService {
         salesName: s.name,
         phone: normalizePhone(s.phone),
         leads: [],
+        repeatLeads: [],
         followedUpCount: 0,
         waitingFuCount: 0,
         sourceCounts: {},
       });
     }
 
-    for (const lead of todayLeads) {
+    const ensureSalesBucket = (lead: Lead): SalesDailyStats => {
       const matchedMember =
         (lead.assignedSalesId && memberById.get(lead.assignedSalesId)) ||
         (lead.assignedSalesName && memberByName.get(lead.assignedSalesName.trim().toLowerCase())) ||
@@ -1049,13 +1136,17 @@ export class WaAutomationService {
           salesName: name,
           phone,
           leads: [],
+          repeatLeads: [],
           followedUpCount: 0,
           waitingFuCount: 0,
           sourceCounts: {},
         });
       }
+      return statsMap.get(key)!;
+    };
 
-      const bucket = statsMap.get(key)!;
+    for (const lead of todayLeads) {
+      const bucket = ensureSalesBucket(lead);
       bucket.leads.push(lead);
       const isFollowedUp = Number(lead.followUpStage || 1) > 1;
       if (isFollowedUp) bucket.followedUpCount++;
@@ -1063,6 +1154,11 @@ export class WaAutomationService {
 
       const src = lead.sumberLeads || "Lainnya";
       bucket.sourceCounts[src] = (bucket.sourceCounts[src] || 0) + 1;
+    }
+
+    for (const repeatLead of todayRepeatLeads) {
+      const bucket = ensureSalesBucket(repeatLead);
+      bucket.repeatLeads.push(repeatLead);
     }
 
     const allStats = Array.from(statsMap.values()).sort((a, b) => b.leads.length - a.leads.length);
@@ -1082,7 +1178,7 @@ export class WaAutomationService {
       for (let i = 0; i < recipients.length; i++) {
         const st = recipients[i];
         if (!isLikelyRealPhoneNumber(st.phone)) continue;
-        if (!options.isManualTest && config.dailyRecapSkipZeroLeads && st.leads.length === 0) {
+        if (!options.isManualTest && config.dailyRecapSkipZeroLeads && st.leads.length === 0 && st.repeatLeads.length === 0) {
           continue;
         }
 
@@ -1098,15 +1194,26 @@ export class WaAutomationService {
                 .join("\n") + (st.leads.length > 8 ? `\n...dan ${st.leads.length - 8} prospek lainnya.` : "")
             : "_Belum ada prospek baru masuk hari ini._";
 
+        const repeatBlock =
+          st.repeatLeads.length > 0
+            ? `\n\n*🔁 Lead Lama Masuk Kembali (${st.repeatLeads.length}):*\n` +
+              st.repeatLeads
+                .slice(0, 5)
+                .map((l, idx) => `${idx + 1}. ${l.nama} (Masuk ${l.inboundCount || 2}x • ${l.status})`)
+                .join("\n") +
+              (st.repeatLeads.length > 5 ? `\n...dan ${st.repeatLeads.length - 5} lainnya.` : "")
+            : "";
+
         const salesMsg =
           `📊 *${prefix}REKAP LEADS HARIAN - ${wib.displayDate}*\n` +
           `Waktu: ${wib.timeStr} WIB\n\n` +
           `Halo *${st.salesName}*, berikut rekap perolehan prospek Anda hari ini:\n` +
-          `• Total Leads Masuk: *${st.leads.length} prospek*\n` +
+          `• Total Leads Baru: *${st.leads.length} prospek*\n` +
+          (st.repeatLeads.length > 0 ? `• Lead Lama Masuk Ulang (Repeat): *${st.repeatLeads.length} prospek*\n` : "") +
           `• Sudah di-Follow Up (>T1): *${st.followedUpCount}*\n` +
           `• Menunggu Follow Up (T1): *${st.waitingFuCount}*\n` +
           (sourceSummary ? `• Sumber: ${sourceSummary}\n` : "") +
-          `\n*Daftar Prospek Hari Ini:*\n${leadLines}\n\n` +
+          `\n*Daftar Prospek Baru Hari Ini:*\n${leadLines}${repeatBlock}\n\n` +
           `Tetap semangat follow-up & closing! 💪`;
 
         const sendRes = await sendFn({ phone: st.phone, text: salesMsg });
@@ -1138,16 +1245,17 @@ export class WaAutomationService {
         const totalFuDone = todayLeads.filter((l) => Number(l.followUpStage || 1) > 1).length;
         const totalWaiting = todayLeads.length - totalFuDone;
         const breakdownLines = allStats
-          .filter((s) => s.member || s.leads.length > 0)
+          .filter((s) => s.member || s.leads.length > 0 || s.repeatLeads.length > 0)
           .map(
             (s, idx) =>
-              `${idx + 1}. *${s.salesName}*: *${s.leads.length} lead* (FU: ${s.followedUpCount} | T1: ${s.waitingFuCount})`
+              `${idx + 1}. *${s.salesName}*: *${s.leads.length} baru*${s.repeatLeads.length > 0 ? ` + *${s.repeatLeads.length} repeat*` : ""} (FU: ${s.followedUpCount} | T1: ${s.waitingFuCount})`
           );
 
         const adminMsg =
           `📈 *${prefix}RINGKASAN LEADS HARIAN TIM (BEST CRM)*\n` +
           `Tanggal: ${wib.displayDate} • ${wib.timeStr} WIB\n\n` +
-          `• Total Leads Masuk Hari Ini: *${todayLeads.length} prospek*\n` +
+          `• Total Leads Baru Hari Ini: *${todayLeads.length} prospek*\n` +
+          (todayRepeatLeads.length > 0 ? `• Lead Lama Masuk Ulang (Repeat): *${todayRepeatLeads.length} prospek*\n` : "") +
           `• Sudah di-Follow Up (>T1): *${totalFuDone}*\n` +
           `• Masih Tahap 1 (Belum FU): *${totalWaiting}*\n\n` +
           `*Perolehan per Sales:*\n` +

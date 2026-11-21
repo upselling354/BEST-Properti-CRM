@@ -36,11 +36,15 @@ interface AutomationConfigState {
   autoReplyCooldownHours: number;
   autoReplyTemplate: string;
   autoReplySaveToChat: boolean;
+  autoReplyReInquiryEnabled: boolean;
+  autoReplyReInquiryTemplate: string;
+  reInquirySessionHours: number;
+  notifySalesOnReInquiry: boolean;
   autoReplyLastResult?: {
     success: boolean;
     leadName: string;
     targetPhone: string;
-    mode: "new_lead_only" | "cooldown" | "manual_test";
+    mode: "new_lead_only" | "cooldown" | "re_inquiry" | "manual_test";
     timestamp: string;
     summary: string;
     previewText?: string;
@@ -86,6 +90,9 @@ interface AutomationConfigState {
 const DEFAULT_AUTO_REPLY_TEMPLATE =
   "Halo {name}! Terima kasih telah menghubungi kami. Pesan Anda sudah kami terima dan akan segera dibantu oleh tim marketing kami ({sales}). Mohon ditunggu sebentar ya 🙏";
 
+const DEFAULT_REINQUIRY_AUTO_REPLY_TEMPLATE =
+  "Halo Kak {name}! Terima kasih telah menghubungi kami kembali mengenai {proyek}. Tim konsultan kami ({sales}) akan segera membantu memberikan info terbarunya ya 🙏";
+
 const DEFAULT_STATE: AutomationConfigState = {
   cronSecret: "",
   autoReplyEnabled: false,
@@ -93,6 +100,10 @@ const DEFAULT_STATE: AutomationConfigState = {
   autoReplyCooldownHours: 24,
   autoReplyTemplate: DEFAULT_AUTO_REPLY_TEMPLATE,
   autoReplySaveToChat: true,
+  autoReplyReInquiryEnabled: true,
+  autoReplyReInquiryTemplate: DEFAULT_REINQUIRY_AUTO_REPLY_TEMPLATE,
+  reInquirySessionHours: 24,
+  notifySalesOnReInquiry: true,
   autoReplyLastResult: null,
   fuReminderEnabled: false,
   fuActiveHoursStart: "08:00",
@@ -249,6 +260,10 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           autoReplyCooldownHours: merged.autoReplyCooldownHours,
           autoReplyTemplate: merged.autoReplyTemplate,
           autoReplySaveToChat: merged.autoReplySaveToChat,
+          autoReplyReInquiryEnabled: merged.autoReplyReInquiryEnabled,
+          autoReplyReInquiryTemplate: merged.autoReplyReInquiryTemplate,
+          reInquirySessionHours: merged.reInquirySessionHours,
+          notifySalesOnReInquiry: merged.notifySalesOnReInquiry,
           fuReminderEnabled: merged.fuReminderEnabled,
           fuActiveHoursStart: merged.fuActiveHoursStart,
           fuActiveHoursEnd: merged.fuActiveHoursEnd,
@@ -653,10 +668,85 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           />
           <div className="px-3 py-2 rounded-lg bg-white/90 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 text-[10.5px] text-slate-600 dark:text-slate-300">
             <div className="font-semibold text-slate-500 dark:text-slate-400 text-[9.5px] uppercase tracking-wider mb-0.5">
-              Pratinjau Pesan ke Prospek:
+              Pratinjau Pesan ke Prospek Baru:
             </div>
             <div className="whitespace-pre-wrap leading-relaxed">{autoReplyPreviewText}</div>
           </div>
+        </div>
+
+        {/* Sub-Panel: Returning Old Lead (Re-Inquiry / Repeat) */}
+        <div className="p-3 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/90 dark:border-amber-800/60 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+              🔁 Lead Lama Masuk Kembali (Re-Inquiry / Database Naik Otomatis)
+            </span>
+            <div className="flex items-center gap-1.5 text-[10.5px] text-amber-900/80 dark:text-amber-300">
+              <span>Jeda sesi hitung ulang:</span>
+              <input
+                type="number"
+                min={1}
+                max={720}
+                value={config.reInquirySessionHours}
+                onChange={(e) =>
+                  updateDraftConfig((prev) => ({
+                    ...prev,
+                    reInquirySessionHours: Math.max(1, Math.min(720, Number(e.target.value) || 24)),
+                  }))
+                }
+                className="w-14 px-1.5 py-0.5 rounded border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 outline-none"
+              />
+              <span>jam</span>
+            </div>
+          </div>
+
+          <p className="text-[10px] text-amber-900/80 dark:text-amber-200/80 leading-relaxed">
+            Jika prospek database lama menghubungi WA lagi setelah jeda sesi di atas, posisinya otomatis naik ke urutan teratas Leads Management dengan label <strong>Masuk WA 2x, 3x, dst.</strong> tanpa membuat data ganda dan tanpa mengubah tanggal daftar asli.
+          </p>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-5 text-[11px]">
+            <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800 dark:text-slate-100">
+              <input
+                type="checkbox"
+                checked={config.autoReplyReInquiryEnabled}
+                onChange={(e) =>
+                  updateDraftConfig((prev) => ({ ...prev, autoReplyReInquiryEnabled: e.target.checked }))
+                }
+                className="rounded text-amber-600 focus:ring-0 cursor-pointer"
+              />
+              <span>Balas Auto-Reply khusus saat Lead Lama masuk kembali</span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800 dark:text-slate-100">
+              <input
+                type="checkbox"
+                checked={config.notifySalesOnReInquiry}
+                onChange={(e) =>
+                  updateDraftConfig((prev) => ({ ...prev, notifySalesOnReInquiry: e.target.checked }))
+                }
+                className="rounded text-amber-600 focus:ring-0 cursor-pointer"
+              />
+              <span>Kirim Notifikasi WA ke Sales pemegangnya</span>
+            </label>
+          </div>
+
+          {config.autoReplyReInquiryEnabled && (
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10.5px] font-semibold text-slate-700 dark:text-slate-200">
+                  Template Auto-Reply khusus Lead Lama (variabel: {"{name}"}, {"{sales}"}, {"{proyek}"}, {"{kali}"}):
+                </span>
+              </div>
+              <textarea
+                rows={2}
+                value={config.autoReplyReInquiryTemplate}
+                onChange={(e) =>
+                  updateDraftConfig((prev) => ({ ...prev, autoReplyReInquiryTemplate: e.target.value }))
+                }
+                placeholder={DEFAULT_REINQUIRY_AUTO_REPLY_TEMPLATE}
+                className="w-full px-3 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 text-[11px] text-slate-800 dark:text-slate-100 outline-none focus:border-amber-500 leading-relaxed"
+              />
+            </div>
+          )}
         </div>
 
         {config.autoReplyLastResult && (

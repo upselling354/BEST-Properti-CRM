@@ -460,28 +460,38 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       // 3. Dropdowns filters
       const matchesStatus = statusFilter === "All" || lead.status === statusFilter;
       const matchesSource = sourceFilter === "All" || lead.sumberLeads === sourceFilter;
-      const matchesCategory = categoryFilter === "All" || lead.kategoriLeads === categoryFilter;
+      const isRepeatLead =
+        (Number(lead.inboundCount) || 1) >= 2 ||
+        Boolean(lead.lastInboundAt && lead.createdAt && lead.lastInboundAt.split("T")[0] > lead.createdAt.split("T")[0]);
+      const matchesCategory =
+        categoryFilter === "All" ||
+        (categoryFilter === "Repeat" ? isRepeatLead : lead.kategoriLeads === categoryFilter);
       const matchesPayment = paymentFilter === "All" || lead.pembayaran === paymentFilter;
       const matchesSales = currentUser?.role === "Sales"
         ? true
         : (salesFilter === "All" || lead.assignedSalesId === salesFilter);
 
-      // 4. Date Range filter (using lead.createdAt)
+      // 4. Date Range filter (matches original createdAt OR latest returning lastInboundAt — Cara A)
       const matchesDateRange = (() => {
         if (!startDate && !endDate) return true;
-        if (!lead.createdAt) return true;
-        const leadDateStr = lead.createdAt.split("T")[0]; // YYYY-MM-DD
-        
-        if (startDate && leadDateStr < startDate) return false;
-        if (endDate && leadDateStr > endDate) return false;
-        return true;
+        const createdDateStr = lead.createdAt ? lead.createdAt.split("T")[0] : "";
+        const lastInboundDateStr = lead.lastInboundAt ? lead.lastInboundAt.split("T")[0] : "";
+        if (!createdDateStr && !lastInboundDateStr) return true;
+
+        const inRange = (dStr: string) => {
+          if (!dStr) return false;
+          if (startDate && dStr < startDate) return false;
+          if (endDate && dStr > endDate) return false;
+          return true;
+        };
+        return inRange(createdDateStr) || inRange(lastInboundDateStr);
       })();
 
       return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesPayment && matchesSales && matchesDateRange;
     }).sort((a, b) => {
       if (sortBy === "createdAt-desc") {
-        const dateA = a.createdAt || "";
-        const dateB = b.createdAt || "";
+        const dateA = a.lastInboundAt && a.lastInboundAt > (a.createdAt || "") ? a.lastInboundAt : (a.createdAt || "");
+        const dateB = b.lastInboundAt && b.lastInboundAt > (b.createdAt || "") ? b.lastInboundAt : (b.createdAt || "");
         return dateB.localeCompare(dateA);
       }
       if (sortBy === "createdAt-asc") {
@@ -969,6 +979,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
             >
               <option value="All">Semua Kategori</option>
+              <option value="Repeat">🔁 Masuk Ulang (Repeat)</option>
               <option value="Database Baru">Database Baru</option>
               <option value="Database Lama">Database Lama</option>
               <option value="Walk-In">Walk-In</option>
@@ -1177,12 +1188,46 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         />
                       </td>
                       <td className="py-3 px-4 text-xs font-mono text-slate-500 dark:text-slate-400">
-                        {lead.createdAt ? lead.createdAt.split("T")[0] : "-"}
+                        {(() => {
+                          const createdDay = lead.createdAt ? lead.createdAt.split("T")[0] : "-";
+                          const inboundDay = lead.lastInboundAt ? lead.lastInboundAt.split("T")[0] : "";
+                          const hasNewerInbound = Boolean(inboundDay && createdDay !== "-" && inboundDay > createdDay);
+                          return (
+                            <div>
+                              <span className={hasNewerInbound ? "font-bold text-amber-700 dark:text-amber-400" : ""}>
+                                {hasNewerInbound ? inboundDay : createdDay}
+                              </span>
+                              {hasNewerInbound && (
+                                <span
+                                  className="block text-[9.5px] text-slate-400 dark:text-slate-500 font-sans mt-0.5"
+                                  title={`Tanggal pertama kali masuk database: ${createdDay}`}
+                                >
+                                  Awal: {createdDay}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-4 font-bold text-slate-950 dark:text-slate-100">
                         <div>
-                          <span>{lead.nama}</span>
-                          <span className="text-[9px] text-slate-400 font-medium block mt-0.5">{lead.kategoriLeads}</span>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span>{lead.nama}</span>
+                            {(Number(lead.inboundCount) || 1) >= 2 && (
+                              <span
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/60 text-[9.5px] font-bold tracking-tight"
+                                title={`Konsumen ini sudah masuk ke WA CS/Admin sebanyak ${lead.inboundCount}x${lead.lastInboundSource ? ` • Sumber terbaru: ${lead.lastInboundSource}` : ""}${lead.createdAt ? ` • Daftar awal: ${lead.createdAt.split("T")[0]}` : ""}`}
+                              >
+                                🔁 Masuk WA {lead.inboundCount}x
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[9px] text-slate-400 font-medium block mt-0.5">
+                            {lead.kategoriLeads}
+                            {(Number(lead.inboundCount) || 1) >= 2 && lead.lastInboundSource
+                              ? ` • Terbaru: ${lead.lastInboundSource}`
+                              : ""}
+                          </span>
                         </div>
                       </td>
                       <td className="py-3 px-4 font-mono select-all">
@@ -1404,15 +1449,33 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         title="Pilih Prospek"
                       />
                       <div className="min-w-0">
-                        <h4 className="font-extrabold text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-orange-500 transition-colors">
-                          {lead.nama}
-                        </h4>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="font-extrabold text-sm text-slate-900 dark:text-slate-100 truncate group-hover:text-orange-500 transition-colors">
+                            {lead.nama}
+                          </h4>
+                          {(Number(lead.inboundCount) || 1) >= 2 && (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/60 text-[9.5px] font-bold shrink-0"
+                              title={`Masuk ke WA CS/Admin sebanyak ${lead.inboundCount}x`}
+                            >
+                              🔁 Masuk WA {lead.inboundCount}x
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
                           <span className="font-medium bg-slate-100 dark:bg-slate-800 px-1.5 py-0.2 rounded font-sans">
                             {lead.kategoriLeads || "Database Baru"}
                           </span>
                           <span>•</span>
-                          <span className="truncate">{lead.sumberLeads}</span>
+                          <span className="truncate">{lead.lastInboundSource || lead.sumberLeads}</span>
+                          {lead.lastInboundAt && lead.createdAt && lead.lastInboundAt.split("T")[0] > lead.createdAt.split("T")[0] && (
+                            <>
+                              <span>•</span>
+                              <span className="text-amber-700 dark:text-amber-400 font-mono">
+                                Masuk: {lead.lastInboundAt.split("T")[0]} (Awal: {lead.createdAt.split("T")[0]})
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>

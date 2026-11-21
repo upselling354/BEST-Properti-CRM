@@ -82,6 +82,9 @@ export interface Lead {
   inputtedBySalesId?: string;
   inputtedBySalesName?: string;
   isSimulation?: boolean;
+  lastInboundAt?: string;
+  inboundCount?: number;
+  lastInboundSource?: string;
 }
 
 export interface DailyActivity {
