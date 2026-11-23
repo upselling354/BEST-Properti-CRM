@@ -25,7 +25,7 @@ type FuStageKey = "1" | "2" | "3" | "4" | "5";
 interface FuStageSchedule {
   enabled: boolean;
   delayValue: number;
-  delayUnit: "hours" | "days";
+  delayUnit: "minutes" | "hours" | "days";
 }
 
 interface AutomationConfigState {
@@ -55,11 +55,20 @@ interface AutomationConfigState {
   fuActiveHoursStart: string;
   fuActiveHoursEnd: string;
   fuSchedules: Record<FuStageKey, FuStageSchedule>;
+  fuIncludePrefilledScript: boolean;
+  fuStageScripts: Record<FuStageKey, string>;
+  surveyReminderEnabled: boolean;
+  slaEscalationEnabled: boolean;
+  slaFu1Hours: number;
+  slaHotLeadHours: number;
+  slaAdminPhone: string;
   fuLastRunAt?: string;
   fuLastResult?: {
     success: boolean;
     sentCount: number;
     leadsReminded: number;
+    surveyReminded?: number;
+    slaEscalated?: number;
     timestamp: string;
     summary: string;
     errors?: string[];
@@ -93,6 +102,14 @@ const DEFAULT_AUTO_REPLY_TEMPLATE =
 const DEFAULT_REINQUIRY_AUTO_REPLY_TEMPLATE =
   "Halo Kak {name}! Terima kasih telah menghubungi kami kembali mengenai {proyek}. Tim konsultan kami ({sales}) akan segera membantu memberikan info terbarunya ya 🙏";
 
+const DEFAULT_FU_STAGE_SCRIPTS: Record<FuStageKey, string> = {
+  "1": "Halo Kak {name}, saya {sales} dari {proyek}. Terima kasih sudah menghubungi kami. Boleh info tipe unit yang diminati & rencana pembayarannya (KPR atau Cash) supaya saya kirimkan rincian promo terbaiknya?",
+  "2": "Halo Kak {name}, izin follow up info {proyek} ya. Bulan ini masih ada promo menarik & simulasi cicilan KPR ringan. Boleh saya bantu hitungkan estimasi angsurannya sesuai budget Kakak?",
+  "3": "Halo Kak {name}, bagaimana rencana hunian di {proyek}? Kalau ada waktu luang minggu ini, yuk saya bantu jadwalkan survei lokasi supaya bisa lihat langsung unit contoh & lingkungannya. Enaknya hari apa Kak?",
+  "4": "Halo Kak {name}, sekadar update untuk {proyek} saat ini unit promo semakin terbatas & progres lapangan terus berjalan. Mumpung harga belum naik, apakah Kakak tertarik saya kunci jadwal kunjungan lokasinya?",
+  "5": "Halo Kak {name}, izin konfirmasi terakhir terkait rencana unit di {proyek}. Apakah ada kendala di DP, lokasi, atau skema KPR yang bisa saya bantu carikan solusinya? Kabari saja ya Kak, dengan senang hati saya bantu.",
+};
+
 const DEFAULT_STATE: AutomationConfigState = {
   cronSecret: "",
   autoReplyEnabled: false,
@@ -115,6 +132,13 @@ const DEFAULT_STATE: AutomationConfigState = {
     "4": { enabled: true, delayValue: 5, delayUnit: "days" },
     "5": { enabled: true, delayValue: 7, delayUnit: "days" },
   },
+  fuIncludePrefilledScript: true,
+  fuStageScripts: { ...DEFAULT_FU_STAGE_SCRIPTS },
+  surveyReminderEnabled: true,
+  slaEscalationEnabled: true,
+  slaFu1Hours: 4,
+  slaHotLeadHours: 24,
+  slaAdminPhone: "",
   fuLastRunAt: "",
   fuLastResult: null,
   dailyRecapEnabled: false,
@@ -151,6 +175,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
   const [runningCronNow, setRunningCronNow] = useState(false);
   const [copiedCronUrl, setCopiedCronUrl] = useState(false);
   const [selectedTestSalesId, setSelectedTestSalesId] = useState<string>("");
+  const [showFuScriptsEditor, setShowFuScriptsEditor] = useState<boolean>(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const isDirtyRef = useRef(false);
 
@@ -190,6 +215,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
               ...prev,
               ...data.config,
               fuSchedules: { ...DEFAULT_STATE.fuSchedules, ...(data.config.fuSchedules || {}) },
+              fuStageScripts: { ...DEFAULT_FU_STAGE_SCRIPTS, ...(data.config.fuStageScripts || {}) },
             }));
           }
         }
@@ -225,6 +251,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
             ...prev,
             ...data,
             fuSchedules: { ...DEFAULT_STATE.fuSchedules, ...(data.fuSchedules || {}) },
+            fuStageScripts: { ...DEFAULT_FU_STAGE_SCRIPTS, ...(data.fuStageScripts || {}) },
           };
         });
         setLoading(false);
@@ -268,6 +295,13 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           fuActiveHoursStart: merged.fuActiveHoursStart,
           fuActiveHoursEnd: merged.fuActiveHoursEnd,
           fuSchedules: merged.fuSchedules,
+          fuIncludePrefilledScript: merged.fuIncludePrefilledScript,
+          fuStageScripts: merged.fuStageScripts,
+          surveyReminderEnabled: merged.surveyReminderEnabled,
+          slaEscalationEnabled: merged.slaEscalationEnabled,
+          slaFu1Hours: merged.slaFu1Hours,
+          slaHotLeadHours: merged.slaHotLeadHours,
+          slaAdminPhone: merged.slaAdminPhone,
           dailyRecapEnabled: merged.dailyRecapEnabled,
           dailyRecapTime: merged.dailyRecapTime,
           dailyRecapSendToSales: merged.dailyRecapSendToSales,
@@ -861,14 +895,15 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
                     }
                     className="w-14 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 outline-none"
                   />
-                  <select
+                    <select
                     disabled={!sched.enabled}
                     value={sched.delayUnit}
                     onChange={(e) =>
-                      handleUpdateFuStage(stageKey, { delayUnit: e.target.value as "hours" | "days" })
+                      handleUpdateFuStage(stageKey, { delayUnit: e.target.value as "minutes" | "hours" | "days" })
                     }
                     className="flex-1 px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] text-slate-700 dark:text-slate-200 outline-none"
                   >
+                    <option value="minutes">Menit</option>
                     <option value="hours">Jam</option>
                     <option value="days">Hari</option>
                   </select>
@@ -878,8 +913,160 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           })}
         </div>
 
+        {/* High-Conversion Enhancements: Prefilled Scripts (A) + Survey Reminder (C) + SLA Escalation (D) */}
+        <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-blue-200/80 dark:border-blue-900/50 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+              🚀 Penguat Konversi (Prioritas Hot/Repeat, Script 1-Klik, Survei & SLA)
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowFuScriptsEditor((prev) => !prev)}
+              className="px-2 py-0.5 rounded border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-[10px] font-semibold hover:bg-blue-100 cursor-pointer"
+            >
+              {showFuScriptsEditor ? "Tutup Editor Script FU 1–5" : "Edit Script Chat FU 1–5"}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+            <label className="flex items-start gap-2 cursor-pointer text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={config.fuIncludePrefilledScript}
+                onChange={(e) =>
+                  updateDraftConfig((prev) => ({ ...prev, fuIncludePrefilledScript: e.target.checked }))
+                }
+                className="mt-0.5 rounded text-blue-600 focus:ring-0 cursor-pointer"
+              />
+              <span>
+                <strong>Script WA Siap Kirim 1-Klik</strong>
+                <span className="block text-[10px] text-slate-500">
+                  Link wa.me otomatis mengisi teks follow-up sesuai tahap FU 1–5 agar Sales tinggal klik Kirim.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2 cursor-pointer text-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                checked={config.surveyReminderEnabled}
+                onChange={(e) =>
+                  updateDraftConfig((prev) => ({ ...prev, surveyReminderEnabled: e.target.checked }))
+                }
+                className="mt-0.5 rounded text-blue-600 focus:ring-0 cursor-pointer"
+              />
+              <span>
+                <strong>Pengingat Jadwal Survei (H-1 & Hari-H)</strong>
+                <span className="block text-[10px] text-slate-500">
+                  Otomatis tampil di blok atas WA Sales beserta link konfirmasi kehadiran konsumen.
+                </span>
+              </span>
+            </label>
+          </div>
+
+          {/* Collapsible Script Editor per Stage */}
+          {showFuScriptsEditor && (
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="text-[10px] text-slate-500">
+                Variabel tersedia: <code className="font-mono text-blue-600">{"{name}"}</code>,{" "}
+                <code className="font-mono text-blue-600">{"{sales}"}</code>,{" "}
+                <code className="font-mono text-blue-600">{"{proyek}"}</code>
+              </div>
+              {FU_STAGE_KEYS.map((stageKey) => (
+                <div key={`script-${stageKey}`} className="space-y-0.5">
+                  <label className="text-[10px] font-bold text-slate-700 dark:text-slate-300">
+                    Script Chat FU {stageKey}:
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={config.fuStageScripts?.[stageKey] ?? DEFAULT_FU_STAGE_SCRIPTS[stageKey]}
+                    onChange={(e) =>
+                      updateDraftConfig((prev) => ({
+                        ...prev,
+                        fuStageScripts: {
+                          ...DEFAULT_FU_STAGE_SCRIPTS,
+                          ...(prev.fuStageScripts || {}),
+                          [stageKey]: e.target.value,
+                        },
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[10.5px] text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* SLA Escalation Row */}
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+              <input
+                type="checkbox"
+                checked={config.slaEscalationEnabled}
+                onChange={(e) =>
+                  updateDraftConfig((prev) => ({ ...prev, slaEscalationEnabled: e.target.checked }))
+                }
+                className="rounded text-rose-600 focus:ring-0 cursor-pointer"
+              />
+              <span>🚨 Aktifkan Peringatan SLA ke WA Koordinator/Admin jika Lead Terbengkalai</span>
+            </label>
+
+            {config.slaEscalationEnabled && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10.5px] pl-5">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-600 dark:text-slate-300">Batas FU 1:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={168}
+                    value={config.slaFu1Hours}
+                    onChange={(e) =>
+                      updateDraftConfig((prev) => ({
+                        ...prev,
+                        slaFu1Hours: Math.max(1, Math.min(168, Number(e.target.value) || 4)),
+                      }))
+                    }
+                    className="w-14 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono font-bold text-slate-800 dark:text-slate-100 outline-none"
+                  />
+                  <span className="text-slate-500">jam</span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-600 dark:text-slate-300">Batas Hot/Survei:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={336}
+                    value={config.slaHotLeadHours}
+                    onChange={(e) =>
+                      updateDraftConfig((prev) => ({
+                        ...prev,
+                        slaHotLeadHours: Math.max(1, Math.min(336, Number(e.target.value) || 24)),
+                      }))
+                    }
+                    className="w-14 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono font-bold text-slate-800 dark:text-slate-100 outline-none"
+                  />
+                  <span className="text-slate-500">jam</span>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={config.slaAdminPhone}
+                    onChange={(e) =>
+                      updateDraftConfig((prev) => ({ ...prev, slaAdminPhone: e.target.value }))
+                    }
+                    placeholder="No. WA Koordinator (opsional)"
+                    className="w-full px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[10.5px] text-slate-800 dark:text-slate-100 outline-none"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
         <p className="text-[10px] text-slate-500 dark:text-slate-400">
-          * Sistem mengelompokkan seluruh prospek jatuh tempo milik 1 Sales ke dalam <strong>1 pesan WA ringkas</strong> (anti-spam & hemat kuota Fonnte) dan otomatis mengecualikan prospek yang sudah Closing/Booking/NQ.
+          * Sistem mengelompokkan seluruh prospek jatuh tempo & jadwal survei milik 1 Sales ke dalam <strong>1 pesan WA ringkas</strong> dengan prioritas <strong>🔥 Hot/Survei & 🔁 Repeat paling atas</strong>, dan otomatis mengecualikan prospek Closing/Booking/NQ.
         </p>
 
         {config.fuLastResult && (

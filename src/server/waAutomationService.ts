@@ -19,13 +19,15 @@ export type FuStageKey = "1" | "2" | "3" | "4" | "5";
 export interface FuStageSchedule {
   enabled: boolean;
   delayValue: number;
-  delayUnit: "hours" | "days";
+  delayUnit: "minutes" | "hours" | "days";
 }
 
 export interface FuRunResult {
   success: boolean;
   sentCount: number;
   leadsReminded: number;
+  surveyReminded?: number;
+  slaEscalated?: number;
   timestamp: string;
   summary: string;
   errors?: string[];
@@ -68,11 +70,18 @@ export interface WaAutomationConfig {
   notifySalesOnReInquiry: boolean;
   autoReplyLastResult?: AutoReplyRunResult | null;
 
-  // Feature 1: Reminder Follow-Up 1-5
+  // Feature 1: Reminder Follow-Up 1-5 + High-Conversion Enhancements (A/B/C/D)
   fuReminderEnabled: boolean;
   fuActiveHoursStart: string; // HH:mm WIB
   fuActiveHoursEnd: string;   // HH:mm WIB
   fuSchedules: Record<FuStageKey, FuStageSchedule>;
+  fuIncludePrefilledScript: boolean;
+  fuStageScripts: Record<FuStageKey, string>;
+  surveyReminderEnabled: boolean;
+  slaEscalationEnabled: boolean;
+  slaFu1Hours: number;
+  slaHotLeadHours: number;
+  slaAdminPhone: string;
   fuLastRunAt?: string;
   fuLastResult?: FuRunResult | null;
 
@@ -114,6 +123,21 @@ export const DEFAULT_FU_SCHEDULES: Record<FuStageKey, FuStageSchedule> = {
   "4": { enabled: true, delayValue: 5, delayUnit: "days" },
   "5": { enabled: true, delayValue: 7, delayUnit: "days" },
 };
+
+export const DEFAULT_FU_STAGE_SCRIPTS: Record<FuStageKey, string> = {
+  "1": "Halo Kak {name}, saya {sales} dari {proyek}. Terima kasih sudah menghubungi kami. Boleh info tipe unit yang diminati & rencana pembayarannya (KPR atau Cash) supaya saya kirimkan rincian promo terbaiknya?",
+  "2": "Halo Kak {name}, izin follow up info {proyek} ya. Bulan ini masih ada promo menarik & simulasi cicilan KPR ringan. Boleh saya bantu hitungkan estimasi angsurannya sesuai budget Kakak?",
+  "3": "Halo Kak {name}, bagaimana rencana hunian di {proyek}? Kalau ada waktu luang minggu ini, yuk saya bantu jadwalkan survei lokasi supaya bisa lihat langsung unit contoh & lingkungannya. Enaknya hari apa Kak?",
+  "4": "Halo Kak {name}, sekadar update untuk {proyek} saat ini unit promo semakin terbatas & progres lapangan terus berjalan. Mumpung harga belum naik, apakah Kakak tertarik saya kunci jadwal kunjungan lokasinya?",
+  "5": "Halo Kak {name}, izin konfirmasi terakhir terkait rencana unit di {proyek}. Apakah ada kendala di DP, lokasi, atau skema KPR yang bisa saya bantu carikan solusinya? Kabari saja ya Kak, dengan senang hati saya bantu.",
+};
+
+const HIGH_INTENT_STATUSES = new Set([
+  "Hot Leads",
+  "Rencana Survei",
+  "Survey",
+  "Negosiasi",
+]);
 
 export const DEFAULT_AUTO_REPLY_TEMPLATE =
   "Halo {name}! Terima kasih telah menghubungi kami. Pesan Anda sudah kami terima dan akan segera dibantu oleh tim marketing kami ({sales}). Mohon ditunggu sebentar ya 🙏";
@@ -172,6 +196,13 @@ export function createDefaultAutomationConfig(cronSecret?: string): WaAutomation
       "4": { ...DEFAULT_FU_SCHEDULES["4"] },
       "5": { ...DEFAULT_FU_SCHEDULES["5"] },
     },
+    fuIncludePrefilledScript: true,
+    fuStageScripts: { ...DEFAULT_FU_STAGE_SCRIPTS },
+    surveyReminderEnabled: true,
+    slaEscalationEnabled: true,
+    slaFu1Hours: 4,
+    slaHotLeadHours: 24,
+    slaAdminPhone: "",
     fuLastRunAt: "",
     fuLastResult: null,
 
@@ -249,16 +280,40 @@ function parseHHmmToMinutes(hhmm: string | undefined, fallbackMinutes: number): 
 }
 
 function formatDelayLabel(schedule: FuStageSchedule): string {
-  const unitLabel = schedule.delayUnit === "hours" ? "jam" : "hari";
+  const unitLabel =
+    schedule.delayUnit === "minutes" ? "menit" : schedule.delayUnit === "hours" ? "jam" : "hari";
   return `${schedule.delayValue} ${unitLabel}`;
 }
 
 function formatOverdueDuration(elapsedMs: number): string {
-  const hours = Math.max(1, Math.floor(elapsedMs / 3_600_000));
+  const mins = Math.max(1, Math.floor(elapsedMs / 60_000));
+  if (mins < 60) return `${mins} menit`;
+  const hours = Math.floor(mins / 60);
   if (hours < 24) return `${hours} jam`;
   const days = Math.floor(hours / 24);
   const remHours = hours % 24;
   return remHours > 0 ? `${days} hari ${remHours} jam` : `${days} hari`;
+}
+
+function buildWaMeLink(
+  cleanWa: string,
+  includePrefilledScript: boolean,
+  scriptTemplate: string,
+  vars: { leadName?: string; salesName?: string; projectName?: string }
+): string {
+  if (!includePrefilledScript || !scriptTemplate.trim()) {
+    return `https://wa.me/${cleanWa}`;
+  }
+  const rendered = renderAutoReplyTemplate(scriptTemplate, vars);
+  return `https://wa.me/${cleanWa}?text=${encodeURIComponent(rendered)}`;
+}
+
+function extractIsoDay(rawDate: any): string {
+  if (!rawDate) return "";
+  const str = String(rawDate).trim();
+  const directMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (directMatch) return directMatch[1];
+  return toWibDateStr(rawDate);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -269,14 +324,31 @@ function sanitizeSchedules(input: any): Record<FuStageKey, FuStageSchedule> {
   for (const k of keys) {
     const def = DEFAULT_FU_SCHEDULES[k];
     const item = input?.[k];
-    const unit = item?.delayUnit === "hours" || item?.delayUnit === "days" ? item.delayUnit : def.delayUnit;
+    const unit =
+      item?.delayUnit === "minutes" || item?.delayUnit === "hours" || item?.delayUnit === "days"
+        ? item.delayUnit
+        : def.delayUnit;
     const rawVal = Number(item?.delayValue);
-    const val = Number.isFinite(rawVal) && rawVal >= 1 ? Math.min(365, Math.round(rawVal)) : def.delayValue;
+    const maxVal = unit === "minutes" ? 1440 : 365;
+    const val = Number.isFinite(rawVal) && rawVal >= 1 ? Math.min(maxVal, Math.round(rawVal)) : def.delayValue;
     result[k] = {
       enabled: typeof item?.enabled === "boolean" ? item.enabled : def.enabled,
       delayValue: val,
       delayUnit: unit,
     };
+  }
+  return result;
+}
+
+function sanitizeStageScripts(input: any): Record<FuStageKey, string> {
+  const keys: FuStageKey[] = ["1", "2", "3", "4", "5"];
+  const result = {} as Record<FuStageKey, string>;
+  for (const k of keys) {
+    const raw = input?.[k];
+    result[k] =
+      typeof raw === "string" && raw.trim().length > 0
+        ? raw.trim().slice(0, 1000)
+        : DEFAULT_FU_STAGE_SCRIPTS[k];
   }
   return result;
 }
@@ -335,6 +407,28 @@ export class WaAutomationService {
             ? data.notifySalesOnReInquiry
             : defaults.notifySalesOnReInquiry,
         fuSchedules: sanitizeSchedules(data.fuSchedules),
+        fuIncludePrefilledScript:
+          typeof data.fuIncludePrefilledScript === "boolean"
+            ? data.fuIncludePrefilledScript
+            : defaults.fuIncludePrefilledScript,
+        fuStageScripts: sanitizeStageScripts(data.fuStageScripts),
+        surveyReminderEnabled:
+          typeof data.surveyReminderEnabled === "boolean"
+            ? data.surveyReminderEnabled
+            : defaults.surveyReminderEnabled,
+        slaEscalationEnabled:
+          typeof data.slaEscalationEnabled === "boolean"
+            ? data.slaEscalationEnabled
+            : defaults.slaEscalationEnabled,
+        slaFu1Hours:
+          Number.isFinite(Number(data.slaFu1Hours)) && Number(data.slaFu1Hours) >= 1
+            ? Math.min(168, Math.round(Number(data.slaFu1Hours)))
+            : defaults.slaFu1Hours,
+        slaHotLeadHours:
+          Number.isFinite(Number(data.slaHotLeadHours)) && Number(data.slaHotLeadHours) >= 1
+            ? Math.min(336, Math.round(Number(data.slaHotLeadHours)))
+            : defaults.slaHotLeadHours,
+        slaAdminPhone: typeof data.slaAdminPhone === "string" ? data.slaAdminPhone : "",
         fuActiveHoursStart: data.fuActiveHoursStart || defaults.fuActiveHoursStart,
         fuActiveHoursEnd: data.fuActiveHoursEnd || defaults.fuActiveHoursEnd,
         dailyRecapTime: data.dailyRecapTime || defaults.dailyRecapTime,
@@ -415,6 +509,29 @@ export class WaAutomationService {
           ? updates.fuActiveHoursEnd
           : current.fuActiveHoursEnd,
       fuSchedules: updates.fuSchedules ? sanitizeSchedules(updates.fuSchedules) : current.fuSchedules,
+      fuIncludePrefilledScript:
+        updates.fuIncludePrefilledScript !== undefined
+          ? Boolean(updates.fuIncludePrefilledScript)
+          : current.fuIncludePrefilledScript,
+      fuStageScripts: updates.fuStageScripts ? sanitizeStageScripts(updates.fuStageScripts) : current.fuStageScripts,
+      surveyReminderEnabled:
+        updates.surveyReminderEnabled !== undefined
+          ? Boolean(updates.surveyReminderEnabled)
+          : current.surveyReminderEnabled,
+      slaEscalationEnabled:
+        updates.slaEscalationEnabled !== undefined
+          ? Boolean(updates.slaEscalationEnabled)
+          : current.slaEscalationEnabled,
+      slaFu1Hours:
+        updates.slaFu1Hours !== undefined && Number.isFinite(Number(updates.slaFu1Hours)) && Number(updates.slaFu1Hours) >= 1
+          ? Math.min(168, Math.round(Number(updates.slaFu1Hours)))
+          : current.slaFu1Hours,
+      slaHotLeadHours:
+        updates.slaHotLeadHours !== undefined && Number.isFinite(Number(updates.slaHotLeadHours)) && Number(updates.slaHotLeadHours) >= 1
+          ? Math.min(336, Math.round(Number(updates.slaHotLeadHours)))
+          : current.slaHotLeadHours,
+      slaAdminPhone:
+        updates.slaAdminPhone !== undefined ? String(updates.slaAdminPhone).trim() : current.slaAdminPhone,
       dailyRecapEnabled:
         updates.dailyRecapEnabled !== undefined ? Boolean(updates.dailyRecapEnabled) : current.dailyRecapEnabled,
       dailyRecapTime:
@@ -699,11 +816,31 @@ export class WaAutomationService {
   /**
    * Fetch recent real leads cleanly (capped at 300 docs to protect Firestore quota)
    */
-  private static async fetchRecentRealLeads(db: Firestore): Promise<Array<Lead & { fuRemindersSent?: Record<string, string> }>> {
+  private static async fetchRecentRealLeads(
+    db: Firestore
+  ): Promise<
+    Array<
+      Lead & {
+        fuRemindersSent?: Record<string, string>;
+        surveyRemindersSent?: Record<string, string>;
+        slaEscalatedStages?: Record<string, string>;
+      }
+    >
+  > {
     const snap = await getDocs(query(collection(db, "leads"), orderBy("createdAt", "desc"), limit(300)));
-    const result: Array<Lead & { fuRemindersSent?: Record<string, string> }> = [];
+    const result: Array<
+      Lead & {
+        fuRemindersSent?: Record<string, string>;
+        surveyRemindersSent?: Record<string, string>;
+        slaEscalatedStages?: Record<string, string>;
+      }
+    > = [];
     for (const d of snap.docs) {
-      const data = { id: d.id, ...d.data() } as Lead & { fuRemindersSent?: Record<string, string> };
+      const data = { id: d.id, ...d.data() } as Lead & {
+        fuRemindersSent?: Record<string, string>;
+        surveyRemindersSent?: Record<string, string>;
+        slaEscalatedStages?: Record<string, string>;
+      };
       if (!data || !data.id) continue;
       if (data.isSimulation === true || data.id === "lead-7") continue;
       result.push(data);
@@ -763,11 +900,13 @@ export class WaAutomationService {
       const hasAnyEnabledStage = (["1", "2", "3", "4", "5"] as FuStageKey[]).some(
         (k) => Boolean(config.fuSchedules?.[k]?.enabled)
       );
-      if (!hasAnyEnabledStage) {
+      if (!hasAnyEnabledStage && !config.surveyReminderEnabled && !config.slaEscalationEnabled) {
         return {
           success: true,
           sentCount: 0,
           leadsReminded: 0,
+          surveyReminded: 0,
+          slaEscalated: 0,
           timestamp: nowIso,
           summary: "Semua tahap Reminder Follow-Up 1-5 sedang dinonaktifkan.",
           skippedReason: "all_stages_disabled",
@@ -781,6 +920,8 @@ export class WaAutomationService {
           success: true,
           sentCount: 0,
           leadsReminded: 0,
+          surveyReminded: 0,
+          slaEscalated: 0,
           timestamp: nowIso,
           summary: `Di luar jam aktif kirim (${config.fuActiveHoursStart} - ${config.fuActiveHoursEnd} WIB, saat ini ${wib.timeStr} WIB).`,
           skippedReason: "outside_active_hours",
@@ -811,21 +952,115 @@ export class WaAutomationService {
       return null;
     };
 
+    type RichLead = Lead & {
+      fuRemindersSent?: Record<string, string>;
+      surveyRemindersSent?: Record<string, string>;
+      slaEscalatedStages?: Record<string, string>;
+    };
+
     interface DueLeadItem {
-      lead: Lead & { fuRemindersSent?: Record<string, string> };
+      lead: RichLead;
       stage: FuStageKey;
       schedule: FuStageSchedule;
       elapsedMs: number;
+      priorityScore: number;
+      isHighIntent: boolean;
+      isRepeat: boolean;
     }
 
-    const dueBySalesId = new Map<string, { member: TeamMember; items: DueLeadItem[] }>();
+    interface DueSurveyItem {
+      lead: RichLead;
+      surveyDay: string;
+      timingKey: string;
+      timingLabel: "HARI INI" | "BESOK (H-1)";
+    }
+
+    interface SlaEscalationItem {
+      lead: RichLead;
+      salesName: string;
+      stageKey: string;
+      reason: string;
+      elapsedMs: number;
+    }
+
+    const dueBySalesId = new Map<
+      string,
+      { member: TeamMember; items: DueLeadItem[]; surveys: DueSurveyItem[] }
+    >();
+    const slaEscalations: SlaEscalationItem[] = [];
+
+    const todayWib = wib.dateStr;
+    const tomorrowWib = getWibParts(new Date(now.getTime() + 86_400_000)).dateStr;
+    const slaFu1Ms = Math.max(1, config.slaFu1Hours || 4) * 3_600_000;
+    const slaHotMs = Math.max(1, config.slaHotLeadHours || 24) * 3_600_000;
 
     for (const lead of recentLeads) {
       if (TERMINAL_LEAD_STATUSES.has(lead.status)) continue;
+
+      const member = resolveMember(lead);
+      const isValidMemberForRun = Boolean(
+        member && member.phone && (!options.targetSalesId || member.id === options.targetSalesId)
+      );
+
+      // (C) Check Survey Schedule Reminder (H-0 today & H-1 tomorrow)
+      if (config.surveyReminderEnabled && lead.surveyDate && isValidMemberForRun && member) {
+        const surveyDay = extractIsoDay(lead.surveyDate);
+        if (surveyDay === todayWib || surveyDay === tomorrowWib) {
+          const isToday = surveyDay === todayWib;
+          const timingKey = `${surveyDay}_${isToday ? "H0" : "H1"}`;
+          const alreadySentSurvey = Boolean(
+            !options.isManualTest && lead.surveyRemindersSent && lead.surveyRemindersSent[timingKey]
+          );
+          if (!alreadySentSurvey) {
+            const existing = dueBySalesId.get(member.id) || { member, items: [], surveys: [] };
+            existing.surveys.push({
+              lead,
+              surveyDay,
+              timingKey,
+              timingLabel: isToday ? "HARI INI" : "BESOK (H-1)",
+            });
+            dueBySalesId.set(member.id, existing);
+          }
+        }
+      }
+
+      // (A & B) Check FU 1-5 Due Items
       const stageNum = Math.round(Number(lead.followUpStage || 1));
       if (stageNum < 1 || stageNum > 5) continue;
       const stageKey = String(stageNum) as FuStageKey;
       const schedule = config.fuSchedules[stageKey];
+
+      const refMs =
+        stageNum === 1
+          ? Math.max(parseTimestampMs(lead.createdAt), parseTimestampMs(lead.lastInboundAt))
+          : parseTimestampMs(lead.lastFollowUpDate) || parseTimestampMs(lead.updatedAt) || parseTimestampMs(lead.createdAt);
+      if (!refMs) continue;
+
+      const elapsedMs = now.getTime() - refMs;
+      const isHighIntent = HIGH_INTENT_STATUSES.has(lead.status);
+      const isRepeat = (Number(lead.inboundCount) || 1) >= 2;
+
+      // (D) SLA Escalation Check (only for leads already reminded at this stage that remain untouched past SLA)
+      if (!options.isManualTest && config.slaEscalationEnabled) {
+        const wasRemindedAtStage = Boolean(lead.fuRemindersSent && lead.fuRemindersSent[stageKey]);
+        const alreadyEscalatedAtStage = Boolean(lead.slaEscalatedStages && lead.slaEscalatedStages[stageKey]);
+        if (wasRemindedAtStage && !alreadyEscalatedAtStage) {
+          const isFu1SlaBreach = stageNum === 1 && elapsedMs >= slaFu1Ms;
+          const isHotSlaBreach = isHighIntent && elapsedMs >= slaHotMs;
+          if (isFu1SlaBreach || isHotSlaBreach) {
+            slaEscalations.push({
+              lead,
+              salesName: member?.name || lead.assignedSalesName || "Belum Ditugaskan",
+              stageKey,
+              reason: isFu1SlaBreach
+                ? `FU 1 belum direspons (${formatOverdueDuration(elapsedMs)})`
+                : `${lead.status} (FU ${stageNum}) belum disentuh (${formatOverdueDuration(elapsedMs)})`,
+              elapsedMs,
+            });
+          }
+        }
+      }
+
       if (!schedule || !schedule.enabled) continue;
 
       // Skip already-reminded stage during real cron runs
@@ -833,24 +1068,32 @@ export class WaAutomationService {
         continue;
       }
 
-      const refMs =
-        stageNum === 1
-          ? parseTimestampMs(lead.createdAt)
-          : parseTimestampMs(lead.lastFollowUpDate) || parseTimestampMs(lead.updatedAt) || parseTimestampMs(lead.createdAt);
-      if (!refMs) continue;
+      const unitMultiplier =
+        schedule.delayUnit === "minutes"
+          ? 60_000
+          : schedule.delayUnit === "hours"
+            ? 3_600_000
+            : 86_400_000;
+      const thresholdMs = Math.max(1, Number(schedule.delayValue || 1)) * unitMultiplier;
 
-      const thresholdMs =
-        Math.max(1, Number(schedule.delayValue || 1)) *
-        (schedule.delayUnit === "hours" ? 3_600_000 : 86_400_000);
-      const elapsedMs = now.getTime() - refMs;
+      if (elapsedMs >= thresholdMs && isValidMemberForRun && member) {
+        // High-conversion priority score: Hot/Survey/Negotiation & Repeat first, then FU1, then Warm, then Cold
+        let priorityScore = 10;
+        if (isHighIntent || isRepeat) priorityScore = 100;
+        else if (stageNum === 1) priorityScore = 70;
+        else if (lead.status === "Warm Leads") priorityScore = 40;
+        if (isHighIntent && isRepeat) priorityScore = 120;
 
-      if (elapsedMs >= thresholdMs) {
-        const member = resolveMember(lead);
-        if (!member || !member.phone) continue;
-        if (options.targetSalesId && member.id !== options.targetSalesId) continue;
-
-        const existing = dueBySalesId.get(member.id) || { member, items: [] };
-        existing.items.push({ lead, stage: stageKey, schedule, elapsedMs });
+        const existing = dueBySalesId.get(member.id) || { member, items: [], surveys: [] };
+        existing.items.push({
+          lead,
+          stage: stageKey,
+          schedule,
+          elapsedMs,
+          priorityScore,
+          isHighIntent,
+          isRepeat,
+        });
         dueBySalesId.set(member.id, existing);
       }
     }
@@ -868,6 +1111,8 @@ export class WaAutomationService {
           success: false,
           sentCount: 0,
           leadsReminded: 0,
+          surveyReminded: 0,
+          slaEscalated: 0,
           timestamp: nowIso,
           summary: "Tidak ada anggota tim dengan nomor WhatsApp valid untuk uji kirim.",
           errors: ["Nomor WA Sales belum terisi"],
@@ -881,21 +1126,27 @@ export class WaAutomationService {
       const sampleLines =
         sampleLeads.length > 0
           ? sampleLeads.map((l, idx) => {
-              const st = Math.min(5, Math.max(1, Number(l.followUpStage || 1))) as number;
+              const st = String(Math.min(5, Math.max(1, Number(l.followUpStage || 1)))) as FuStageKey;
               const cleanWa = normalizePhone(l.nomorWa);
-              return `${idx + 1}. *${l.nama}* (Tahap FU ${st})\n   Proyek: ${l.namaProyek || "-"} | wa.me/${cleanWa}`;
+              const link = buildWaMeLink(cleanWa, config.fuIncludePrefilledScript, config.fuStageScripts[st], {
+                leadName: l.nama,
+                salesName: fallbackMember.name,
+                projectName: l.namaProyek,
+              });
+              const badge = HIGH_INTENT_STATUSES.has(l.status) ? "🔥 " : st === "1" ? "⚡ " : "";
+              return `${idx + 1}. ${badge}*${l.nama}* (Tahap FU ${st})\n   Status: ${l.status}${l.namaProyek ? ` | ${l.namaProyek}` : ""}\n   👉 ${link}`;
             })
           : [
-              `1. *Contoh Prospek (Simulasi Format)* (Target: FU 1 - jadwal ${formatDelayLabel(config.fuSchedules["1"])})\n   Proyek: Arcadia Townhouse | wa.me/6281234567890`,
+              `1. ⚡ *Contoh Prospek (Simulasi Format)* (Target: FU 1 - jadwal ${formatDelayLabel(config.fuSchedules["1"])})\n   Proyek: Arcadia Townhouse\n   👉 ${buildWaMeLink("6281234567890", config.fuIncludePrefilledScript, config.fuStageScripts["1"], { leadName: "Budi", salesName: fallbackMember.name, projectName: "Arcadia Townhouse" })}`,
             ];
 
       const targetPhone = normalizePhone(fallbackMember.phone);
       const testMsg =
-        `⏰ *[TES] REMINDER FOLLOW-UP 1-5 (BEST CRM)*\n` +
+        `⏰ *[TES] REMINDER FOLLOW-UP & SURVEI (BEST CRM)*\n` +
         `Tanggal: ${wib.displayDate} • ${wib.timeStr} WIB\n\n` +
         `Halo *${fallbackMember.name}*, saat ini belum ada prospek yang melewati batas waktu FU 1-5.\n` +
-        `Berikut contoh tampilan pesan pengingat otomatis Anda:\n\n` +
-        `${sampleLines.join("\n")}\n\n` +
+        `Berikut contoh tampilan pesan pengingat otomatis (dengan script siap kirim 1-klik):\n\n` +
+        `${sampleLines.join("\n\n")}\n\n` +
         `✅ Koneksi Reminder FU otomatis via Fonnte berjalan lancar!`;
 
       const sendRes = await sendFn({ phone: targetPhone, text: testMsg });
@@ -903,6 +1154,8 @@ export class WaAutomationService {
         success: sendRes.success,
         sentCount: sendRes.success ? 1 : 0,
         leadsReminded: sampleLeads.length,
+        surveyReminded: 0,
+        slaEscalated: 0,
         timestamp: nowIso,
         summary: sendRes.success
           ? `Tes Reminder FU berhasil terkirim ke ${fallbackMember.name} (+${targetPhone}).`
@@ -917,13 +1170,15 @@ export class WaAutomationService {
       return testResult;
     }
 
-    if (dueBySalesId.size === 0) {
+    if (dueBySalesId.size === 0 && slaEscalations.length === 0) {
       const idleRes: FuRunResult = {
         success: true,
         sentCount: 0,
         leadsReminded: 0,
+        surveyReminded: 0,
+        slaEscalated: 0,
         timestamp: nowIso,
-        summary: `Pengecekan ${wib.timeStr} WIB: belum ada prospek baru yang jatuh tempo FU 1-5.`,
+        summary: `Pengecekan ${wib.timeStr} WIB: belum ada prospek baru yang jatuh tempo FU 1-5 atau jadwal survei.`,
       };
       await setDoc(doc(db, "settings", this.CONFIG_DOC_ID), { fuLastRunAt: nowIso }, { merge: true });
       return idleRes;
@@ -931,45 +1186,101 @@ export class WaAutomationService {
 
     let sentCount = 0;
     let leadsReminded = 0;
+    let surveyReminded = 0;
+    let slaEscalated = 0;
     const errors: string[] = [];
 
     const entries = Array.from(dueBySalesId.values());
     for (let i = 0; i < entries.length; i++) {
-      const { member, items } = entries[i];
+      const { member, items, surveys } = entries[i];
       const targetPhone = normalizePhone(member.phone);
       if (!isLikelyRealPhoneNumber(targetPhone)) continue;
 
-      // Sort by stage ascending (FU 1 first) then most overdue first
-      items.sort((a, b) => Number(a.stage) - Number(b.stage) || b.elapsedMs - a.elapsedMs);
+      // (B) Sort by High-Conversion priority first, then stage ascending, then most overdue
+      items.sort(
+        (a, b) =>
+          b.priorityScore - a.priorityScore ||
+          Number(a.stage) - Number(b.stage) ||
+          b.elapsedMs - a.elapsedMs
+      );
 
-      const shown = items.slice(0, 10);
-      const remaining = items.length - shown.length;
-      const listLines = shown.map((item, idx) => {
-        const cleanWa = normalizePhone(item.lead.nomorWa);
-        const proj = item.lead.namaProyek ? ` | ${item.lead.namaProyek}` : "";
-        return (
-          `${idx + 1}. *${item.lead.nama}* (FU ${item.stage} • lewat ${formatOverdueDuration(item.elapsedMs)})\n` +
-          `   Status: ${item.lead.status}${proj}\n` +
-          `   👉 wa.me/${cleanWa}`
-        );
-      });
+      // Sort surveys: HARI INI first, then BESOK (H-1)
+      surveys.sort((a, b) => (a.timingLabel === "HARI INI" ? -1 : 1) - (b.timingLabel === "HARI INI" ? -1 : 1));
+
+      const sections: string[] = [];
+
+      // (C) Survey Reminder Block (Top priority if present!)
+      if (surveys.length > 0) {
+        const surveyLines = surveys.slice(0, 6).map((s, idx) => {
+          const cleanWa = normalizePhone(s.lead.nomorWa);
+          const surveyScript =
+            s.timingLabel === "HARI INI"
+              ? "Halo Kak {name}, mengingatkan jadwal survei lokasi {proyek} hari ini ya. Apakah waktunya masih sesuai? Saya siap menyambut di lokasi 🙏"
+              : "Halo Kak {name}, izin konfirmasi rencana survei lokasi {proyek} besok ya. Apakah waktunya masih sesuai? Supaya saya siapkan unit contohnya 🙏";
+          const link = buildWaMeLink(cleanWa, config.fuIncludePrefilledScript, surveyScript, {
+            leadName: s.lead.nama,
+            salesName: member.name,
+            projectName: s.lead.namaProyek,
+          });
+          const proj = s.lead.namaProyek ? ` | ${s.lead.namaProyek}` : "";
+          return (
+            `${idx + 1}. 📅 *[${s.timingLabel}] ${s.lead.nama}* (${s.surveyDay})${proj}\n` +
+            `   Konfirmasi kehadiran 👉 ${link}`
+          );
+        });
+        sections.push(`*📅 JADWAL SURVEI (${surveys.length} prospek):*\n${surveyLines.join("\n\n")}`);
+      }
+
+      // (A & B) FU 1-5 Prioritized Block with 1-Click Prefilled Scripts
+      if (items.length > 0) {
+        const shown = items.slice(0, 10);
+        const remaining = items.length - shown.length;
+        const listLines = shown.map((item, idx) => {
+          const cleanWa = normalizePhone(item.lead.nomorWa);
+          const proj = item.lead.namaProyek ? ` | ${item.lead.namaProyek}` : "";
+          const badgeParts: string[] = [];
+          if (item.isHighIntent) badgeParts.push("🔥");
+          if (item.isRepeat) badgeParts.push(`🔁${item.lead.inboundCount}x`);
+          if (!item.isHighIntent && !item.isRepeat && item.stage === "1") badgeParts.push("⚡");
+          const badgePrefix = badgeParts.length > 0 ? `${badgeParts.join(" ")} ` : "";
+          const waLink = buildWaMeLink(
+            cleanWa,
+            config.fuIncludePrefilledScript,
+            config.fuStageScripts[item.stage],
+            {
+              leadName: item.lead.nama,
+              salesName: member.name,
+              projectName: item.lead.namaProyek,
+            }
+          );
+          return (
+            `${idx + 1}. ${badgePrefix}*${item.lead.nama}* (FU ${item.stage} • lewat ${formatOverdueDuration(item.elapsedMs)})\n` +
+            `   Status: ${item.lead.status}${proj}\n` +
+            `   👉 ${waLink}`
+          );
+        });
+        const extraNote = remaining > 0 ? `\n...dan ${remaining} prospek lainnya di BEST CRM.` : "";
+        sections.push(`*🎯 FOLLOW-UP JATUH TEMPO (${items.length} prospek):*\n${listLines.join("\n\n")}${extraNote}`);
+      }
 
       const headerPrefix = options.isManualTest ? "[TES] " : "";
-      const footerExtra = remaining > 0 ? `\n...dan ${remaining} prospek lainnya di BEST CRM.\n` : "\n";
+      const scriptHint = config.fuIncludePrefilledScript
+        ? "\n💡 _Klik link wa.me untuk langsung buka chat dengan teks FU siap kirim._"
+        : "";
       const digestText =
-        `⏰ *${headerPrefix}REMINDER FOLLOW-UP 1-5 (BEST CRM)*\n` +
+        `⏰ *${headerPrefix}REMINDER FOLLOW-UP & SURVEI (BEST CRM)*\n` +
         `Tanggal: ${wib.displayDate} • ${wib.timeStr} WIB\n\n` +
-        `Halo *${member.name}*, ada *${items.length} prospek* yang sudah jatuh tempo Follow-Up:\n\n` +
-        `${listLines.join("\n\n")}` +
-        `${footerExtra}\n` +
-        `Mohon segera lakukan follow-up & perbarui tahapan FU di BEST CRM. Semangat closing! 💪`;
+        `Halo *${member.name}*, berikut prioritas prospek yang perlu segera ditindaklanjuti:\n\n` +
+        `${sections.join("\n\n━━━━━━━━━━━━━━\n\n")}\n\n` +
+        `Mohon segera lakukan follow-up & perbarui tahapan FU di BEST CRM. Semangat closing! 💪${scriptHint}`;
 
       const sendRes = await sendFn({ phone: targetPhone, text: digestText });
       if (sendRes.success) {
         sentCount++;
         leadsReminded += items.length;
+        surveyReminded += surveys.length;
 
-        // Mark reminded stages on leads only during real automated runs (prevents duplicate reminders)
+        // Mark reminded stages & surveys on leads only during real automated runs (prevents duplicate reminders)
         if (!options.isManualTest) {
           for (const item of items) {
             try {
@@ -988,6 +1299,23 @@ export class WaAutomationService {
               console.warn(`[WaAutomation] Failed marking fuRemindersSent on ${item.lead.id}:`, markErr);
             }
           }
+          for (const surv of surveys) {
+            try {
+              const prevSurvMap = surv.lead.surveyRemindersSent || {};
+              await setDoc(
+                doc(db, "leads", surv.lead.id),
+                {
+                  surveyRemindersSent: {
+                    ...prevSurvMap,
+                    [surv.timingKey]: nowIso,
+                  },
+                },
+                { merge: true }
+              );
+            } catch (survErr) {
+              console.warn(`[WaAutomation] Failed marking surveyRemindersSent on ${surv.lead.id}:`, survErr);
+            }
+          }
         }
       } else {
         errors.push(`${member.name} (+${targetPhone}): ${sendRes.error || "Gagal kirim"}`);
@@ -998,14 +1326,92 @@ export class WaAutomationService {
       }
     }
 
+    // (D) Send Consolidated SLA Escalation Alert to Coordinator / Admin (non-blocking & quota-friendly)
+    if (!options.isManualTest && config.slaEscalationEnabled && slaEscalations.length > 0) {
+      try {
+        let adminPhone = normalizePhone(config.slaAdminPhone || config.dailyRecapAdminPhone || "");
+        if (!isLikelyRealPhoneNumber(adminPhone)) {
+          try {
+            const attSnap = await getDoc(doc(db, "settings", "attendance_config"));
+            if (attSnap.exists()) {
+              const firstCoord = String((attSnap.data() as any)?.coordinatorPhone || "").split(/[,;\n]+/)[0] || "";
+              const cleanedCoord = normalizePhone(firstCoord.trim());
+              if (isLikelyRealPhoneNumber(cleanedCoord)) adminPhone = cleanedCoord;
+            }
+          } catch {}
+        }
+        if (!isLikelyRealPhoneNumber(adminPhone)) {
+          const fallbackAdmin = teamMembers.find(
+            (m) => (m.role === "Admin" || m.role === "Owner" || m.role === "Manager") && isLikelyRealPhoneNumber(m.phone)
+          );
+          if (fallbackAdmin?.phone) adminPhone = normalizePhone(fallbackAdmin.phone);
+        }
+
+        if (isLikelyRealPhoneNumber(adminPhone)) {
+          slaEscalations.sort((a, b) => b.elapsedMs - a.elapsedMs);
+          const shownSla = slaEscalations.slice(0, 10);
+          const remSla = slaEscalations.length - shownSla.length;
+          const slaLines = shownSla.map((s, idx) => {
+            const cleanWa = normalizePhone(s.lead.nomorWa);
+            const proj = s.lead.namaProyek ? ` | ${s.lead.namaProyek}` : "";
+            return (
+              `${idx + 1}. *${s.lead.nama}* — PIC: *${s.salesName}*\n` +
+              `   ⚠️ ${s.reason}${proj}\n` +
+              `   👉 https://wa.me/${cleanWa}`
+            );
+          });
+
+          const slaMsg =
+            `🚨 *PERINGATAN SLA FOLLOW-UP (BEST CRM)*\n` +
+            `Tanggal: ${wib.displayDate} • ${wib.timeStr} WIB\n\n` +
+            `Halo Admin/Koordinator, ada *${slaEscalations.length} prospek* yang belum di-update melewati batas SLA:\n\n` +
+            `${slaLines.join("\n\n")}` +
+            (remSla > 0 ? `\n\n...dan ${remSla} prospek lainnya di BEST CRM.` : "") +
+            `\n\nMohon bantu ingatkan Sales PIC atau alihkan ke Sales lain agar prospek tidak hangus.`;
+
+          const slaRes = await sendFn({ phone: adminPhone, text: slaMsg });
+          if (slaRes.success) {
+            sentCount++;
+            slaEscalated = slaEscalations.length;
+            for (const s of slaEscalations) {
+              try {
+                const prevEsc = s.lead.slaEscalatedStages || {};
+                await setDoc(
+                  doc(db, "leads", s.lead.id),
+                  {
+                    slaEscalatedStages: {
+                      ...prevEsc,
+                      [s.stageKey]: nowIso,
+                    },
+                  },
+                  { merge: true }
+                );
+              } catch {}
+            }
+          } else {
+            errors.push(`Eskalasi SLA Admin (+${adminPhone}): ${slaRes.error || "Gagal kirim"}`);
+          }
+        }
+      } catch (slaErr: any) {
+        console.warn("[WaAutomation] Safe catch SLA escalation:", slaErr?.message || slaErr);
+      }
+    }
+
+    const summaryParts: string[] = [];
+    if (leadsReminded > 0) summaryParts.push(`${leadsReminded} prospek jatuh tempo FU 1-5`);
+    if (surveyReminded > 0) summaryParts.push(`${surveyReminded} jadwal survei`);
+    if (slaEscalated > 0) summaryParts.push(`${slaEscalated} eskalasi SLA ke Admin`);
+
     const finalRes: FuRunResult = {
       success: errors.length === 0,
       sentCount,
       leadsReminded,
+      surveyReminded,
+      slaEscalated,
       timestamp: nowIso,
       summary:
         sentCount > 0
-          ? `${options.isManualTest ? "[Tes] " : ""}Terkirim ${sentCount} pesan WA reminder untuk ${leadsReminded} prospek jatuh tempo FU 1-5.`
+          ? `${options.isManualTest ? "[Tes] " : ""}Terkirim ${sentCount} pesan WA (${summaryParts.join(" + ") || "selesai"}).`
           : `Gagal mengirim reminder FU: ${errors.join("; ")}`,
       errors,
     };
