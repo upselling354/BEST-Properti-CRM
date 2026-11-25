@@ -9,10 +9,16 @@ import {
   query,
   orderBy,
   limit,
+  where,
 } from "firebase/firestore";
 import { Lead, TeamMember } from "../types";
 import { LeadService } from "./leadService";
 import { normalizePhone, isLikelyRealPhoneNumber } from "./phoneUtils";
+import {
+  computeMetaAdCodePerformance,
+  formatMetaAdsWaReport,
+  getWibRollingDateRange,
+} from "../utils/metaAdAttribution";
 
 export type FuStageKey = "1" | "2" | "3" | "4" | "5";
 
@@ -55,6 +61,23 @@ export interface AutoReplyRunResult {
   error?: string | null;
 }
 
+export interface MetaAdsReportRunResult {
+  success: boolean;
+  date: string;
+  startDate: string;
+  endDate: string;
+  totalLeads: number;
+  totalSurvey: number;
+  totalBooking: number;
+  totalClosing: number;
+  codesCount: number;
+  sentTo: string[];
+  timestamp: string;
+  summary: string;
+  previewText?: string;
+  errors?: string[];
+}
+
 export interface WaAutomationConfig {
   cronSecret: string;
 
@@ -94,6 +117,13 @@ export interface WaAutomationConfig {
   dailyRecapSkipZeroLeads: boolean;
   lastDailyRecapDate?: string; // YYYY-MM-DD WIB
   dailyRecapLastResult?: DailyRecapRunResult | null;
+
+  // Feature 3: Meta Ads Performance WA Report (7 Hari Terakhir — default OFF until manual test succeeds)
+  metaAdsReportEnabled: boolean;
+  metaAdsReportTime: string; // HH:mm WIB
+  metaAdsReportAdminPhone: string;
+  lastMetaAdsReportDate?: string; // YYYY-MM-DD WIB
+  metaAdsReportLastResult?: MetaAdsReportRunResult | null;
 
   lastCronPingAt?: string;
   updatedAt?: string;
@@ -214,6 +244,12 @@ export function createDefaultAutomationConfig(cronSecret?: string): WaAutomation
     dailyRecapSkipZeroLeads: true,
     lastDailyRecapDate: "",
     dailyRecapLastResult: null,
+
+    metaAdsReportEnabled: false,
+    metaAdsReportTime: "18:00",
+    metaAdsReportAdminPhone: "",
+    lastMetaAdsReportDate: "",
+    metaAdsReportLastResult: null,
 
     lastCronPingAt: "",
     updatedAt: new Date().toISOString(),
@@ -433,6 +469,9 @@ export class WaAutomationService {
         fuActiveHoursEnd: data.fuActiveHoursEnd || defaults.fuActiveHoursEnd,
         dailyRecapTime: data.dailyRecapTime || defaults.dailyRecapTime,
         dailyRecapAdminPhone: typeof data.dailyRecapAdminPhone === "string" ? data.dailyRecapAdminPhone : "",
+        metaAdsReportEnabled: Boolean(data.metaAdsReportEnabled),
+        metaAdsReportTime: data.metaAdsReportTime || defaults.metaAdsReportTime,
+        metaAdsReportAdminPhone: typeof data.metaAdsReportAdminPhone === "string" ? data.metaAdsReportAdminPhone : "",
       };
 
       // Persist generated cronSecret once if it was missing
@@ -546,6 +585,16 @@ export class WaAutomationService {
         updates.dailyRecapAdminPhone !== undefined ? String(updates.dailyRecapAdminPhone).trim() : current.dailyRecapAdminPhone,
       dailyRecapSkipZeroLeads:
         updates.dailyRecapSkipZeroLeads !== undefined ? Boolean(updates.dailyRecapSkipZeroLeads) : current.dailyRecapSkipZeroLeads,
+      metaAdsReportEnabled:
+        updates.metaAdsReportEnabled !== undefined ? Boolean(updates.metaAdsReportEnabled) : current.metaAdsReportEnabled,
+      metaAdsReportTime:
+        typeof updates.metaAdsReportTime === "string" && /^\d{1,2}:\d{2}$/.test(updates.metaAdsReportTime)
+          ? updates.metaAdsReportTime
+          : current.metaAdsReportTime,
+      metaAdsReportAdminPhone:
+        updates.metaAdsReportAdminPhone !== undefined
+          ? String(updates.metaAdsReportAdminPhone).trim()
+          : current.metaAdsReportAdminPhone,
       updatedAt: new Date().toISOString(),
     };
 
@@ -1705,6 +1754,221 @@ export class WaAutomationService {
   }
 
   /**
+   * Feature 3: Meta Ads Performance WhatsApp Report (7 Hari Terakhir, WIB)
+   * Uses the exact same Firestore data and calculation engine as ReportingView.
+   * Disabled by default until Admin confirms manual test passes.
+   */
+  static async runMetaAdsReport(
+    db: Firestore,
+    sendFn: WaSendFn,
+    options: { isManualTest?: boolean; previewOnly?: boolean; targetPhone?: string; config?: WaAutomationConfig } = {}
+  ): Promise<MetaAdsReportRunResult & { skippedReason?: string }> {
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const wib = getWibParts(now);
+    const { startDate, endDate } = getWibRollingDateRange(7, now);
+    const config = options.config || (await this.getConfig(db));
+
+    if (!options.isManualTest && !options.previewOnly) {
+      if (!config.metaAdsReportEnabled) {
+        return {
+          success: true,
+          date: wib.dateStr,
+          startDate,
+          endDate,
+          totalLeads: 0,
+          totalSurvey: 0,
+          totalBooking: 0,
+          totalClosing: 0,
+          codesCount: 0,
+          sentTo: [],
+          timestamp: nowIso,
+          summary: "Laporan WA Meta Ads (7 Hari Terakhir) sedang nonaktif.",
+          skippedReason: "disabled",
+        };
+      }
+
+      if (config.lastMetaAdsReportDate === wib.dateStr) {
+        return {
+          success: true,
+          date: wib.dateStr,
+          startDate,
+          endDate,
+          totalLeads: config.metaAdsReportLastResult?.totalLeads || 0,
+          totalSurvey: config.metaAdsReportLastResult?.totalSurvey || 0,
+          totalBooking: config.metaAdsReportLastResult?.totalBooking || 0,
+          totalClosing: config.metaAdsReportLastResult?.totalClosing || 0,
+          codesCount: config.metaAdsReportLastResult?.codesCount || 0,
+          sentTo: [],
+          timestamp: nowIso,
+          summary: `Laporan Meta Ads untuk ${wib.displayDate} sudah terkirim sebelumnya (proteksi anti-duplikat).`,
+          skippedReason: "already_sent_today",
+        };
+      }
+
+      const targetMin = parseHHmmToMinutes(config.metaAdsReportTime, 18 * 60);
+      if (wib.minutesOfDay < targetMin) {
+        return {
+          success: true,
+          date: wib.dateStr,
+          startDate,
+          endDate,
+          totalLeads: 0,
+          totalSurvey: 0,
+          totalBooking: 0,
+          totalClosing: 0,
+          codesCount: 0,
+          sentTo: [],
+          timestamp: nowIso,
+          summary: `Belum waktunya kirim laporan Meta Ads (jadwal ${config.metaAdsReportTime} WIB, saat ini ${wib.timeStr} WIB).`,
+          skippedReason: "before_scheduled_time",
+        };
+      }
+    }
+
+    // Efficient date-bounded Firestore read for the 7-day Meta Ads window (with 1-day UTC safety margin)
+    // Falls back gracefully to fetchRecentRealLeads if needed; skips teamMembers read entirely on previewOnly
+    const fetchWindowLeads = async (): Promise<Lead[]> => {
+      try {
+        const lowerBoundMs = now.getTime() - 8 * 24 * 60 * 60 * 1000;
+        const lowerBoundIso = new Date(lowerBoundMs).toISOString();
+        const snap = await getDocs(
+          query(
+            collection(db, "leads"),
+            where("createdAt", ">=", lowerBoundIso),
+            orderBy("createdAt", "desc"),
+            limit(1000)
+          )
+        );
+        const rows: Lead[] = [];
+        for (const d of snap.docs) {
+          const data = { id: d.id, ...d.data() } as Lead;
+          if (!data || !data.id) continue;
+          if (data.isSimulation === true || data.id === "lead-7") continue;
+          rows.push(data);
+        }
+        return rows;
+      } catch {
+        return await this.fetchRecentRealLeads(db);
+      }
+    };
+
+    const [recentLeads, teamMembers] = await Promise.all([
+      fetchWindowLeads(),
+      options.previewOnly ? Promise.resolve([] as TeamMember[]) : LeadService.getActiveTeamMembers(db),
+    ]);
+
+    const perfReport = computeMetaAdCodePerformance(recentLeads, {
+      startDate,
+      endDate,
+      attributionMode: "first_touch",
+      now,
+      excludeSimulation: true,
+    });
+
+    const messageText = formatMetaAdsWaReport(perfReport, {
+      isManualTest: Boolean(options.isManualTest),
+      periodLabel: "7 Hari Terakhir",
+    });
+
+    if (options.previewOnly) {
+      return {
+        success: true,
+        date: wib.dateStr,
+        startDate,
+        endDate,
+        totalLeads: perfReport.totals.totalLeads,
+        totalSurvey: perfReport.totals.survey,
+        totalBooking: perfReport.totals.booking,
+        totalClosing: perfReport.totals.closing,
+        codesCount: perfReport.rows.length,
+        sentTo: [],
+        timestamp: nowIso,
+        summary: `Pratinjau Laporan Meta Ads (${perfReport.rows.length} kode, ${perfReport.totals.totalLeads} leads).`,
+        previewText: messageText,
+      };
+    }
+
+    // Resolve recipient phone(s)
+    const rawTargets = (
+      options.targetPhone ||
+      config.metaAdsReportAdminPhone ||
+      config.dailyRecapAdminPhone ||
+      ""
+    ).trim();
+
+    const targetPhones: string[] = [];
+    if (rawTargets) {
+      for (const part of rawTargets.split(/[,;\n]+/)) {
+        const cleaned = normalizePhone(part.trim());
+        if (isLikelyRealPhoneNumber(cleaned) && !targetPhones.includes(cleaned)) {
+          targetPhones.push(cleaned);
+        }
+      }
+    }
+
+    if (targetPhones.length === 0) {
+      const fallbackAdmin = teamMembers.find(
+        (m) => (m.role === "Admin" || m.role === "Owner" || m.role === "Manager") && isLikelyRealPhoneNumber(m.phone)
+      );
+      if (fallbackAdmin?.phone) {
+        targetPhones.push(normalizePhone(fallbackAdmin.phone));
+      }
+    }
+
+    const errors: string[] = [];
+    const sentTo: string[] = [];
+
+    if (targetPhones.length === 0) {
+      errors.push("No. WA Admin penerima laporan Meta Ads belum terisi di Pengaturan atau Manajemen Tim.");
+    } else {
+      for (let i = 0; i < targetPhones.length; i++) {
+        const phone = targetPhones[i];
+        const sendRes = await sendFn({ phone, text: messageText });
+        if (sendRes.success) {
+          sentTo.push(phone);
+        } else {
+          errors.push(`+${phone}: ${sendRes.error || "Gagal kirim"}`);
+        }
+        if (i < targetPhones.length - 1) {
+          await sleep(600);
+        }
+      }
+    }
+
+    const prefix = options.isManualTest ? "[TES] " : "";
+    const runResult: MetaAdsReportRunResult = {
+      success: errors.length === 0 && sentTo.length > 0,
+      date: wib.dateStr,
+      startDate,
+      endDate,
+      totalLeads: perfReport.totals.totalLeads,
+      totalSurvey: perfReport.totals.survey,
+      totalBooking: perfReport.totals.booking,
+      totalClosing: perfReport.totals.closing,
+      codesCount: perfReport.rows.length,
+      sentTo,
+      timestamp: nowIso,
+      summary:
+        sentTo.length > 0 && errors.length === 0
+          ? `${prefix}Laporan Meta Ads 7 hari (${perfReport.rows.length} kode, ${perfReport.totals.totalLeads} leads) terkirim ke ${sentTo.length} nomor.`
+          : `${prefix}Gagal/sebagian kirim laporan Meta Ads: ${errors.join("; ")}`,
+      previewText: messageText,
+      errors,
+    };
+
+    const updateDoc: Record<string, any> = {
+      metaAdsReportLastResult: runResult,
+    };
+    if (!options.isManualTest && sentTo.length > 0) {
+      updateDoc.lastMetaAdsReportDate = wib.dateStr;
+    }
+
+    await setDoc(doc(db, "settings", this.CONFIG_DOC_ID), updateDoc, { merge: true });
+    return runResult;
+  }
+
+  /**
    * Master Cron Runner invoked by cron-job.org / GitHub Actions
    */
   static async runScheduledAutomation(db: Firestore, sendFn: WaSendFn) {
@@ -1717,8 +1981,18 @@ export class WaAutomationService {
       { merge: true }
     );
 
-    const fuResult = await this.runFollowUpReminders(db, sendFn, { config });
-    const recapResult = await this.runDailyLeadsRecap(db, sendFn, { config });
+    const safeRun = async <T,>(label: string, fn: () => Promise<T>): Promise<T | { success: false; error: string }> => {
+      try {
+        return await fn();
+      } catch (err: any) {
+        console.error(`[WaAutomation Cron] ${label} failed:`, err);
+        return { success: false, error: err?.message || `Gagal menjalankan ${label}` };
+      }
+    };
+
+    const fuResult = await safeRun("followUpReminder", () => this.runFollowUpReminders(db, sendFn, { config }));
+    const recapResult = await safeRun("dailyRecap", () => this.runDailyLeadsRecap(db, sendFn, { config }));
+    const metaAdsReportResult = await safeRun("metaAdsReport", () => this.runMetaAdsReport(db, sendFn, { config }));
 
     return {
       success: true,
@@ -1726,6 +2000,7 @@ export class WaAutomationService {
       wibTime: getWibParts(new Date()),
       followUpReminder: fuResult,
       dailyRecap: recapResult,
+      metaAdsReport: metaAdsReportResult,
     };
   }
 }

@@ -54,6 +54,13 @@ import { useCRM } from "../context/CRMContext";
 import { Lead, TeamMember, DailyActivity, PropertyProject } from "../types";
 import { PrintableSalesReportModal } from "./PrintableSalesReportModal";
 import { PrintableReconciliationModal } from "./PrintableReconciliationModal";
+import { MetaAdsCodePerformanceSection } from "./MetaAdsCodePerformanceSection";
+import {
+  getWibDateString,
+  getWibRollingDateRange,
+  getWibCurrentMonthRange,
+  toWibDateString,
+} from "../utils/metaAdAttribution";
 
 // Extracted color palette for premium design aesthetics
 const COLORS = ["#1E3A8A", "#22C55E", "#EAB308", "#F97316", "#EC4899", "#8B5CF6", "#3B82F6", "#14B8A6"];
@@ -541,8 +548,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const [reconcilePeriod, setReconcilePeriod] = useState<"daily" | "weekly" | "monthly">("daily");
   const [reconcileOnlyMeta, setReconcileOnlyMeta] = useState<boolean>(true);
   const [reconcileSearchDate, setReconcileSearchDate] = useState<string>("");
-  const [reconcileStartDate, setReconcileStartDate] = useState<string>("2026-10-01");
-  const [reconcileEndDate, setReconcileEndDate] = useState<string>("2026-10-14");
+  const [reconcileStartDate, setReconcileStartDate] = useState<string>(() => getWibRollingDateRange(7).startDate);
+  const [reconcileEndDate, setReconcileEndDate] = useState<string>(() => getWibRollingDateRange(7).endDate);
   
   // Interactive ROI & What-If Analyzer local states
   const [calcSpend, setCalcSpend] = useState<number>(15000000); // Rp 15,000,000 default spend
@@ -1739,9 +1746,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       periodMap[key].metaImpressions += (m.impressions || 0);
     });
 
-    // 2. Process CRM leads (inputted / received by sales)
+    // 2. Process CRM leads (inputted / received by sales) using consistent WIB (Asia/Jakarta) entry date
     (filteredLeads || []).forEach(l => {
-      const leadDate = l.createdAt ? l.createdAt.split("T")[0] : "";
+      const leadDate = l.createdAt ? toWibDateString(l.createdAt) : "";
       if (!leadDate) return;
       if (reconcileStartDate && leadDate < reconcileStartDate) return;
       if (reconcileEndDate && leadDate > reconcileEndDate) return;
@@ -3412,9 +3419,24 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                 </div>
               </div>
 
-              {/* PILL 0: REKONSILIASI REAL-TIME IKLAN META VS LEADS SALES WA */}
+              {/* PILL 0: PERFORMA META ADS PER KODE IKLAN + REKONSILIASI REAL-TIME IKLAN META VS LEADS SALES WA */}
               {adSubTab === "rekonsiliasi" && (
                 <div className="space-y-6 animate-fade-in">
+                  {/* BAGIAN BARU: PERFORMA META ADS BERDASARKAN KODE IKLAN (DINAMIS) */}
+                  <MetaAdsCodePerformanceSection
+                    leads={filteredLeads}
+                    canRunBackfill={["Admin", "Owner", "Manager", "Super Admin"].includes(currentUser?.role || "")}
+                    onExportCsv={handleExportToCSV}
+                    onOpenDrillDown={({ title, subtitle, leadsList }) =>
+                      setDrillDownModal({
+                        isOpen: true,
+                        title,
+                        subtitle,
+                        metricType: "leads",
+                        leadsList,
+                      })
+                    }
+                  />
                   
                   {/* Control Bar: Periode, Filter Sumber, Search & Export */}
                   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs space-y-4">
@@ -3600,85 +3622,97 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Baris Quick Preset Buttons untuk Rentang Tanggal */}
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-850">
-                        <span className="text-[10px] font-bold text-slate-400 mr-1">Preset Rentang:</span>
-                        
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReconcileStartDate("2026-10-01");
-                            setReconcileEndDate("2026-10-14");
-                          }}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
-                            reconcileStartDate === "2026-10-01" && reconcileEndDate === "2026-10-14"
-                              ? "bg-indigo-600 text-white shadow-xs"
-                              : "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 border border-indigo-200/60 dark:border-indigo-800/40"
-                          }`}
-                        >
-                          <span>🎯 1 - 14 Okt 2026</span>
-                          {reconcileStartDate === "2026-10-01" && reconcileEndDate === "2026-10-14" && <span className="text-[9px]">✓</span>}
-                        </button>
+                      {/* Baris Quick Preset Buttons untuk Rentang Tanggal (Dinamis WIB — Asia/Jakarta) */}
+                      {(() => {
+                        const todayWib = getWibDateString();
+                        const range7d = getWibRollingDateRange(7);
+                        const range14d = getWibRollingDateRange(14);
+                        const monthRange = getWibCurrentMonthRange();
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReconcileStartDate("2026-10-14");
-                            setReconcileEndDate("2026-10-14");
-                          }}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                            reconcileStartDate === "2026-10-14" && reconcileEndDate === "2026-10-14"
-                              ? "bg-indigo-600 text-white shadow-xs"
-                              : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                          }`}
-                        >
-                          Hari Ini (14 Okt)
-                        </button>
+                        const isTodayActive = reconcileStartDate === todayWib && reconcileEndDate === todayWib;
+                        const is7dActive = reconcileStartDate === range7d.startDate && reconcileEndDate === range7d.endDate;
+                        const is14dActive = reconcileStartDate === range14d.startDate && reconcileEndDate === range14d.endDate;
+                        const isMonthActive = reconcileStartDate === monthRange.startDate && reconcileEndDate === monthRange.endDate;
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReconcileStartDate("2026-10-08");
-                            setReconcileEndDate("2026-10-14");
-                          }}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                            reconcileStartDate === "2026-10-08" && reconcileEndDate === "2026-10-14"
-                              ? "bg-indigo-600 text-white shadow-xs"
-                              : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                          }`}
-                        >
-                          7 Hari Terakhir
-                        </button>
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-850">
+                            <span className="text-[10px] font-bold text-slate-400 mr-1">Preset Rentang (WIB):</span>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReconcileStartDate("2026-10-01");
-                            setReconcileEndDate("2026-10-31");
-                          }}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                            reconcileStartDate === "2026-10-01" && reconcileEndDate === "2026-10-31"
-                              ? "bg-indigo-600 text-white shadow-xs"
-                              : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                          }`}
-                        >
-                          Bulan Oktober 2026
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReconcileStartDate(todayWib);
+                                setReconcileEndDate(todayWib);
+                              }}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                                isTodayActive
+                                  ? "bg-indigo-600 text-white shadow-xs"
+                                  : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                              }`}
+                            >
+                              Hari Ini
+                            </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReconcileStartDate("");
-                            setReconcileEndDate("");
-                          }}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
-                            !reconcileStartDate && !reconcileEndDate
-                              ? "bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 shadow-xs"
-                              : "bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
-                          }`}
-                        >
-                          Semua Tanggal
-                        </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReconcileStartDate(range7d.startDate);
+                                setReconcileEndDate(range7d.endDate);
+                              }}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                                is7dActive
+                                  ? "bg-indigo-600 text-white shadow-xs"
+                                  : "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 border border-indigo-200/60 dark:border-indigo-800/40"
+                              }`}
+                            >
+                              <span>7 Hari Terakhir</span>
+                              {is7dActive && <span className="text-[9px]">✓</span>}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReconcileStartDate(range14d.startDate);
+                                setReconcileEndDate(range14d.endDate);
+                              }}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                                is14dActive
+                                  ? "bg-indigo-600 text-white shadow-xs"
+                                  : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                              }`}
+                            >
+                              14 Hari Terakhir
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReconcileStartDate(monthRange.startDate);
+                                setReconcileEndDate(monthRange.endDate);
+                              }}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                                isMonthActive
+                                  ? "bg-indigo-600 text-white shadow-xs"
+                                  : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                              }`}
+                            >
+                              Bulan Ini ({monthRange.monthLabel})
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReconcileStartDate("");
+                                setReconcileEndDate("");
+                              }}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-all cursor-pointer ${
+                                !reconcileStartDate && !reconcileEndDate
+                                  ? "bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 shadow-xs"
+                                  : "bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                              }`}
+                            >
+                              Semua Tanggal
+                            </button>
 
                         {/* Status rentang aktif */}
                         <div className="ml-auto text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 font-medium">
@@ -3695,6 +3729,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                           <span>{reconciliationData.length} baris data</span>
                         </div>
                       </div>
+                        );
+                      })()}
                     </div>
                   </div>
 

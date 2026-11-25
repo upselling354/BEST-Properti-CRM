@@ -24,7 +24,12 @@
         "updatedAt": { "type": "string", "format": "date-time" },
         "lastFollowUpDate": { "type": "string", "format": "date-time" },
         "nextFollowUpDate": { "type": "string", "format": "date-time" },
-        "followUpHistory": { "type": "array" }
+        "followUpHistory": { "type": "array" },
+        "metaAdCode": { "type": "string" },
+        "latestMetaAdCode": { "type": "string" },
+        "metaAdHistory": { "type": "array" },
+        "metaAdFirstSeenAt": { "type": "string", "format": "date-time" },
+        "metaAdLastSeenAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "nama", "nomorWa", "namaProyek", "status", "assignedSalesId"]
     },

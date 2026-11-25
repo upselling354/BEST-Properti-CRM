@@ -10,6 +10,7 @@ import { WhatsAppProvider } from "./src/lib/whatsappProvider";
 import { LeadService } from "./src/server/leadService";
 import { normalizePhone, isLikelyRealPhoneNumber } from "./src/server/phoneUtils";
 import { WaAutomationService } from "./src/server/waAutomationService";
+import { runMetaAdBackfill } from "./src/server/metaAdBackfillService";
 import {
   testGeminiConnection,
   executeGeminiRequest,
@@ -95,6 +96,14 @@ console.error = (...args: any[]) => {
 };
 
 const app = express();
+app.disable("x-powered-by");
+
+// Lightweight security headers (iframe-compatible for preview & embedding)
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  next();
+});
 
 // Middleware to normalize URL if rewritten by Vercel Serverless Functions
 app.use((req, res, next) => {
@@ -199,8 +208,8 @@ app.use(WEBHOOK_PATHS, (req, res, next) => {
   return express.raw({ type: "*/*" })(req, res, next);
 });
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "2mb" }));
+app.use(express.urlencoded({ extended: true, limit: "2mb" }));
 
 // Global CORS Middleware to support preflight OPTIONS and cross-origin requests cleanly
 app.use((req, res, next) => {
@@ -633,7 +642,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       });
     }
 
-    const { providerMessageId, phone, customerName, text, timestamp, deviceId, provider, source, campaign, adset, ad } = normalized;
+    const { providerMessageId, phone, customerName, text, timestamp, deviceId, provider, source, campaign, adset, ad, metaAdCode } = normalized;
 
     if (lastWebhookDebugLog) {
       lastWebhookDebugLog.sender = phone;
@@ -678,6 +687,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
       campaign,
       adset,
       ad,
+      metaAdCode,
       isSimulation: isSimulated,
       reInquirySessionHours: automationCfgForWebhook?.reInquirySessionHours || 24,
       onNewLeadAssigned: async ({ lead, salesMember, notifySalesViaWhatsApp }) => {
@@ -1253,6 +1263,61 @@ app.post("/api/automation/test-auto-reply", async (req, res) => {
       success: false,
       error: err?.message || "Gagal menjalankan tes Auto-Reply Lead Baru."
     });
+  }
+});
+
+// In-flight mutex to prevent duplicate concurrent backfill scans/writes
+let metaAdsBackfillInFlight = false;
+
+// POST manual test / preview for Meta Ads Performance WA Report (7 Hari Terakhir)
+app.post("/api/automation/test-meta-ads-report", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  try {
+    const { targetPhone, previewOnly } = req.body || {};
+    const sanitizedTargetPhone =
+      typeof targetPhone === "string" && targetPhone.trim()
+        ? targetPhone.trim().slice(0, 64)
+        : undefined;
+    const result = await WaAutomationService.runMetaAdsReport(
+      db,
+      (opts) => sendMessageWithTokenRetry(opts),
+      {
+        isManualTest: true,
+        previewOnly: Boolean(previewOnly),
+        targetPhone: sanitizedTargetPhone,
+      }
+    );
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal menjalankan tes Laporan Meta Ads WA."
+    });
+  }
+});
+
+// POST optional historical Meta Ads attribution backfill (DRY RUN by default; requires explicit dryRun:false + confirmExecute:true to mutate)
+app.post("/api/admin/meta-ads/backfill", async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  if (metaAdsBackfillInFlight) {
+    return res.status(409).json({
+      success: false,
+      error: "Proses backfill Meta Ads sedang berjalan. Mohon tunggu hingga selesai."
+    });
+  }
+  metaAdsBackfillInFlight = true;
+  try {
+    const body = req.body || {};
+    const wantsExecute = body.dryRun === false && body.confirmExecute === true;
+    const result = await runMetaAdBackfill(db, { dryRun: !wantsExecute });
+    return res.json({ success: true, ...result });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || "Gagal menjalankan backfill atribut Meta Ads."
+    });
+  } finally {
+    metaAdsBackfillInFlight = false;
   }
 });
 

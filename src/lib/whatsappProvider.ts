@@ -1,4 +1,5 @@
 import { normalizePhone, isLikelyRealPhoneNumber } from "../server/phoneUtils";
+import { extractMetaAdCode } from "../utils/metaAdAttribution";
 
 export interface WhatsAppSendMessageOptions {
   phone: string;
@@ -18,6 +19,7 @@ export interface NormalizedWebhookMessage {
   campaign?: string;
   adset?: string;
   ad?: string;
+  metaAdCode?: string | null;
 }
 
 export interface DeviceInfoResult {
@@ -159,6 +161,7 @@ export class FonnteWhatsAppProvider {
     const campaign = payload.campaign || payload.utm_campaign || payload.campaign_name;
     const adset = payload.adset || payload.ad_set || payload.utm_medium || payload.adset_name;
     const ad = payload.ad || payload.ad_name || payload.utm_content;
+    const metaAdCode = extractMetaAdCode(text);
 
     return {
       providerMessageId,
@@ -171,7 +174,8 @@ export class FonnteWhatsAppProvider {
       source,
       campaign,
       adset,
-      ad
+      ad,
+      metaAdCode
     };
   }
 
@@ -346,6 +350,8 @@ export class MetaWhatsAppProvider {
         const providerMessageId = msg.id || `meta-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
         const timestamp = msg.timestamp ? new Date(parseInt(msg.timestamp) * 1000).toISOString() : new Date().toISOString();
 
+        const metaAdCode = extractMetaAdCode(text);
+
         return {
           providerMessageId,
           phone,
@@ -353,7 +359,8 @@ export class MetaWhatsAppProvider {
           text,
           timestamp,
           deviceId: "device-1",
-          provider: "meta"
+          provider: "meta",
+          metaAdCode
         };
       }
     } catch (e) {

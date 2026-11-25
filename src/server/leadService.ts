@@ -12,6 +12,11 @@ import {
 } from "firebase/firestore";
 import { normalizePhone, getPhoneLookupVariations } from "./phoneUtils";
 import { Lead, TeamMember, FollowUpHistory } from "../types";
+import {
+  extractMetaAdCode,
+  mergeMetaAdAttribution,
+  isGenericUpgradeableLeadSource
+} from "../utils/metaAdAttribution";
 
 // Legacy dummy/deleted IDs excluded globally to stay 100% synced with frontend CRMContext
 export const LEGACY_EXCLUDED_MEMBER_IDS = new Set([
@@ -82,6 +87,7 @@ export interface ProcessInboundLeadOptions {
   campaign?: string;
   adset?: string;
   ad?: string;
+  metaAdCode?: string | null;
   isSimulation?: boolean;
   reInquirySessionHours?: number;
   onNewLeadAssigned?: (payload: {
@@ -112,6 +118,7 @@ export interface ProcessInboundLeadResult {
   inboundCount?: number;
   lastInboundAt?: string;
   detectedSource?: string;
+  metaAdCode?: string | null;
   error?: string;
 }
 
@@ -317,6 +324,11 @@ export class LeadService {
     const provider = options.provider || "fonnte";
     const providerMessageId = options.providerMessageId || `${provider}-${Date.now()}`;
     const deviceId = options.deviceId || "device-1";
+    const detectedMetaAdCode =
+      extractMetaAdCode(text) ||
+      (options.metaAdCode && typeof options.metaAdCode === "string" && options.metaAdCode.trim()
+        ? options.metaAdCode.trim().toUpperCase()
+        : null);
 
     // 1. Check duplicate message in chat_messages collection (Idempotency)
     try {
@@ -413,13 +425,17 @@ export class LeadService {
         finalCustomerName = (!isFallbackLabel(currentName) ? currentName : "") || (isProvidedNameValid ? rawProvidedName : "") || `Prospek WA (+${canonicalPhone})`;
       }
 
+      const isSimulatedLead = !!options.isSimulation || options.deviceId === "test-simulasi-ui";
+      const activeMetaCode = !isSimulatedLead ? detectedMetaAdCode : null;
+
       // Determine Lead Source & Meta Ads Attribution
       let detectedSource = "WhatsApp / Fonnte";
       const explicitSource = (options.source || "").toLowerCase();
       const explicitCampaign = options.campaign || "";
       const lowerText = text.toLowerCase();
 
-      const isMetaAd = 
+      const isMetaAd = !isSimulatedLead && (
+        Boolean(activeMetaCode) ||
         explicitSource.includes("meta") ||
         explicitSource.includes("facebook") ||
         explicitSource.includes("instagram") ||
@@ -432,7 +448,8 @@ export class LeadService {
         lowerText.includes("meta ads") ||
         lowerText.includes("fb.me") ||
         lowerText.includes("fbclid") ||
-        lowerText.includes("sponsor");
+        lowerText.includes("sponsor")
+      );
 
       if (isMetaAd) {
         if (explicitSource.includes("instagram") || lowerText.includes("instagram") || lowerText.includes("ig ads") || lowerText.includes("ig promo")) {
@@ -443,8 +460,6 @@ export class LeadService {
       } else if (options.source && options.source.trim()) {
         detectedSource = options.source.trim();
       }
-
-      const isSimulatedLead = !!options.isSimulation || options.deviceId === "test-simulasi-ui";
       const sessionWindowHours = Math.max(1, Math.min(720, Number(options.reInquirySessionHours) || 24));
       const sessionWindowMs = sessionWindowHours * 3_600_000;
       const nowMs = Date.parse(nowIso) || Date.now();
@@ -486,8 +501,28 @@ export class LeadService {
         followUpHistory: existingHistory
       };
 
-      if (isMetaAd && (!matchedLeadData.sumberLeads || matchedLeadData.sumberLeads === "WhatsApp / Fonnte" || matchedLeadData.sumberLeads === "Canvasing")) {
+      // Only upgrade generic/placeholder source; preserve already-specific valid sources
+      if (isMetaAd && isGenericUpgradeableLeadSource(matchedLeadData.sumberLeads)) {
         updatePayload.sumberLeads = detectedSource;
+      }
+
+      // Dynamic Meta Ads attribution update: preserve first-touch metaAdCode, update last-touch & deduplicated history
+      if (activeMetaCode) {
+        const mergedMeta = mergeMetaAdAttribution(matchedLeadData, [
+          {
+            code: activeMetaCode,
+            detectedAt: nowIso,
+            providerMessageId,
+            messageText: text
+          }
+        ]);
+        if (mergedMeta.fields) {
+          updatePayload.metaAdCode = mergedMeta.fields.metaAdCode;
+          updatePayload.latestMetaAdCode = mergedMeta.fields.latestMetaAdCode;
+          updatePayload.metaAdHistory = mergedMeta.fields.metaAdHistory;
+          updatePayload.metaAdFirstSeenAt = mergedMeta.fields.metaAdFirstSeenAt;
+          updatePayload.metaAdLastSeenAt = mergedMeta.fields.metaAdLastSeenAt;
+        }
       }
 
       if (finalCustomerName && finalCustomerName !== currentName) {
@@ -542,12 +577,14 @@ export class LeadService {
       }
 
       const isSimulatedLead = !!options.isSimulation || options.deviceId === "test-simulasi-ui";
+      const activeMetaCode = !isSimulatedLead ? detectedMetaAdCode : null;
       let detectedSource = isSimulatedLead ? "Simulasi Webhook (Uji Diagnostik)" : "WhatsApp / Fonnte";
       const explicitSource = (options.source || "").toLowerCase();
       const explicitCampaign = options.campaign || "";
       const lowerText = text.toLowerCase();
 
       const isMetaAd = !isSimulatedLead && (
+        Boolean(activeMetaCode) ||
         explicitSource.includes("meta") ||
         explicitSource.includes("facebook") ||
         explicitSource.includes("instagram") ||
@@ -639,6 +676,17 @@ export class LeadService {
       resolvedInboundCount = 1;
       resolvedDetectedSource = detectedSource;
 
+      const initialMetaAttr = activeMetaCode
+        ? mergeMetaAdAttribution(null, [
+            {
+              code: activeMetaCode,
+              detectedAt: nowIso,
+              providerMessageId,
+              messageText: text
+            }
+          ])
+        : null;
+
       const newLead: Lead = {
         id: activeLeadId,
         nama: finalCustomerName,
@@ -665,6 +713,7 @@ export class LeadService {
         inboundCount: 1,
         lastInboundSource: detectedSource,
         isSimulation: isSimulatedLead,
+        ...(initialMetaAttr?.fields ? initialMetaAttr.fields : {}),
         followUpHistory: [
           {
             id: `hist-wa-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -679,7 +728,7 @@ export class LeadService {
       };
 
       await setDoc(doc(db, "leads", activeLeadId), newLead);
-      console.log(`[LeadService] Successfully created new lead ${activeLeadId} ('${finalCustomerName}') [Source: ${detectedSource}] assigned to ${assignedSalesName}`);
+      console.log(`[LeadService] Successfully created new lead ${activeLeadId} ('${finalCustomerName}') [Source: ${detectedSource}${activeMetaCode ? `, MetaCode: ${activeMetaCode}` : ""}] assigned to ${assignedSalesName}`);
 
       // Optional Sales Notification Callback (non-blocking / safe)
       if (!isSimulatedLead && options.onNewLeadAssigned) {
@@ -784,7 +833,8 @@ export class LeadService {
       isReInquirySession,
       inboundCount: resolvedInboundCount,
       lastInboundAt: nowIso,
-      detectedSource: resolvedDetectedSource
+      detectedSource: resolvedDetectedSource,
+      metaAdCode: detectedMetaAdCode
     };
   }
 

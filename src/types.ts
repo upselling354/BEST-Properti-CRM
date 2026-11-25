@@ -55,6 +55,13 @@ export interface FollowUpHistory {
   performedBy: string;
 }
 
+export interface MetaAdHistoryEntry {
+  code: string;
+  detectedAt: string;
+  providerMessageId: string;
+  messageText?: string;
+}
+
 export interface Lead {
   id: string;
   nama: string;
@@ -85,6 +92,11 @@ export interface Lead {
   lastInboundAt?: string;
   inboundCount?: number;
   lastInboundSource?: string;
+  metaAdCode?: string;
+  latestMetaAdCode?: string;
+  metaAdHistory?: MetaAdHistoryEntry[];
+  metaAdFirstSeenAt?: string;
+  metaAdLastSeenAt?: string;
 }
 
 export interface DailyActivity {
