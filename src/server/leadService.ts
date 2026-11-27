@@ -15,7 +15,8 @@ import { Lead, TeamMember, FollowUpHistory } from "../types";
 import {
   extractMetaAdCode,
   mergeMetaAdAttribution,
-  isGenericUpgradeableLeadSource
+  isGenericUpgradeableLeadSource,
+  isMetaCtwaDefaultGreeting
 } from "../utils/metaAdAttribution";
 
 // Legacy dummy/deleted IDs excluded globally to stay 100% synced with frontend CRMContext
@@ -436,6 +437,7 @@ export class LeadService {
 
       const isMetaAd = !isSimulatedLead && (
         Boolean(activeMetaCode) ||
+        isMetaCtwaDefaultGreeting(text) ||
         explicitSource.includes("meta") ||
         explicitSource.includes("facebook") ||
         explicitSource.includes("instagram") ||
@@ -585,6 +587,7 @@ export class LeadService {
 
       const isMetaAd = !isSimulatedLead && (
         Boolean(activeMetaCode) ||
+        isMetaCtwaDefaultGreeting(text) ||
         explicitSource.includes("meta") ||
         explicitSource.includes("facebook") ||
         explicitSource.includes("instagram") ||

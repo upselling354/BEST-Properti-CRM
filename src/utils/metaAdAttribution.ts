@@ -65,6 +65,67 @@ export function sanitizeCsvCell(value: string | number | null | undefined): stri
 }
 
 /**
+ * Detect official Meta Click-to-WhatsApp (CTWA) default greeting templates when an ad
+ * does not include a custom [META:KODE] tag. Kept strictly matched to official Meta CTWA
+ * default phrasing so normal organic chats are never misclassified.
+ */
+export function isMetaCtwaDefaultGreeting(text: string | null | undefined): boolean {
+  if (!text || typeof text !== "string") return false;
+  const normalized = text.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!normalized) return false;
+  return (
+    normalized.includes("bisakah saya mendapatkan info selengkapnya tentang ini") ||
+    normalized.includes("bisakah saya mendapatkan informasi selengkapnya tentang ini") ||
+    normalized.includes("can i get more info on this") ||
+    normalized.includes("could i get more info on this")
+  );
+}
+
+/**
+ * Extract unique WIB dates (YYYY-MM-DD) strictly AFTER a lead's initial entry date (createdAt WIB)
+ * where the lead re-entered via a verified Meta Ads touch (e.g. metaAdHistory, metaAdLastSeenAt,
+ * or lastInboundAt with a Meta Ads lastInboundSource).
+ */
+export function getLeadMetaRepeatDatesWib(lead: Lead): string[] {
+  if (!lead) return [];
+  const createdWib = toWibDateString(lead.createdAt);
+  const dates = new Set<string>();
+
+  const addIfRepeat = (rawTs: unknown) => {
+    const dWib = toWibDateString(rawTs);
+    if (dWib && (!createdWib || dWib > createdWib)) {
+      dates.add(dWib);
+    }
+  };
+
+  if (Array.isArray(lead.metaAdHistory)) {
+    for (const entry of lead.metaAdHistory) {
+      if (entry?.code && entry?.detectedAt) {
+        addIfRepeat(entry.detectedAt);
+      }
+    }
+  }
+
+  if (lead.metaAdLastSeenAt && (lead.latestMetaAdCode || lead.metaAdCode)) {
+    addIfRepeat(lead.metaAdLastSeenAt);
+  }
+
+  if (lead.lastInboundAt) {
+    const lastSrc = (lead.lastInboundSource || "").toLowerCase();
+    const isLastSrcMeta =
+      lastSrc.includes("meta") ||
+      lastSrc.includes("facebook") ||
+      lastSrc.includes("instagram") ||
+      lastSrc.includes("ads");
+    if (isLastSrcMeta) {
+      addIfRepeat(lead.lastInboundAt);
+    }
+  }
+
+  return Array.from(dates).sort();
+}
+
+/**
  * Sanitize optional message text stored in metaAdHistory (short snippet only).
  */
 export function sanitizeMetaAdMessageSnippet(text: string | null | undefined, maxLength = 180): string | undefined {

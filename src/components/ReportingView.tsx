@@ -60,7 +60,9 @@ import {
   getWibRollingDateRange,
   getWibCurrentMonthRange,
   toWibDateString,
+  getLeadMetaRepeatDatesWib,
 } from "../utils/metaAdAttribution";
+import { normalizePhone } from "../server/phoneUtils";
 
 // Extracted color palette for premium design aesthetics
 const COLORS = ["#1E3A8A", "#22C55E", "#EAB308", "#F97316", "#EC4899", "#8B5CF6", "#3B82F6", "#14B8A6"];
@@ -1646,8 +1648,34 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       metaClicks: number;
       metaImpressions: number;
       salesLeads: Lead[];
+      newLeadsCount: number;
+      repeatMetaCount: number;
+      untaggedWaCount: number;
       actualSurveys?: Lead[];
+      _seenPhoneKeys: Set<string>;
+      _seenUntaggedPhoneKeys: Set<string>;
     }> = {};
+
+    const createEmptyPeriodSlot = (key: string, label: string) => ({
+      periodKey: key,
+      displayLabel: label,
+      metaSpend: 0,
+      metaLeads: 0,
+      metaClicks: 0,
+      metaImpressions: 0,
+      salesLeads: [] as Lead[],
+      newLeadsCount: 0,
+      repeatMetaCount: 0,
+      untaggedWaCount: 0,
+      actualSurveys: [] as Lead[],
+      _seenPhoneKeys: new Set<string>(),
+      _seenUntaggedPhoneKeys: new Set<string>(),
+    });
+
+    const getCanonicalLeadKey = (l: Lead) => {
+      const canonical = normalizePhone(l.nomorWa || l.noWhatsapp || "");
+      return canonical || `id:${l.id}`;
+    };
 
     const formatPeriodKey = (dateStr: string) => {
       if (!dateStr) return "Unknown";
@@ -1703,16 +1731,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               const m = String(cur.getMonth() + 1).padStart(2, "0");
               const d = String(cur.getDate()).padStart(2, "0");
               const dKey = `${y}-${m}-${d}`;
-              periodMap[dKey] = {
-                periodKey: dKey,
-                displayLabel: getDisplayLabel(dKey),
-                metaSpend: 0,
-                metaLeads: 0,
-                metaClicks: 0,
-                metaImpressions: 0,
-                salesLeads: [],
-                actualSurveys: []
-              };
+              periodMap[dKey] = createEmptyPeriodSlot(dKey, getDisplayLabel(dKey));
               cur.setDate(cur.getDate() + 1);
             }
           }
@@ -1729,16 +1748,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       if (reconcileEndDate && m.date > reconcileEndDate) return;
       const key = formatPeriodKey(m.date);
       if (!periodMap[key]) {
-        periodMap[key] = {
-          periodKey: key,
-          displayLabel: getDisplayLabel(key),
-          metaSpend: 0,
-          metaLeads: 0,
-          metaClicks: 0,
-          metaImpressions: 0,
-          salesLeads: [],
-          actualSurveys: []
-        };
+        periodMap[key] = createEmptyPeriodSlot(key, getDisplayLabel(key));
       }
       periodMap[key].metaSpend += (m.spend || 0);
       periodMap[key].metaLeads += (m.leads || 0);
@@ -1746,34 +1756,73 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       periodMap[key].metaImpressions += (m.impressions || 0);
     });
 
-    // 2. Process CRM leads (inputted / received by sales) using consistent WIB (Asia/Jakarta) entry date
-    (filteredLeads || []).forEach(l => {
+    // 2. Process NEW CRM leads using consistent WIB (Asia/Jakarta) entry date + canonical WA deduplication
+    const sortedFilteredLeads = [...(filteredLeads || [])].sort((a, b) =>
+      (a.createdAt || "").localeCompare(b.createdAt || "")
+    );
+
+    sortedFilteredLeads.forEach(l => {
       const leadDate = l.createdAt ? toWibDateString(l.createdAt) : "";
       if (!leadDate) return;
       if (reconcileStartDate && leadDate < reconcileStartDate) return;
       if (reconcileEndDate && leadDate > reconcileEndDate) return;
-      if (reconcileOnlyMeta && !isMetaAdsSource(l.sumberLeads)) {
+
+      const key = formatPeriodKey(leadDate);
+      const isMetaLead = isMetaAdsSource(l.sumberLeads) || Boolean(l.metaAdCode);
+      const phoneKey = getCanonicalLeadKey(l);
+
+      if (reconcileOnlyMeta && !isMetaLead) {
+        // Track untagged WhatsApp/Fonnte leads as a transparent helper count (never inflates Meta total)
+        const srcLower = (l.sumberLeads || "").toLowerCase();
+        if (srcLower.includes("whatsapp") || srcLower.includes("fonnte")) {
+          if (!periodMap[key]) {
+            periodMap[key] = createEmptyPeriodSlot(key, getDisplayLabel(key));
+          }
+          if (!periodMap[key]._seenUntaggedPhoneKeys.has(phoneKey)) {
+            periodMap[key]._seenUntaggedPhoneKeys.add(phoneKey);
+            periodMap[key].untaggedWaCount += 1;
+          }
+        }
         return;
       }
-      const key = formatPeriodKey(leadDate);
+
       if (!periodMap[key]) {
-        periodMap[key] = {
-          periodKey: key,
-          displayLabel: getDisplayLabel(key),
-          metaSpend: 0,
-          metaLeads: 0,
-          metaClicks: 0,
-          metaImpressions: 0,
-          salesLeads: [],
-          actualSurveys: []
-        };
+        periodMap[key] = createEmptyPeriodSlot(key, getDisplayLabel(key));
       }
+      if (periodMap[key]._seenPhoneKeys.has(phoneKey)) {
+        return; // Canonical 1 WA = 1 unique lead per period (prevents manual+Fonnte duplicate count)
+      }
+      periodMap[key]._seenPhoneKeys.add(phoneKey);
       periodMap[key].salesLeads.push(l);
+      periodMap[key].newLeadsCount += 1;
+    });
+
+    // 2a. Process verified Meta Ads REPEAT inquiries (existing leads clicking Meta Ads again on a later WIB date)
+    sortedFilteredLeads.forEach(l => {
+      const repeatDates = getLeadMetaRepeatDatesWib(l);
+      if (repeatDates.length === 0) return;
+      const phoneKey = getCanonicalLeadKey(l);
+
+      for (const repDate of repeatDates) {
+        if (reconcileStartDate && repDate < reconcileStartDate) continue;
+        if (reconcileEndDate && repDate > reconcileEndDate) continue;
+
+        const key = formatPeriodKey(repDate);
+        if (!periodMap[key]) {
+          periodMap[key] = createEmptyPeriodSlot(key, getDisplayLabel(key));
+        }
+        if (periodMap[key]._seenPhoneKeys.has(phoneKey)) {
+          continue; // Already counted in this period
+        }
+        periodMap[key]._seenPhoneKeys.add(phoneKey);
+        periodMap[key].salesLeads.push(l);
+        periodMap[key].repeatMetaCount += 1;
+      }
     });
 
     // 2b. Process actual survey visits on the date they physically occurred (including cross-period follow-up leads)
     (filteredLeads || []).forEach(l => {
-      if (reconcileOnlyMeta && !isMetaAdsSource(l.sumberLeads)) {
+      if (reconcileOnlyMeta && !isMetaAdsSource(l.sumberLeads) && !l.metaAdCode) {
         return;
       }
       const sDate = getSurveyDate(l);
@@ -1793,7 +1842,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     });
 
     // 3. Transform to rows and calculate metrics
-    const rows = Object.values(periodMap).map(row => {
+    const rows = Object.values(periodMap).map(({ _seenPhoneKeys, _seenUntaggedPhoneKeys, ...row }) => {
       const salesCount = row.salesLeads.length;
       const selisih = salesCount - row.metaLeads; // negative means drop-off from Meta to WA
       const dropOff = row.metaLeads > salesCount ? (row.metaLeads - salesCount) : 0;
@@ -3905,7 +3954,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             </tr>
                           ) : (
                             reconciliationData.map((row) => {
-                              const isToday = row.periodKey === new Date().toISOString().split("T")[0];
+                              const isToday = row.periodKey === getWibDateString();
                               return (
                                 <tr 
                                   key={row.periodKey} 
@@ -3948,9 +3997,22 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                                     <div className="font-mono font-black text-emerald-600 dark:text-emerald-400 text-sm">
                                       {row.salesCount} <span className="text-[10px] font-normal text-slate-500">leads</span>
                                     </div>
+                                    {row.repeatMetaCount > 0 && (
+                                      <div className="text-[9px] font-semibold text-amber-700 dark:text-amber-400 mt-0.5">
+                                        {row.newLeadsCount} baru • +{row.repeatMetaCount} repeat Meta
+                                      </div>
+                                    )}
                                     <div className="text-[9px] text-slate-400 font-mono mt-0.5">
                                       {row.realCpl > 0 ? `Real CPL: Rp ${row.realCpl.toLocaleString("id-ID")}` : "Real CPL: -"}
                                     </div>
+                                    {reconcileOnlyMeta && row.untaggedWaCount > 0 && (
+                                      <div
+                                        className="text-[8.5px] text-slate-400 dark:text-slate-500 mt-0.5"
+                                        title="Jumlah lead WhatsApp/Fonnte tanpa tag [META:KODE] pada periode ini (tidak ikut hitungan Meta Ads)"
+                                      >
+                                        +{row.untaggedWaCount} WA tanpa tag
+                                      </div>
+                                    )}
                                   </td>
 
                                   {/* Selisih */}

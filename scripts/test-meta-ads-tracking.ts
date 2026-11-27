@@ -11,6 +11,8 @@ import {
   computeMetaAdCodePerformance,
   formatMetaAdsWaReport,
   sanitizeCsvCell,
+  isMetaCtwaDefaultGreeting,
+  getLeadMetaRepeatDatesWib,
   MAX_META_AD_CODE_LENGTH,
   MAX_META_AD_HISTORY_ENTRIES,
 } from "../src/utils/metaAdAttribution";
@@ -458,6 +460,40 @@ runTest(15, "Proteksi volumetrik (max code 64 char, history cap 50 tetap jaga fi
   assert.equal(sanitizeCsvCell("+628123"), "'+628123");
   assert.equal(sanitizeCsvCell("UNJE"), "UNJE");
   return `history capped=${merged.fields?.metaAdHistory.length}, first-touch preserved, CSV sanitized`;
+});
+
+// ============================================================
+// 16. Deteksi template CTWA Meta Ads & repeat Meta dates (WIB)
+// ============================================================
+runTest(16, "Deteksi template CTWA Meta default & repeat Meta dates (WIB)", () => {
+  assert.equal(isMetaCtwaDefaultGreeting("Halo! Bisakah saya mendapatkan info selengkapnya tentang ini?"), true);
+  assert.equal(isMetaCtwaDefaultGreeting("Hi! Can I get more info on this?"), true);
+  assert.equal(isMetaCtwaDefaultGreeting("Halo kak, boleh minta info pricelistnya?"), false);
+  assert.equal(isMetaCtwaDefaultGreeting("Perkenalkan saya Wildan dari PT.ISTRI jasa CCTV"), false);
+
+  const repeatLead = makeLead({
+    id: "rep-1",
+    createdAt: "2026-10-22T14:04:48.000Z", // 22 Okt WIB
+    metaAdCode: "BRSE",
+    latestMetaAdCode: "BRSE",
+    metaAdLastSeenAt: "2026-11-26T11:55:01.000Z", // 26 Nov 18:55 WIB
+    lastInboundAt: "2026-11-26T11:55:01.000Z",
+    lastInboundSource: "Meta Ads Facebook",
+  });
+  const repeatDates = getLeadMetaRepeatDatesWib(repeatLead);
+  assert.deepEqual(repeatDates, ["2026-11-26"]);
+
+  // Same-day lead must NOT count as repeat
+  const sameDayLead = makeLead({
+    id: "same-1",
+    createdAt: "2026-11-26T05:09:20.000Z",
+    metaAdCode: "UNJE",
+    metaAdLastSeenAt: "2026-11-26T06:00:00.000Z",
+    lastInboundAt: "2026-11-26T06:00:00.000Z",
+    lastInboundSource: "Meta Ads Facebook",
+  });
+  assert.deepEqual(getLeadMetaRepeatDatesWib(sameDayLead), []);
+  return "CTWA template detected accurately, repeat WIB dates=[2026-11-26]";
 });
 
 const failed = results.filter((r) => !r.passed);

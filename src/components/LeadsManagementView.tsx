@@ -39,6 +39,7 @@ import { callGeminiApi, extractErrorMessage } from "../lib/geminiClient";
 import { ImportLeadsModal } from "./ImportLeadsModal";
 import { PrintableSalesReportModal } from "./PrintableSalesReportModal";
 import { Lead, LeadStatus, TeamMember } from "../types";
+import { getWibDateString, toWibDateString } from "../utils/metaAdAttribution";
 
 const getLocalDateString = () => {
   const d = new Date();
@@ -331,7 +332,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         assignedSalesName,
         `Tahap ${lead.followUpStage}`,
         (lead.catatan || "-").replace(/"/g, '""'),
-        lead.createdAt ? lead.createdAt.split("T")[0] : "-"
+        lead.createdAt ? toWibDateString(lead.createdAt) : "-"
       ];
     });
 
@@ -341,7 +342,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `best_crm_database_leads_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute("download", `best_crm_database_leads_${getWibDateString()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -384,7 +385,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         assignedSalesName,
         `Tahap ${lead.followUpStage}`,
         lead.catatan || "-",
-        lead.createdAt ? lead.createdAt.split("T")[0] : "-"
+        lead.createdAt ? toWibDateString(lead.createdAt) : "-"
       ];
     });
 
@@ -394,7 +395,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     
     const link = document.createElement("a");
     link.href = url;
-    link.setAttribute("download", `best_crm_database_leads_${new Date().toISOString().split('T')[0]}.xls`);
+    link.setAttribute("download", `best_crm_database_leads_${getWibDateString()}.xls`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -420,7 +421,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       lead.status,
       lead.kategoriLeads,
       (lead.catatan || "-").replace(/"/g, '""'),
-      lead.createdAt ? lead.createdAt.split("T")[0] : "-"
+      lead.createdAt ? toWibDateString(lead.createdAt) : "-"
     ]);
     
     const csvContent = "data:text/csv;charset=utf-8,\ufeff" 
@@ -460,9 +461,11 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       // 3. Dropdowns filters
       const matchesStatus = statusFilter === "All" || lead.status === statusFilter;
       const matchesSource = sourceFilter === "All" || lead.sumberLeads === sourceFilter;
+      const createdWibStr = lead.createdAt ? toWibDateString(lead.createdAt) : "";
+      const lastInboundWibStr = lead.lastInboundAt ? toWibDateString(lead.lastInboundAt) : "";
       const isRepeatLead =
         (Number(lead.inboundCount) || 1) >= 2 ||
-        Boolean(lead.lastInboundAt && lead.createdAt && lead.lastInboundAt.split("T")[0] > lead.createdAt.split("T")[0]);
+        Boolean(lastInboundWibStr && createdWibStr && lastInboundWibStr > createdWibStr);
       const matchesCategory =
         categoryFilter === "All" ||
         (categoryFilter === "Repeat" ? isRepeatLead : lead.kategoriLeads === categoryFilter);
@@ -471,12 +474,10 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         ? true
         : (salesFilter === "All" || lead.assignedSalesId === salesFilter);
 
-      // 4. Date Range filter (matches original createdAt OR latest returning lastInboundAt — Cara A)
+      // 4. Date Range filter (WIB Asia/Jakarta — matches original createdAt OR latest returning lastInboundAt)
       const matchesDateRange = (() => {
         if (!startDate && !endDate) return true;
-        const createdDateStr = lead.createdAt ? lead.createdAt.split("T")[0] : "";
-        const lastInboundDateStr = lead.lastInboundAt ? lead.lastInboundAt.split("T")[0] : "";
-        if (!createdDateStr && !lastInboundDateStr) return true;
+        if (!createdWibStr && !lastInboundWibStr) return true;
 
         const inRange = (dStr: string) => {
           if (!dStr) return false;
@@ -484,7 +485,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
           if (endDate && dStr > endDate) return false;
           return true;
         };
-        return inRange(createdDateStr) || inRange(lastInboundDateStr);
+        return inRange(createdWibStr) || inRange(lastInboundWibStr);
       })();
 
       return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesPayment && matchesSales && matchesDateRange;
@@ -1189,8 +1190,8 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                       </td>
                       <td className="py-3 px-4 text-xs font-mono text-slate-500 dark:text-slate-400">
                         {(() => {
-                          const createdDay = lead.createdAt ? lead.createdAt.split("T")[0] : "-";
-                          const inboundDay = lead.lastInboundAt ? lead.lastInboundAt.split("T")[0] : "";
+                          const createdDay = lead.createdAt ? toWibDateString(lead.createdAt) || "-" : "-";
+                          const inboundDay = lead.lastInboundAt ? toWibDateString(lead.lastInboundAt) : "";
                           const hasNewerInbound = Boolean(inboundDay && createdDay !== "-" && inboundDay > createdDay);
                           return (
                             <div>
@@ -1200,7 +1201,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                               {hasNewerInbound && (
                                 <span
                                   className="block text-[9.5px] text-slate-400 dark:text-slate-500 font-sans mt-0.5"
-                                  title={`Tanggal pertama kali masuk database: ${createdDay}`}
+                                  title={`Tanggal pertama kali masuk database (WIB): ${createdDay}`}
                                 >
                                   Awal: {createdDay}
                                 </span>
@@ -1216,7 +1217,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                             {(Number(lead.inboundCount) || 1) >= 2 && (
                               <span
                                 className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300/80 dark:border-amber-700/60 text-[9.5px] font-bold tracking-tight"
-                                title={`Konsumen ini sudah masuk ke WA CS/Admin sebanyak ${lead.inboundCount}x${lead.lastInboundSource ? ` • Sumber terbaru: ${lead.lastInboundSource}` : ""}${lead.createdAt ? ` • Daftar awal: ${lead.createdAt.split("T")[0]}` : ""}`}
+                                title={`Konsumen ini sudah masuk ke WA CS/Admin sebanyak ${lead.inboundCount}x${lead.lastInboundSource ? ` • Sumber terbaru: ${lead.lastInboundSource}` : ""}${lead.createdAt ? ` • Daftar awal (WIB): ${toWibDateString(lead.createdAt)}` : ""}`}
                               >
                                 🔁 Masuk WA {lead.inboundCount}x
                               </span>
@@ -1468,14 +1469,19 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                           </span>
                           <span>•</span>
                           <span className="truncate">{lead.lastInboundSource || lead.sumberLeads}</span>
-                          {lead.lastInboundAt && lead.createdAt && lead.lastInboundAt.split("T")[0] > lead.createdAt.split("T")[0] && (
-                            <>
-                              <span>•</span>
-                              <span className="text-amber-700 dark:text-amber-400 font-mono">
-                                Masuk: {lead.lastInboundAt.split("T")[0]} (Awal: {lead.createdAt.split("T")[0]})
-                              </span>
-                            </>
-                          )}
+                          {(() => {
+                            const cardCreatedWib = lead.createdAt ? toWibDateString(lead.createdAt) : "";
+                            const cardInboundWib = lead.lastInboundAt ? toWibDateString(lead.lastInboundAt) : "";
+                            if (!cardInboundWib || !cardCreatedWib || cardInboundWib <= cardCreatedWib) return null;
+                            return (
+                              <>
+                                <span>•</span>
+                                <span className="text-amber-700 dark:text-amber-400 font-mono">
+                                  Masuk: {cardInboundWib} (Awal: {cardCreatedWib})
+                                </span>
+                              </>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
