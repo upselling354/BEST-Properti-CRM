@@ -69,9 +69,11 @@ export function getStatusGuidance(status?: string): string {
     case "TIMEOUT":
       return "Koneksi ke AI Provider mengalami timeout (batas waktu tercapai).";
     case "UPSTREAM_ERROR":
-      return "Layanan AI provider upstream sedang mengalami gangguan sementara.";
+      return "Layanan AI provider upstream sedang mengalami gangguan sementara. Silakan coba ulang beberapa detik lagi.";
+    case "GATEWAY_ROUTING_ERROR":
+      return "Endpoint /api backend tidak merespon sebagai JSON (mengembalikan halaman HTML). Pastikan aplikasi dibuka melalui server aktif (bukan hosting statis) atau muat ulang halaman (Refresh).";
     case "NETWORK_ERROR":
-      return "BEST AI Gateway tidak dapat menjangkau koneksi internet / server AI.";
+      return "BEST AI Gateway tidak dapat menjangkau server backend. Pastikan server aktif dan koneksi internet stabil.";
     case "SERVER_ERROR":
     case "ERROR":
       return "Terjadi kesalahan pada AI Gateway server.";
@@ -324,55 +326,93 @@ export async function callGeminiApi(
   systemInstruction?: string,
   _modelName?: string
 ): Promise<any> {
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        ...bodyPayload,
-        systemInstruction,
-      }),
-    });
+  const maxAttempts = 2;
 
-    const contentType = response.headers.get("content-type") || "";
-    let data: any = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          ...bodyPayload,
+          systemInstruction,
+        }),
+      });
 
-    if (contentType.includes("application/json")) {
-      data = await response.json().catch(() => null);
-    } else {
-      const rawText = await response.text().catch(() => "");
-      data = {
+      const contentType = response.headers.get("content-type") || "";
+      let data: any = null;
+
+      if (contentType.includes("application/json")) {
+        data = await response.json().catch(() => null);
+      } else {
+        const rawText = await response.text().catch(() => "");
+        const trimmed = rawText.trim().toLowerCase();
+        const isHtml = trimmed.startsWith("<!doctype html") || trimmed.startsWith("<html");
+
+        if (isHtml) {
+          data = {
+            success: false,
+            status: "GATEWAY_ROUTING_ERROR",
+            code: response.status,
+            error: `Endpoint ${endpoint} mengembalikan halaman HTML (HTTP ${response.status}), bukan respon API JSON.`,
+          };
+        } else {
+          data = {
+            success: false,
+            status: "NETWORK_ERROR",
+            code: response.status,
+            error: `Respon server non-JSON (HTTP ${response.status}): ${rawText.slice(0, 100)}`,
+          };
+        }
+      }
+
+      if (response.ok && data && data.success !== false) {
+        return data;
+      }
+
+      // Retry once on transient HTTP 502/503/504 gateway hiccup
+      if (attempt < maxAttempts && [502, 503, 504].includes(response.status)) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        continue;
+      }
+
+      const rawError = data?.error || data?.message || `Server HTTP ${response.status}: ${response.statusText}`;
+      const cleanErrorStr = extractErrorMessage(rawError);
+      const gatewayStatus =
+        data?.status ||
+        (response.status === 401 || response.status === 403
+          ? "AUTH_ERROR"
+          : response.status === 429
+          ? "RATE_LIMITED"
+          : "SERVER_ERROR");
+
+      return {
+        success: false,
+        status: gatewayStatus,
+        code: data?.code || response.status,
+        error: cleanErrorStr,
+        requestId: data?.requestId,
+      };
+    } catch (err: any) {
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        continue;
+      }
+      console.error(`Gemini Gateway API call to ${endpoint} failed:`, err);
+      return {
         success: false,
         status: "NETWORK_ERROR",
-        code: response.status,
-        error: `Respon server non-JSON (HTTP ${response.status}): ${rawText.slice(0, 100)}`,
+        error: "BEST AI Gateway tidak dapat dijangkau. Silakan periksa koneksi internet atau muat ulang halaman.",
       };
     }
-
-    if (response.ok && data && data.success !== false) {
-      return data;
-    }
-
-    const rawError = data?.error || data?.message || `Server HTTP ${response.status}: ${response.statusText}`;
-    const cleanErrorStr = extractErrorMessage(rawError);
-    const gatewayStatus = data?.status || (response.status === 401 || response.status === 403 ? "AUTH_ERROR" : response.status === 429 ? "RATE_LIMITED" : "SERVER_ERROR");
-
-    return {
-      success: false,
-      status: gatewayStatus,
-      code: data?.code || response.status,
-      error: cleanErrorStr,
-      requestId: data?.requestId,
-    };
-  } catch (err: any) {
-    console.error(`Gemini Gateway API call to ${endpoint} failed:`, err);
-    return {
-      success: false,
-      status: "NETWORK_ERROR",
-      error: "BEST AI Gateway tidak dapat dijangkau. Silakan periksa koneksi internet atau server.",
-    };
   }
+
+  return {
+    success: false,
+    status: "SERVER_ERROR",
+    error: "Gagal memproses permintaan ke BEST AI Gateway.",
+  };
 }

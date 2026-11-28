@@ -35,22 +35,33 @@ const isServerlessRuntime = Boolean(
   process.env.LAMBDA_TASK_ROOT
 );
 
-// Ensure Nginx allows public WhatsApp & Fonnte webhooks to bypass AI Studio auth bridge (container runtime only)
+// Ensure Nginx allows public webhooks and AI gateway API routes to bypass AI Studio auth bridge (container runtime only)
 if (!isServerlessRuntime) {
   try {
     const luaPath = "/etc/nginx/user_auth_verification.lua";
     if (fs.existsSync(luaPath)) {
       const luaContent = fs.readFileSync(luaPath, "utf8");
+      const bypassLine = `if string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") or string.match(request_uri, "^/api/automation") or string.match(request_uri, "^/api/attendance") or string.match(request_uri, "^/api/gemini") or string.match(request_uri, "^/api/ai") then`;
+      let updated: string | null = null;
+
       if (!luaContent.includes("/api/webhooks?")) {
         const needle = 'if ngx.var.host == "localhost"';
         if (luaContent.includes(needle)) {
-          const bypassCode = `-- Allow public webhooks and public health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\nif string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") or string.match(request_uri, "^/api/automation") or string.match(request_uri, "^/api/attendance") then\n  return\nend\n`;
-          const updated = luaContent.replace(needle, bypassCode + needle);
-          fs.writeFileSync(luaPath, updated, "utf8");
-          import("child_process").then(({ execSync }) => {
-            try { execSync("nginx -s reload", { stdio: "ignore" }); } catch {}
-          }).catch(() => {});
+          const bypassCode = `-- Allow public webhooks, AI gateway, and health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\n${bypassLine}\n  return\nend\n`;
+          updated = luaContent.replace(needle, bypassCode + needle);
         }
+      } else if (!luaContent.includes("/api/gemini")) {
+        updated = luaContent.replace(
+          /if string\.match\(request_uri, "\^\/api\/webhooks\?"\)[^\n]*then/,
+          bypassLine
+        );
+      }
+
+      if (updated && updated !== luaContent) {
+        fs.writeFileSync(luaPath, updated, "utf8");
+        import("child_process").then(({ execSync }) => {
+          try { execSync("nginx -s reload", { stdio: "ignore" }); } catch {}
+        }).catch(() => {});
       }
     }
   } catch (e) {
@@ -107,6 +118,9 @@ app.use((req, res, next) => {
 
 // Middleware to normalize URL if rewritten by Vercel Serverless Functions
 app.use((req, res, next) => {
+  const isGenericApiIndex = (p: string) =>
+    p === "/api" || p === "/api/" || p === "/api/index" || p === "/api/index.js" || p === "/api/index.cjs";
+
   if (req.url && req.url.includes("__path=")) {
     try {
       const urlObj = new URL(req.url, "http://localhost");
@@ -123,16 +137,22 @@ app.use((req, res, next) => {
     const subpath = Array.isArray(req.query.__path) ? req.query.__path.join("/") : req.query.__path;
     delete req.query.__path;
     req.url = `/api/${String(subpath).replace(/^\/+/, "")}`;
-  } else {
-    const originalPath = (
-      req.headers["x-matched-path"] ||
-      req.headers["x-invoke-path"] ||
-      req.headers["x-original-url"] ||
-      req.headers["x-forwarded-uri"] ||
-      req.headers["x-vercel-matched-path"]
-    ) as string;
-    if (originalPath && originalPath.startsWith("/api") && originalPath !== "/api" && originalPath !== "/api/") {
-      req.url = originalPath;
+  } else if (!req.url || isGenericApiIndex(req.url.split("?")[0])) {
+    const headerCandidates = [
+      req.headers["x-original-url"],
+      req.headers["x-forwarded-uri"],
+      req.headers["x-invoke-path"],
+      req.headers["x-matched-path"],
+      req.headers["x-vercel-matched-path"],
+    ]
+      .filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+      .map((h) => h.trim());
+
+    const resolvedOriginal = headerCandidates.find(
+      (candidate) => candidate.startsWith("/api/") && !isGenericApiIndex(candidate.split("?")[0])
+    );
+    if (resolvedOriginal) {
+      req.url = resolvedOriginal;
     }
   }
   next();
@@ -1981,19 +2001,22 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
 // AI Assistant endpoint: General chat/question query
 app.all("/api/gemini/general", async (req, res) => {
   if (req.method === "OPTIONS") return res.sendStatus(200);
-  const { prompt = "Tes koneksi AI Gateway", crmContext } = req.body || {};
+  const { prompt = "Tes koneksi AI Gateway", crmContext, systemInstruction: customSystemInstruction } = req.body || {};
 
   // CRM context sanitization & safety validation
   if (crmContext && typeof crmContext === "object") {
-    // Basic limit check on context size to prevent oversized payloads
     const contextSize = JSON.stringify(crmContext).length;
     if (contextSize > 250000) {
       console.warn(`[AIRouter] CRM Context payload size too large (${contextSize} bytes). Truncating...`);
     }
   }
 
+  const defaultSystemInstruction =
+    "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan terintegrasi langsung dengan database sistem BEST Property CRM. Anda memiliki akses ke data statistik real-time leads (Cold Leads, Warm Leads, Hot Leads, Rencana Survei, Survey, Negosiasi, Booking, Closing, Refund, Not Qualified), performa 7 hari/30 hari WIB, rekap Meta Ads, serta data proyek. Jawablah pertanyaan user secara terstruktur, ringkas, profesional, menggunakan data angka spesifik yang diberikan dalam konteks jika relevan, dan berikan insight bisnis penjualan properti yang tajam.";
   const systemInstruction =
-    "Anda adalah Asisten AI Properti BEST CRM yang sangat cerdas, ramah, dan terintegrasi langsung dengan database sistem BEST Property CRM. Anda memiliki akses ke data statistik real-time leads (Cold, Warm, Hot, Survey, Booking, Closing), performa harian/mingguan/bulanan, serta data proyek. Jawablah pertanyaan user secara terstruktur, ringkas, profesional, menggunakan data angka spesifik yang diberikan dalam konteks jika relevan, dan berikan insight bisnis penjualan properti yang tajam.";
+    typeof customSystemInstruction === "string" && customSystemInstruction.trim().length > 0
+      ? customSystemInstruction.trim()
+      : defaultSystemInstruction;
 
   try {
     const result = await aiRouter.executeTask({

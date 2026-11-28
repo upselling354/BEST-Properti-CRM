@@ -317,9 +317,11 @@ export class AIProviderRouter {
 
     // All available providers exhausted
     this.metrics.totalFailures++;
+    const primaryReason = primaryFailure?.message ? ` (${primaryFailure.message})` : "";
     throw {
-      category: "PROVIDER_ERROR" as AIErrorCategory,
-      message: "Semua provider AI (Gemini, OpenAI, Hugging Face) tidak dapat melayani permintaan saat ini.",
+      category: (primaryFailure?.errorCategory || "PROVIDER_ERROR") as AIErrorCategory,
+      provider: primaryFailure?.provider || this.routingConfig.primary,
+      message: `Semua provider AI tidak dapat melayani permintaan saat ini.${primaryReason}`,
       primaryFailure,
       attempts,
     };

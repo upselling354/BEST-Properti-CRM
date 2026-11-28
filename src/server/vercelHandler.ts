@@ -25,6 +25,9 @@ export default function handler(req: any, res: any): Promise<void> {
       // Reconstruct rewritten URL subpath from Vercel query parameter, URL string, or headers
       let targetUrl = req.url || "/api";
 
+      const isGenericApiIndex = (p: string) =>
+        p === "/api" || p === "/api/" || p === "/api/index" || p === "/api/index.js" || p === "/api/index.cjs";
+
       if (req.url && req.url.includes("__path=")) {
         try {
           const urlObj = new URL(req.url, "http://localhost");
@@ -43,16 +46,21 @@ export default function handler(req: any, res: any): Promise<void> {
           : req.query.__path;
         delete req.query.__path;
         targetUrl = `/api/${String(subpath).replace(/^\/+/, "")}`;
-      } else {
-        const originalPath = (
-          req.headers["x-matched-path"] ||
-          req.headers["x-invoke-path"] ||
-          req.headers["x-original-url"] ||
-          req.headers["x-forwarded-uri"] ||
-          req.headers["x-vercel-matched-path"]
-        ) as string;
+      } else if (isGenericApiIndex(targetUrl.split("?")[0])) {
+        const headerCandidates = [
+          req.headers["x-original-url"],
+          req.headers["x-forwarded-uri"],
+          req.headers["x-invoke-path"],
+          req.headers["x-matched-path"],
+          req.headers["x-vercel-matched-path"],
+        ]
+          .filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+          .map((h) => h.trim());
 
-        if (originalPath && originalPath.startsWith("/api") && originalPath !== "/api" && originalPath !== "/api/") {
+        const originalPath = headerCandidates.find(
+          (candidate) => candidate.startsWith("/api/") && !isGenericApiIndex(candidate.split("?")[0])
+        );
+        if (originalPath) {
           targetUrl = originalPath;
         }
       }

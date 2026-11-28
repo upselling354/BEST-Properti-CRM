@@ -1,6 +1,6 @@
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 import { AIProvider, maskApiKey } from "../AIProvider";
-import { DEFAULT_GEMINI_MODEL } from "../config";
+import { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL } from "../config";
 import { aiSecretService } from "../secretService";
 import {
   AICapability,
@@ -12,15 +12,15 @@ import {
   TestConnectionResponse,
 } from "../types";
 
-// Token limit allocation tailored for Gemini Free Tier quotas (15 RPM / 1M TPM)
+// Token limit allocation tailored for crisp, complete CRM responses
 const DEFAULT_TOKEN_BUDGETS: Record<AICapability, number> = {
-  CRM_ANALYSIS: 750,
-  WHATSAPP_COPY: 350,
-  LEAD_SCORING: 300,
-  GENERAL_CHAT: 800,
+  CRM_ANALYSIS: 1200,
+  WHATSAPP_COPY: 550,
+  LEAD_SCORING: 650,
+  GENERAL_CHAT: 1400,
 };
 
-// Lightweight LRU/TTL in-memory cache to save 100% of tokens on repeated requests
+// Lightweight LRU/TTL in-memory cache to save tokens on repeated requests
 interface CachedResponse {
   text: string;
   model: string;
@@ -32,36 +32,34 @@ const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes TTL
 function getCacheKey(task: AITask): string {
   const contextSnippet = task.crmContext
     ? typeof task.crmContext === "string"
-      ? task.crmContext.slice(0, 100)
-      : (task.crmContext.id || task.crmContext.nama || JSON.stringify(task.crmContext).slice(0, 100))
+      ? task.crmContext.slice(0, 120)
+      : (task.crmContext.id || task.crmContext.nama || JSON.stringify(task.crmContext).slice(0, 160))
     : "";
   return `${task.operation || "GENERAL"}_${task.prompt.trim()}_${contextSnippet}`;
 }
 
-// Compact context compressor to minimize prompt token footprint on the Free Tier
+// Compact context compressor to keep prompt payload lean and fast
 function compressCrmContext(context: any): string {
   if (!context) return "";
   if (typeof context === "string") {
-    return context.length > 2500 ? context.substring(0, 2500) + "..." : context;
+    return context.length > 3500 ? context.substring(0, 3500) + "..." : context;
   }
   try {
     const shallow = { ...context };
-    // Strip verbose or redundant arrays
-    if (Array.isArray(shallow.followUpHistory) && shallow.followUpHistory.length > 2) {
-      shallow.followUpHistory = shallow.followUpHistory.slice(-2);
+    if (Array.isArray(shallow.followUpHistory) && shallow.followUpHistory.length > 3) {
+      shallow.followUpHistory = shallow.followUpHistory.slice(-3);
     }
-    if (Array.isArray(shallow.leads) && shallow.leads.length > 10) {
-      shallow.leads = shallow.leads.slice(0, 10);
+    if (Array.isArray(shallow.leads) && shallow.leads.length > 12) {
+      shallow.leads = shallow.leads.slice(0, 12);
     }
-    // Compact JSON without whitespace indentation
     const serialized = JSON.stringify(shallow);
-    return serialized.length > 2500 ? serialized.substring(0, 2500) + "...}" : serialized;
+    return serialized.length > 3500 ? serialized.substring(0, 3500) + "...}" : serialized;
   } catch {
-    return String(context).substring(0, 1500);
+    return String(context).substring(0, 1800);
   }
 }
 
-// Free Tier RPM Rate-Limiter Guard (Smooths requests to respect 15 RPM limit)
+// Free Tier RPM Rate-Limiter Guard (Smooths bursts without blocking normal traffic)
 const recentRequestTimestamps: number[] = [];
 async function throttleForFreeTier(): Promise<void> {
   const now = Date.now();
@@ -71,7 +69,7 @@ async function throttleForFreeTier(): Promise<void> {
   if (recentRequestTimestamps.length >= 13) {
     const oldest = recentRequestTimestamps[0];
     const delay = Math.min(2500, Math.max(500, 60000 - (now - oldest) + 200));
-    console.log(`[Gemini Free Tier Guard] Approaching 15 RPM quota (${recentRequestTimestamps.length} calls in last 60s). Smoothing request by ${delay}ms...`);
+    console.log(`[Gemini Guard] Approaching RPM threshold (${recentRequestTimestamps.length} calls/60s). Smoothing by ${delay}ms...`);
     await new Promise((resolve) => setTimeout(resolve, delay));
   }
   recentRequestTimestamps.push(Date.now());
@@ -89,6 +87,7 @@ export class GeminiProvider implements AIProvider {
 
   private client: GoogleGenAI | null = null;
   private cachedKey: string | null = null;
+  private modelCooldownUntil = new Map<string, number>();
 
   public getModel(): string {
     return DEFAULT_GEMINI_MODEL;
@@ -161,7 +160,7 @@ export class GeminiProvider implements AIProvider {
     if (msg.includes("404") || msg.includes("NOT_FOUND") || msg.includes("not found") || code === 404) {
       return {
         category: "MODEL_UNAVAILABLE",
-        isTransient: false,
+        isTransient: true,
         message: `Model Gemini '${this.getModel()}' tidak ditemukan atau tidak didukung.`,
       };
     }
@@ -208,11 +207,10 @@ export class GeminiProvider implements AIProvider {
       };
     }
 
-    // 1. Cache hit optimization: return cached response if request is identical within TTL (0 tokens)
+    // 1. Cache hit optimization: return cached response if request is identical within TTL
     const cacheKey = getCacheKey(task);
     const cached = responseCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-      console.log(`[Gemini Free Tier Cache] Cache HIT for task '${task.operation || "GENERAL"}'. 0 tokens consumed.`);
       return {
         text: cached.text,
         provider: this.id,
@@ -230,66 +228,99 @@ export class GeminiProvider implements AIProvider {
       };
     }
 
-    const rawModel = this.getModel();
-    const model = rawModel.startsWith("models/") ? rawModel : `models/${rawModel}`;
-    
-    // 2. Token-saving Context Compression
+    // Build ordered candidate Gemini models, preferring models not in temporary upstream cooldown
+    const primaryModel = this.getModel().replace(/^models\//, "");
+    const fallbackModel = FALLBACK_GEMINI_MODEL.replace(/^models\//, "");
+    const baseCandidates = primaryModel === fallbackModel
+      ? [primaryModel]
+      : [primaryModel, fallbackModel];
+    const nowMs = Date.now();
+    const candidateModels = [...baseCandidates].sort((a, b) => {
+      const aCooling = (this.modelCooldownUntil.get(a) || 0) > nowMs ? 1 : 0;
+      const bCooling = (this.modelCooldownUntil.get(b) || 0) > nowMs ? 1 : 0;
+      return aCooling - bCooling;
+    });
+
+    // 2. Context compression
     let promptContent = task.prompt;
     if (task.crmContext) {
       const compressed = compressCrmContext(task.crmContext);
       promptContent = `--- [DATA CONTEXT BEST CRM] ---\n${compressed}\n------------------------------\n\n${task.prompt}`;
     }
 
-    // 3. Operation-specific token budget to keep output compact and within Free Tier quotas
+    // 3. Operation-specific output token budget
     const tokenLimit =
       task.maxOutputTokens ||
-      (task.operation && DEFAULT_TOKEN_BUDGETS[task.operation] ? DEFAULT_TOKEN_BUDGETS[task.operation] : 600);
+      (task.operation && DEFAULT_TOKEN_BUDGETS[task.operation] ? DEFAULT_TOKEN_BUDGETS[task.operation] : 1024);
 
-    try {
-      // 4. Rate-limiting smoothing for Free Tier 15 RPM
-      await throttleForFreeTier();
+    // 4. Rate-limiting smoothing
+    await throttleForFreeTier();
 
-      // 5. Generate content with low thinking level for minimum latency & minimal token consumption
-      const response = await client.models.generateContent({
-        model,
-        contents: promptContent,
-        config: {
-          systemInstruction: task.systemInstruction,
-          temperature: task.temperature ?? 0.7,
-          maxOutputTokens: tokenLimit,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
+    let lastError: any = null;
 
-      const text = response.text || "";
-      const durationMs = Date.now() - startTime;
+    for (let i = 0; i < candidateModels.length; i++) {
+      const candidateModel = candidateModels[i];
+      try {
+        const response = await client.models.generateContent({
+          model: candidateModel,
+          contents: promptContent,
+          config: {
+            systemInstruction: task.systemInstruction,
+            temperature: task.temperature ?? 0.7,
+            maxOutputTokens: tokenLimit,
+          },
+        });
 
-      // Save to memory cache for future duplicate calls
-      if (text && text.trim().length > 0) {
+        const text = (response.text || "").trim();
+        if (!text) {
+          throw new Error(`Model ${candidateModel} mengembalikan respon kosong.`);
+        }
+
+        // Clear any previous cooldown on success
+        this.modelCooldownUntil.delete(candidateModel);
+
+        const durationMs = Date.now() - startTime;
+
+        // Save to memory cache for future duplicate calls
         if (responseCache.size > 150) {
           const firstKey = responseCache.keys().next().value;
           if (firstKey) responseCache.delete(firstKey);
         }
         responseCache.set(cacheKey, {
           text,
-          model: rawModel,
+          model: candidateModel,
           timestamp: Date.now(),
         });
-      }
 
-      return {
-        text,
-        provider: this.id,
-        model: rawModel,
-        durationMs,
-      };
-    } catch (err: any) {
-      const classified = this.classifyError(err);
-      throw {
-        ...classified,
-        durationMs: Date.now() - startTime,
-      };
+        return {
+          text,
+          provider: this.id,
+          model: candidateModel,
+          durationMs,
+        };
+      } catch (err: any) {
+        const classified = this.classifyError(err);
+        lastError = {
+          ...classified,
+          durationMs: Date.now() - startTime,
+        };
+
+        // Do not retry on auth error; otherwise cool down transiently failing model and try fallback silently
+        if (classified.category === "AUTH_ERROR") {
+          throw lastError;
+        }
+        if (classified.category === "UPSTREAM_ERROR" || classified.category === "RATE_LIMIT" || classified.category === "TIMEOUT") {
+          this.modelCooldownUntil.set(candidateModel, Date.now() + 2 * 60 * 1000);
+        }
+      }
     }
+
+    throw lastError || {
+      category: "PROVIDER_ERROR" as AIErrorCategory,
+      message: "Gagal mendapatkan respon dari Google Gemini.",
+      isTransient: true,
+      durationMs: Date.now() - startTime,
+    };
   }
 
   public async testConnection(): Promise<TestConnectionResponse> {
@@ -308,14 +339,14 @@ export class GeminiProvider implements AIProvider {
         prompt: "Reply only with OK",
         systemInstruction: "You are a healthcheck bot. Reply strictly with the word 'OK'.",
         temperature: 0.1,
-        maxOutputTokens: 10,
+        maxOutputTokens: 64,
       });
 
       return {
         success: true,
         provider: this.id,
         status: "CONNECTED",
-        message: "Koneksi Google Gemini berhasil dan aktif (Free Tier).",
+        message: `Koneksi Google Gemini berhasil dan aktif (${res.model}).`,
         model: res.model,
         latencyMs: Date.now() - startTime,
       };

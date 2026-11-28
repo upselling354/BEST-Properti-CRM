@@ -23,6 +23,73 @@ interface ChatMessage {
   time: string;
 }
 
+function getWibDateKey(input?: string | Date): string {
+  const date = input ? new Date(input) : new Date();
+  if (isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function getWibOffsetDateKey(daysAgo: number): string {
+  const todayWib = getWibDateKey(new Date());
+  const [y, m, d] = todayWib.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d - daysAgo));
+  return dt.toISOString().slice(0, 10);
+}
+
+function renderInlineFormatting(line: string, keyPrefix: string): React.ReactNode[] {
+  const tokens = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  return tokens.map((token, idx) => {
+    if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
+      return <strong key={`${keyPrefix}-b-${idx}`} className="font-bold">{token.slice(2, -2)}</strong>;
+    }
+    if (token.startsWith("*") && token.endsWith("*") && token.length > 2) {
+      return <em key={`${keyPrefix}-i-${idx}`} className="italic">{token.slice(1, -1)}</em>;
+    }
+    return <React.Fragment key={`${keyPrefix}-t-${idx}`}>{token}</React.Fragment>;
+  });
+}
+
+function renderFormattedMessage(text: string): React.ReactNode {
+  const lines = text.split("\n");
+  return (
+    <div className="space-y-1">
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trimEnd();
+        if (!line.trim()) {
+          return <div key={`sp-${idx}`} className="h-1.5" />;
+        }
+        if (/^#{1,3}\s+/.test(line)) {
+          const heading = line.replace(/^#{1,3}\s+/, "");
+          return (
+            <div key={`hd-${idx}`} className="font-bold text-[12.5px] pt-1">
+              {renderInlineFormatting(heading, `hd-${idx}`)}
+            </div>
+          );
+        }
+        if (/^[-*•]\s+/.test(line)) {
+          const item = line.replace(/^[-*•]\s+/, "");
+          return (
+            <div key={`li-${idx}`} className="flex items-start gap-1.5 pl-1">
+              <span className="mt-0.5 select-none">•</span>
+              <span className="flex-1">{renderInlineFormatting(item, `li-${idx}`)}</span>
+            </div>
+          );
+        }
+        return (
+          <div key={`p-${idx}`}>
+            {renderInlineFormatting(line, `p-${idx}`)}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export const AiAssistantView: React.FC = () => {
   const { leads, projects } = useCRM();
 
@@ -82,47 +149,86 @@ export const AiAssistantView: React.FC = () => {
     setPromptText("");
     setReplyLoading(true);
 
-    // Build real-time CRM Context Payload
-    const now = new Date();
-    const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const oneMonthAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    // Build accurate real-time CRM Context Payload (WIB-aligned with Reporting & Leads Management)
+    const todayWib = getWibDateKey(new Date());
+    const cutoff7DaysWib = getWibOffsetDateKey(6);  // 7 hari terakhir inklusif hari ini
+    const cutoff30DaysWib = getWibOffsetDateKey(29); // 30 hari terakhir inklusif hari ini
 
-    const getStatusCount = (list: typeof leads) => ({
-      coldLeads: list.filter(l => l.status === "Cold Leads").length,
-      warmLeads: list.filter(l => l.status === "Warm Leads").length,
-      hotLeads: list.filter(l => l.status === "Hot Leads").length,
-      survey: list.filter(l => l.status === "Survey").length,
-      booking: list.filter(l => l.status === "Booking").length,
-      closing: list.filter(l => l.status === "Closing").length,
-      batal: list.filter(l => l.status === "Batal").length,
-      totalLeads: list.length,
-    });
+    const getStatusCount = (list: typeof leads) => {
+      const total = list.length;
+      const coldLeads = list.filter(l => l.status === "Cold Leads").length;
+      const warmLeads = list.filter(l => l.status === "Warm Leads").length;
+      const hotLeads = list.filter(l => l.status === "Hot Leads").length;
+      const rencanaSurvei = list.filter(l => l.status === "Rencana Survei").length;
+      const survey = list.filter(l => l.status === "Survey").length;
+      const negosiasi = list.filter(l => l.status === "Negosiasi").length;
+      const booking = list.filter(l => l.status === "Booking").length;
+      const closing = list.filter(l => l.status === "Closing").length;
+      const refund = list.filter(l => l.status === "Refund").length;
+      const notQualified = list.filter(l => l.status === "Not Qualified (NQ)").length;
+      const pct = (n: number) => (total > 0 ? Number(((n / total) * 100).toFixed(1)) : 0);
 
-    const parseLeadDate = (dateStr: string) => {
-      const d = new Date(dateStr);
-      return isNaN(d.getTime()) ? now : d;
+      return {
+        totalLeads: total,
+        coldLeads,
+        coldPct: pct(coldLeads),
+        warmLeads,
+        warmPct: pct(warmLeads),
+        hotLeads,
+        hotPct: pct(hotLeads),
+        rencanaSurvei,
+        survey,
+        negosiasi,
+        booking,
+        closing,
+        refund,
+        notQualified,
+      };
     };
 
-    const leadsLast7Days = leads.filter(l => parseLeadDate(l.createdAt) >= oneWeekAgo);
-    const leadsLast30Days = leads.filter(l => parseLeadDate(l.createdAt) >= oneMonthAgo);
+    const realLeads = leads.filter(l => !l.isSimulation);
+    const leadsLast7Days = realLeads.filter(l => {
+      const k = getWibDateKey(l.createdAt);
+      return Boolean(k && k >= cutoff7DaysWib && k <= todayWib);
+    });
+    const leadsLast30Days = realLeads.filter(l => {
+      const k = getWibDateKey(l.createdAt);
+      return Boolean(k && k >= cutoff30DaysWib && k <= todayWib);
+    });
 
-    const totalStats = getStatusCount(leads);
+    const metaAdBreakdown7Days: Record<string, { leads: number; closing: number }> = {};
+    for (const l of leadsLast7Days) {
+      const code = l.metaAdCode || l.latestMetaAdCode;
+      if (code) {
+        if (!metaAdBreakdown7Days[code]) metaAdBreakdown7Days[code] = { leads: 0, closing: 0 };
+        metaAdBreakdown7Days[code].leads += 1;
+        if (l.status === "Closing") metaAdBreakdown7Days[code].closing += 1;
+      }
+    }
+
+    const totalStats = getStatusCount(realLeads);
     const stats7Days = getStatusCount(leadsLast7Days);
     const stats30Days = getStatusCount(leadsLast30Days);
 
-    const activeLead = leads.find(l => l.id === contextLeadId);
+    const activeLead = realLeads.find(l => l.id === contextLeadId);
 
     const crmContextPayload = {
+      timezone: "Asia/Jakarta (WIB)",
+      todayWib,
+      range7DaysWib: `${cutoff7DaysWib} s/d ${todayWib}`,
+      range30DaysWib: `${cutoff30DaysWib} s/d ${todayWib}`,
       overallDatabaseStats: totalStats,
       statsLast1Week_7Days: stats7Days,
       statsLast1Month_30Days: stats30Days,
+      metaAdsLast7DaysByCode: metaAdBreakdown7Days,
       selectedActiveLead: activeLead ? {
         nama: activeLead.nama,
         nomorWa: activeLead.nomorWa,
         status: activeLead.status,
-        sumber: activeLead.sumber,
+        sumberLeads: activeLead.sumberLeads,
+        metaAdCode: activeLead.metaAdCode || null,
         proyek: activeLead.namaProyek,
-        salesAssigned: activeLead.salesAssigned,
+        assignedSalesName: activeLead.assignedSalesName || activeLead.assignedSalesId || "-",
         pembayaran: activeLead.pembayaran,
       } : null,
       totalProjectsCount: projects.length,
@@ -326,12 +432,12 @@ export const AiAssistantView: React.FC = () => {
                   </div>
                   
                   <div className={`space-y-1`}>
-                    <div className={`p-3.5 rounded-2xl text-xs sm:text-xs leading-relaxed font-sans shadow-xs whitespace-pre-wrap ${
+                    <div className={`p-3.5 rounded-2xl text-xs sm:text-xs leading-relaxed font-sans shadow-xs break-words ${
                       m.sender === 'user' 
-                        ? "bg-slate-900 text-white rounded-tr-none dark:bg-blue-600 dark:text-white" 
+                        ? "bg-slate-900 text-white rounded-tr-none dark:bg-blue-600 dark:text-white whitespace-pre-wrap" 
                         : "bg-white text-slate-850 border border-slate-150 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-200 rounded-tl-none font-medium"
                     }`}>
-                      {m.text}
+                      {m.sender === 'ai' ? renderFormattedMessage(m.text) : m.text}
                     </div>
                     <span className={`text-[9px] text-slate-405 block font-semibold ${m.sender === 'user' ? "text-right" : ""}`}>{m.time}</span>
                   </div>

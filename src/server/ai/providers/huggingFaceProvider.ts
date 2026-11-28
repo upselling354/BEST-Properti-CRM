@@ -138,21 +138,25 @@ export class HuggingFaceProvider implements AIProvider {
     const key = this.getKey()!.trim();
     const model = this.getModel();
 
-    let fullPrompt = "";
+    const messages: Array<{ role: "system" | "user"; content: string }> = [];
     if (task.systemInstruction) {
-      fullPrompt += `<|system|>\n${task.systemInstruction}\n`;
+      messages.push({ role: "system", content: task.systemInstruction });
     }
     if (task.crmContext) {
       const contextStr = typeof task.crmContext === "string"
         ? task.crmContext
-        : JSON.stringify(task.crmContext, null, 2);
-      fullPrompt += `<|user|>\n--- [DATA CONTEXT BEST CRM] ---\n${contextStr}\n------------------------------\n\n${task.prompt}\n<|assistant|>\n`;
+        : JSON.stringify(task.crmContext);
+      const compactContext = contextStr.length > 3500 ? contextStr.slice(0, 3500) + "...}" : contextStr;
+      messages.push({
+        role: "user",
+        content: `--- [DATA CONTEXT BEST CRM] ---\n${compactContext}\n------------------------------\n\n${task.prompt}`,
+      });
     } else {
-      fullPrompt += `<|user|>\n${task.prompt}\n<|assistant|>\n`;
+      messages.push({ role: "user", content: task.prompt });
     }
 
-    // Official Hugging Face Serverless Inference API endpoint
-    const url = `https://api-inference.huggingface.co/models/${model}`;
+    // Active Hugging Face Router OpenAI-compatible Chat Completions endpoint
+    const url = "https://router.huggingface.co/v1/chat/completions";
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 20000); // 20s timeout
@@ -166,15 +170,10 @@ export class HuggingFaceProvider implements AIProvider {
           "User-Agent": "aistudio-build",
         },
         body: JSON.stringify({
-          inputs: fullPrompt,
-          parameters: {
-            max_new_tokens: task.maxOutputTokens ?? 1024,
-            temperature: task.temperature ?? 0.7,
-            return_full_text: false,
-          },
-          options: {
-            wait_for_model: true,
-          },
+          model,
+          messages,
+          max_tokens: task.maxOutputTokens ?? 1024,
+          temperature: task.temperature ?? 0.7,
         }),
         signal: controller.signal,
       });
@@ -190,7 +189,11 @@ export class HuggingFaceProvider implements AIProvider {
           errorData = { error: errorText };
         }
 
-        const errorMsg = errorData.error || errorData.message || errorText || `HTTP ${response.status}`;
+        const errorMsg =
+          (typeof errorData.error === "object" ? errorData.error?.message : errorData.error) ||
+          errorData.message ||
+          errorText ||
+          `HTTP ${response.status}`;
         throw {
           status: response.status,
           message: errorMsg,
@@ -199,9 +202,11 @@ export class HuggingFaceProvider implements AIProvider {
 
       const data = await response.json();
       let generatedText = "";
-      if (Array.isArray(data) && data[0]?.generated_text) {
+      if (data?.choices?.[0]?.message?.content) {
+        generatedText = data.choices[0].message.content;
+      } else if (Array.isArray(data) && data[0]?.generated_text) {
         generatedText = data[0].generated_text;
-      } else if (typeof data === "object" && data.generated_text) {
+      } else if (typeof data === "object" && data?.generated_text) {
         generatedText = data.generated_text;
       } else if (typeof data === "string") {
         generatedText = data;
