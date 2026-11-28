@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { AIProvider, maskApiKey } from "../AIProvider";
 import { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL } from "../config";
 import { aiSecretService } from "../secretService";
@@ -127,29 +127,42 @@ export class GeminiProvider implements AIProvider {
     return this.client;
   }
 
-  public classifyError(err: any): { category: AIErrorCategory; isTransient: boolean; message: string } {
+  public classifyError(err: any): { category: AIErrorCategory; isTransient: boolean; message: string; isHardInvalidKey?: boolean } {
     if (!err) {
       return { category: "PROVIDER_ERROR", isTransient: false, message: "Unknown error" };
     }
     const msg = typeof err === "string" ? err : err.message || String(err);
-    const code = err.status || err.code || err.statusCode || 500;
+    const code = Number(err.status || err.code || err.statusCode || 0);
 
-    if (
-      msg.includes("401") ||
-      msg.includes("403") ||
-      msg.includes("UNAUTHENTICATED") ||
-      msg.includes("PERMISSION_DENIED") ||
+    const isExplicitInvalidKey =
+      msg.includes("API_KEY_INVALID") ||
+      msg.includes("API key not valid") ||
       msg.includes("invalid authentication") ||
-      msg.includes("API key not valid")
-    ) {
+      msg.includes("UNAUTHENTICATED") ||
+      code === 401 ||
+      /\bHTTP\s*401\b/i.test(msg);
+
+    const isExplicitPermissionDenied =
+      code === 403 ||
+      msg.includes("PERMISSION_DENIED") ||
+      /\bHTTP\s*403\b/i.test(msg);
+
+    if (isExplicitInvalidKey || isExplicitPermissionDenied) {
+      const reasonSnippet = msg
+        .replace(/AIza[0-9A-Za-z_-]+/g, "[REDACTED]")
+        .replace(/AQ\.[0-9A-Za-z._-]+/g, "[REDACTED]")
+        .slice(0, 140);
       return {
         category: "AUTH_ERROR",
         isTransient: false,
-        message: "API Key Google Gemini tidak valid atau izin ditolak (401/403).",
+        isHardInvalidKey: isExplicitInvalidKey && !isExplicitPermissionDenied,
+        message: isExplicitPermissionDenied
+          ? `Akses ke model Gemini ditolak (403): ${reasonSnippet}`
+          : "API Key Google Gemini tidak valid atau belum aktif (401).",
       };
     }
 
-    if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("Quota exceeded") || code === 429) {
+    if (code === 429 || msg.includes("RESOURCE_EXHAUSTED") || msg.includes("Quota exceeded") || /\b429\b/.test(msg)) {
       return {
         category: "RATE_LIMIT",
         isTransient: true,
@@ -157,7 +170,7 @@ export class GeminiProvider implements AIProvider {
       };
     }
 
-    if (msg.includes("404") || msg.includes("NOT_FOUND") || msg.includes("not found") || code === 404) {
+    if (code === 404 || msg.includes("NOT_FOUND") || msg.includes("not found")) {
       return {
         category: "MODEL_UNAVAILABLE",
         isTransient: true,
@@ -181,11 +194,11 @@ export class GeminiProvider implements AIProvider {
       };
     }
 
-    if (msg.includes("500") || msg.includes("502") || msg.includes("503") || code >= 500) {
+    if (code >= 500 || /\b(500|502|503|504)\b/.test(msg) || msg.includes("UNAVAILABLE") || msg.includes("INTERNAL")) {
       return {
         category: "UPSTREAM_ERROR",
         isTransient: true,
-        message: `Layanan upstream Google Gemini mengalami gangguan (HTTP ${code}).`,
+        message: `Layanan upstream Google Gemini mengalami gangguan sementara (HTTP ${code || 503}).`,
       };
     }
 
@@ -260,15 +273,26 @@ export class GeminiProvider implements AIProvider {
 
     for (let i = 0; i < candidateModels.length; i++) {
       const candidateModel = candidateModels[i];
+      const isGemini4Series = candidateModel.startsWith("gemini-4-");
+      const isFlashLite = candidateModel.includes("flash-lite");
+
+      const modelConfig: Record<string, any> = {
+        systemInstruction: task.systemInstruction,
+      };
+      if (isGemini4Series) {
+        // Per @google/genai guidelines: do not pass temperature/topP/topK to Gemini 4 models; use ThinkingLevel.LOW for fast responses
+        modelConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+      } else if (isFlashLite) {
+        modelConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+      } else {
+        modelConfig.maxOutputTokens = tokenLimit;
+      }
+
       try {
         const response = await client.models.generateContent({
           model: candidateModel,
           contents: promptContent,
-          config: {
-            systemInstruction: task.systemInstruction,
-            temperature: task.temperature ?? 0.7,
-            maxOutputTokens: tokenLimit,
-          },
+          config: modelConfig,
         });
 
         const text = (response.text || "").trim();
@@ -305,9 +329,15 @@ export class GeminiProvider implements AIProvider {
           durationMs: Date.now() - startTime,
         };
 
-        // Do not retry on auth error; otherwise cool down transiently failing model and try fallback silently
+        // Invalidate cached client/secret on auth error so fresh env/secret is picked up
         if (classified.category === "AUTH_ERROR") {
-          throw lastError;
+          this.client = null;
+          this.cachedKey = null;
+          aiSecretService.invalidateCache("gemini");
+          if (classified.isHardInvalidKey) {
+            throw lastError;
+          }
+          // On model-specific 403 PERMISSION_DENIED, allow trying the next candidate Gemini model
         }
         if (classified.category === "UPSTREAM_ERROR" || classified.category === "RATE_LIMIT" || classified.category === "TIMEOUT") {
           this.modelCooldownUntil.set(candidateModel, Date.now() + 2 * 60 * 1000);

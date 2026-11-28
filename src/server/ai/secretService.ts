@@ -62,21 +62,15 @@ class AISecretService {
 
   /**
    * Get API Key for a provider.
-   * Priority: In-Memory Cache -> Process.env (Immediate) -> Secret Manager (Fast Fallback)
+   * Priority: Live process.env (Immediate, never stale) -> In-Memory Secret Manager Cache -> Secret Manager (Fallback)
    */
   public async getSecret(provider: AIProviderId): Promise<string | null> {
     const now = Date.now();
 
-    // 1. Check in-memory cache
-    const cached = this.cache.get(provider);
-    if (cached && cached.expiresAt > now) {
-      return cached.value;
-    }
-
-    // 2. Check process.env first for instant zero-latency retrieval
+    // 1. Always read live process.env first so runtime key rotations take effect immediately
     let envKey: string | undefined;
     if (provider === "gemini") {
-      envKey = process.env.GEMINI_API_KEY;
+      envKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.API_KEY;
     } else if (provider === "openai") {
       envKey = process.env.OPENAI_API_KEY;
     } else if (provider === "huggingface") {
@@ -84,12 +78,13 @@ class AISecretService {
     }
 
     if (envKey && envKey.trim() !== "" && !envKey.startsWith("MY_")) {
-      const sanitized = envKey.trim();
-      this.cache.set(provider, {
-        value: sanitized,
-        expiresAt: now + this.CACHE_TTL_MS,
-      });
-      return sanitized;
+      return envKey.trim();
+    }
+
+    // 2. Check in-memory cache for Secret Manager lookups
+    const cached = this.cache.get(provider);
+    if (cached && cached.expiresAt > now) {
+      return cached.value;
     }
 
     // 3. Fallback to Google Cloud Secret Manager if client is available (non-Vercel GCP only)
@@ -124,20 +119,23 @@ class AISecretService {
   }
 
   /**
-   * Synchronously get secret if present in cache or process.env
+   * Synchronously get secret if present in live process.env or Secret Manager cache
    */
   public getSecretSync(provider: AIProviderId): string | null {
+    if (provider === "gemini") {
+      const live = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.API_KEY)?.trim();
+      if (live && !live.startsWith("MY_")) return live;
+    } else if (provider === "openai") {
+      const live = process.env.OPENAI_API_KEY?.trim();
+      if (live && !live.startsWith("MY_")) return live;
+    } else if (provider === "huggingface") {
+      const live = (process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN)?.trim();
+      if (live && !live.startsWith("MY_")) return live;
+    }
+
     const cached = this.cache.get(provider);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.value;
-    }
-
-    if (provider === "gemini") {
-      return process.env.GEMINI_API_KEY?.trim() || null;
-    } else if (provider === "openai") {
-      return process.env.OPENAI_API_KEY?.trim() || null;
-    } else if (provider === "huggingface") {
-      return (process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN)?.trim() || null;
     }
     return null;
   }
