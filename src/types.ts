@@ -62,6 +62,8 @@ export interface MetaAdHistoryEntry {
   messageText?: string;
 }
 
+export type LeadQualityCategory = "Suspect" | "Spam" | "NQ";
+
 export interface Lead {
   id: string;
   nama: string;
@@ -74,6 +76,8 @@ export interface Lead {
   sumberLeads: string;
   pembayaran: "KPR" | "Cash Bertahap" | "Cash Keras";
   status: LeadStatus;
+  leadQuality?: LeadQualityCategory;
+  nqReason?: string;
   kategoriLeads: "Database Baru" | "Database Lama" | "Walk-In" | "Event";
   followUpStage: number; // 1-14
   catatan: string;

@@ -1,5 +1,6 @@
 import { Lead, MetaAdHistoryEntry } from "../types";
 import { normalizePhone } from "../server/phoneUtils";
+import { resolveLeadQuality } from "./leadQuality";
 
 /**
  * Dynamic Meta Ads tag regex (no fixed whitelist, supports any length >= 1, case-insensitive).
@@ -406,6 +407,11 @@ export interface MetaAdCodeRow {
   code: string;
   totalLeads: number;
   todayLeads: number;
+  spam: number;
+  suspect: number;
+  nq: number;
+  validLeads: number;
+  validRatePct: number;
   survey: number;
   booking: number;
   closing: number;
@@ -424,6 +430,10 @@ export interface MetaAdCodePerformanceReport {
   totals: {
     totalLeads: number;
     todayLeads: number;
+    spam: number;
+    suspect: number;
+    nq: number;
+    validLeads: number;
     survey: number;
     booking: number;
     closing: number;
@@ -544,6 +554,10 @@ export function computeMetaAdCodePerformance(
       code: string;
       totalLeads: number;
       todayLeads: number;
+      spam: number;
+      suspect: number;
+      nq: number;
+      validLeads: number;
       survey: number;
       booking: number;
       closing: number;
@@ -576,6 +590,10 @@ export function computeMetaAdCodePerformance(
         code: activeCode,
         totalLeads: 0,
         todayLeads: 0,
+        spam: 0,
+        suspect: 0,
+        nq: 0,
+        validLeads: 0,
         survey: 0,
         booking: 0,
         closing: 0,
@@ -587,6 +605,14 @@ export function computeMetaAdCodePerformance(
     bucket.totalLeads += 1;
     if (leadWibDate === todayWib) {
       bucket.todayLeads += 1;
+    }
+    const q = resolveLeadQuality(lead);
+    if (q === "Spam") {
+      bucket.spam += 1;
+    } else {
+      bucket.validLeads += 1;
+      if (q === "Suspect") bucket.suspect += 1;
+      else if (q === "NQ") bucket.nq += 1;
     }
     if (isLeadAtOrPastSurvey(lead.status)) {
       bucket.survey += 1;
@@ -605,16 +631,21 @@ export function computeMetaAdCodePerformance(
     (acc, r) => ({
       totalLeads: acc.totalLeads + r.totalLeads,
       todayLeads: acc.todayLeads + r.todayLeads,
+      spam: acc.spam + r.spam,
+      suspect: acc.suspect + r.suspect,
+      nq: acc.nq + r.nq,
+      validLeads: acc.validLeads + r.validLeads,
       survey: acc.survey + r.survey,
       booking: acc.booking + r.booking,
       closing: acc.closing + r.closing,
     }),
-    { totalLeads: 0, todayLeads: 0, survey: 0, booking: 0, closing: 0 }
+    { totalLeads: 0, todayLeads: 0, spam: 0, suspect: 0, nq: 0, validLeads: 0, survey: 0, booking: 0, closing: 0 }
   );
 
   const rows: MetaAdCodeRow[] = rawRows
     .map((r) => ({
       ...r,
+      validRatePct: r.totalLeads > 0 ? Number(((r.validLeads / r.totalLeads) * 100).toFixed(1)) : 0,
       sharePct: totals.totalLeads > 0 ? Number(((r.totalLeads / totals.totalLeads) * 100).toFixed(1)) : 0,
       surveyRatePct: r.totalLeads > 0 ? Number(((r.survey / r.totalLeads) * 100).toFixed(1)) : 0,
       closingRatePct: r.totalLeads > 0 ? Number(((r.closing / r.totalLeads) * 100).toFixed(1)) : 0,
@@ -655,7 +686,7 @@ export function formatMetaAdsWaReport(
           .map(
             (r) =>
               `*${r.code}*\n` +
-              `- Leads: ${r.totalLeads}${r.todayLeads > 0 ? ` (${r.todayLeads} hari ini)` : ""}\n` +
+              `- Leads: ${r.totalLeads}${r.todayLeads > 0 ? ` (${r.todayLeads} hari ini)` : ""} | Valid: ${r.validLeads} (${r.validRatePct}%)${r.spam > 0 ? ` | Spam: ${r.spam}` : ""}${r.suspect > 0 ? ` | Suspect: ${r.suspect}` : ""}\n` +
               `- Survei: ${r.survey}\n` +
               `- Booking: ${r.booking}\n` +
               `- Closing: ${r.closing}`
@@ -668,7 +699,7 @@ export function formatMetaAdsWaReport(
     `Periode: ${periodLine}\n\n` +
     `${codeBlocks}\n\n` +
     `*TOTAL*\n` +
-    `- Leads: ${report.totals.totalLeads}\n` +
+    `- Leads: ${report.totals.totalLeads} (Valid: ${report.totals.validLeads} | Spam: ${report.totals.spam} | Suspect: ${report.totals.suspect})\n` +
     `- Survei: ${report.totals.survey}\n` +
     `- Booking: ${report.totals.booking}\n` +
     `- Closing: ${report.totals.closing}`

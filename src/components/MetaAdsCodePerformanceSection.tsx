@@ -178,7 +178,12 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
     const csvRows = report.rows.map((r) => ({
       "Kode Iklan": sanitizeCsvCell(r.code),
       "Mode Atribusi": attributionMode === "first_touch" ? "First-Touch (metaAdCode)" : "Last-Touch (latestMetaAdCode)",
-      "Total Leads": r.totalLeads,
+      "Total Leads (Gross)": r.totalLeads,
+      "Leads Valid (Non-Spam)": r.validLeads,
+      "Rasio Valid (%)": `${r.validRatePct}%`,
+      "Spam": r.spam,
+      "Suspect (Belum Respon)": r.suspect,
+      "Not Qualified (NQ)": r.nq,
       "Leads Hari Ini (WIB)": r.todayLeads,
       "Kontribusi (%)": `${r.sharePct}%`,
       "Survei": r.survey,
@@ -477,9 +482,12 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
           <div className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400">Total Leads Bertag</div>
           <div className="text-xl font-black font-mono text-indigo-900 dark:text-white mt-0.5">
             {report.totals.totalLeads}
+            <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 ml-1.5">
+              ({report.totals.validLeads} Valid)
+            </span>
           </div>
           <div className="text-[10px] text-slate-500 dark:text-slate-400">
-            {report.rows.length} kode aktif • {report.totals.todayLeads} hari ini
+            {report.rows.length} kode • {report.totals.spam} Spam • {report.totals.suspect} Suspect
           </div>
         </div>
 
@@ -553,7 +561,10 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-400 bg-slate-50/50 dark:bg-slate-950/20">
                   <th className="py-2.5 px-3">Kode Iklan</th>
-                  <th className="py-2.5 px-3 text-center">Total Leads</th>
+                  <th className="py-2.5 px-3 text-center">Total (Gross)</th>
+                  <th className="py-2.5 px-3 text-center">Spam</th>
+                  <th className="py-2.5 px-3 text-center">Suspect</th>
+                  <th className="py-2.5 px-3 text-center">Valid (Net)</th>
                   <th className="py-2.5 px-3 text-center">Kontribusi</th>
                   <th className="py-2.5 px-3 text-center">Survei</th>
                   <th className="py-2.5 px-3 text-center">Booking</th>
@@ -564,7 +575,7 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {report.rows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-8 px-4 text-center text-xs text-slate-400 italic">
+                    <td colSpan={10} className="py-8 px-4 text-center text-xs text-slate-400 italic">
                       Belum ada leads bertag <code className="font-mono">[META:KODE]</code> pada periode ini.
                       {canRunBackfill && " Gunakan tombol 'Backfill Data Historis' di atas untuk memindai leads lama (DRY RUN)."}
                     </td>
@@ -589,6 +600,24 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
                             +{row.todayLeads} hari ini
                           </div>
                         )}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-bold text-rose-600 dark:text-rose-400">
+                        {row.spam}
+                        <span className="block text-[9px] text-slate-400 font-normal">
+                          {row.totalLeads > 0 ? `${((row.spam / row.totalLeads) * 100).toFixed(0)}%` : "0%"}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-bold text-sky-600 dark:text-sky-400">
+                        {row.suspect}
+                        <span className="block text-[9px] text-slate-400 font-normal">
+                          {row.totalLeads > 0 ? `${((row.suspect / row.totalLeads) * 100).toFixed(0)}%` : "0%"}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-black text-emerald-700 dark:text-emerald-400">
+                        {row.validLeads}
+                        <span className="block text-[9px] text-slate-400 font-normal">
+                          {row.validRatePct}%
+                        </span>
                       </td>
                       <td className="py-2.5 px-3 text-center">
                         <div className="font-mono font-bold text-slate-700 dark:text-slate-300">
@@ -641,6 +670,9 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
                   <tr className="bg-slate-100/90 dark:bg-slate-800/80 border-t-2 border-slate-200 dark:border-slate-700 font-black text-slate-900 dark:text-white">
                     <td className="py-2.5 px-3 uppercase text-[11px]">TOTAL</td>
                     <td className="py-2.5 px-3 text-center font-mono text-sm">{report.totals.totalLeads}</td>
+                    <td className="py-2.5 px-3 text-center font-mono text-rose-600 dark:text-rose-400">{report.totals.spam}</td>
+                    <td className="py-2.5 px-3 text-center font-mono text-sky-600 dark:text-sky-400">{report.totals.suspect}</td>
+                    <td className="py-2.5 px-3 text-center font-mono text-emerald-700 dark:text-emerald-300">{report.totals.validLeads}</td>
                     <td className="py-2.5 px-3 text-center font-mono">100%</td>
                     <td className="py-2.5 px-3 text-center font-mono text-amber-700 dark:text-amber-300">
                       {report.totals.survey}

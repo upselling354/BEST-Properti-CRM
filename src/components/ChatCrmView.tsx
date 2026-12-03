@@ -30,12 +30,14 @@ import {
 import { collection, onSnapshot, query, orderBy, doc, setDoc, getDoc, where, limit } from "firebase/firestore";
 import { db } from "../firebase";
 import { useCRM } from "../context/CRMContext";
-import { ChatConversation, ChatMessage } from "../types";
+import { ChatConversation, ChatMessage, LeadQualityCategory, LeadStatus } from "../types";
 import { crmApiFetch } from "../lib/authFetch";
+import { NQ_REASON_PRESETS, SPAM_REASON_PRESETS, resolveLeadQuality } from "../utils/leadQuality";
 
 export const ChatCrmView: React.FC = () => {
   const { currentUser, leads, addLead, projects, teamMembers, activeTeamMembers, addFollowUp } = useCRM();
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [qualityToast, setQualityToast] = useState<string | null>(null);
 
   // Quick 1-Tap Stepper for Chat CRM
   const handleQuickStepUp = (lead: any) => {
@@ -52,6 +54,55 @@ export const ChatCrmView: React.FC = () => {
       lead.status,
       nextStage
     );
+  };
+
+  const handleClassifyLeadQuality = (
+    lead: any,
+    quality: LeadQualityCategory,
+    reason?: string
+  ) => {
+    if (!lead?.id) return;
+    const targetStatus: LeadStatus = quality === "Suspect" ? "Cold Leads" : "Not Qualified (NQ)";
+    const resolvedReason =
+      quality === "Suspect"
+        ? ""
+        : reason || (quality === "Spam" ? "Spam Promosi / Tidak Jelas" : "Tidak Memenuhi Kualifikasi");
+    const noteText =
+      quality === "Suspect"
+        ? "Klasifikasi 1-klik dari Chat CRM: Suspect (hanya klik / belum respon)"
+        : quality === "Spam"
+          ? `Klasifikasi 1-klik dari Chat CRM: Spam (${resolvedReason}) — pengingat FU dihentikan`
+          : `Klasifikasi 1-klik dari Chat CRM: Not Qualified / NQ (${resolvedReason})`;
+
+    addFollowUp(
+      lead.id,
+      {
+        stage: lead.followUpStage || 1,
+        note: noteText,
+        status: targetStatus,
+        type: "system",
+      },
+      targetStatus,
+      lead.followUpStage || 1,
+      {
+        leadQuality: quality,
+        nqReason: resolvedReason,
+      }
+    );
+
+    if (selectedLeadDetail && selectedLeadDetail.id === lead.id) {
+      setSelectedLeadDetail({
+        ...selectedLeadDetail,
+        status: targetStatus,
+        leadQuality: quality,
+        nqReason: resolvedReason,
+      });
+    }
+
+    setQualityToast(`✓ "${lead.nama || lead.nomorWa}" ditandai ${quality}${resolvedReason ? ` (${resolvedReason})` : ""}`);
+    setTimeout(() => {
+      setQualityToast((prev) => (prev && prev.includes(lead.nama || lead.nomorWa) ? null : prev));
+    }, 3000);
   };
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<ChatConversation | null>(null);
@@ -1155,6 +1206,52 @@ export const ChatCrmView: React.FC = () => {
                           <span className="bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20 text-[10px] font-medium px-2 py-0.5 rounded">
                             Sales: {matchedLead.assignedSalesName || "Adit Nugroho"}
                           </span>
+
+                          {/* 1-Click Quality Classification Pills (Suspect / Spam / NQ) */}
+                          {matchedLead.status !== "Booking" && matchedLead.status !== "Closing" && (() => {
+                            const resolvedQ = resolveLeadQuality(matchedLead);
+                            return (
+                              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 rounded-md">
+                                <button
+                                  type="button"
+                                  onClick={() => handleClassifyLeadQuality(matchedLead, "Suspect")}
+                                  className={`text-[9.5px] font-bold px-1.5 py-0.2 rounded cursor-pointer transition ${
+                                    resolvedQ === "Suspect"
+                                      ? "bg-sky-600 text-white"
+                                      : "text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50"
+                                  }`}
+                                  title="Tandai Suspect (hanya klik / belum respon)"
+                                >
+                                  Suspect
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleClassifyLeadQuality(matchedLead, "Spam", "Spam Promosi / Tidak Jelas")}
+                                  className={`text-[9.5px] font-bold px-1.5 py-0.2 rounded cursor-pointer transition ${
+                                    resolvedQ === "Spam"
+                                      ? "bg-rose-600 text-white"
+                                      : "text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50"
+                                  }`}
+                                  title="Tandai Spam (bot / tidak jelas — stop pengingat FU)"
+                                >
+                                  Spam
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleClassifyLeadQuality(matchedLead, "NQ", "Tidak Memenuhi Kualifikasi")}
+                                  className={`text-[9.5px] font-bold px-1.5 py-0.2 rounded cursor-pointer transition ${
+                                    resolvedQ === "NQ"
+                                      ? "bg-slate-700 text-white"
+                                      : "text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                                  }`}
+                                  title="Tandai Not Qualified (SLIK, Budget, Lokasi)"
+                                >
+                                  NQ
+                                </button>
+                              </div>
+                            );
+                          })()}
+
                           <button
                             type="button"
                             onClick={() => setSelectedLeadDetail(matchedLead)}
@@ -1632,6 +1729,87 @@ export const ChatCrmView: React.FC = () => {
               </div>
             </div>
 
+            {/* 1-Click Quality Classification in Lead Detail Modal */}
+            {selectedLeadDetail.status !== "Booking" && selectedLeadDetail.status !== "Closing" && (() => {
+              const resolvedQ = resolveLeadQuality(selectedLeadDetail);
+              return (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <span className="text-[10px] font-bold uppercase text-slate-400">Kualitas Lead:</span>
+                      <span
+                        className={`px-2 py-0.5 rounded font-extrabold text-[10px] ${
+                          resolvedQ === "Spam"
+                            ? "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+                            : resolvedQ === "NQ"
+                              ? "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                              : resolvedQ === "Suspect"
+                                ? "bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300"
+                                : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                        }`}
+                      >
+                        {resolvedQ === "Progressed" ? "Valid (Terkualifikasi)" : resolvedQ}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleClassifyLeadQuality(selectedLeadDetail, "Suspect")}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer border ${
+                          resolvedQ === "Suspect"
+                            ? "bg-sky-600 text-white border-sky-600"
+                            : "bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800"
+                        }`}
+                      >
+                        👀 Suspect
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleClassifyLeadQuality(selectedLeadDetail, "Spam", "Spam Promosi / Tidak Jelas")}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer border ${
+                          resolvedQ === "Spam"
+                            ? "bg-rose-600 text-white border-rose-600"
+                            : "bg-white dark:bg-slate-900 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800"
+                        }`}
+                      >
+                        🚫 Spam
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleClassifyLeadQuality(selectedLeadDetail, "NQ", "Tidak Memenuhi Kualifikasi")}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer border ${
+                          resolvedQ === "NQ"
+                            ? "bg-slate-700 text-white border-slate-700"
+                            : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700"
+                        }`}
+                      >
+                        ❄️ NQ
+                      </button>
+                    </div>
+                  </div>
+                  {(resolvedQ === "Spam" || resolvedQ === "NQ") && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[9px] font-semibold text-slate-400">Alasan:</span>
+                      {(resolvedQ === "Spam" ? SPAM_REASON_PRESETS : NQ_REASON_PRESETS).map((reason) => (
+                        <button
+                          key={reason}
+                          type="button"
+                          onClick={() => handleClassifyLeadQuality(selectedLeadDetail, resolvedQ, reason)}
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-semibold cursor-pointer border ${
+                            selectedLeadDetail.nqReason === reason
+                              ? "bg-indigo-600 text-white border-indigo-600"
+                              : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700"
+                          }`}
+                        >
+                          {reason}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Quick Stepper Bar in Modal */}
             <div className="p-3 rounded-xl bg-gradient-to-r from-orange-500/10 via-amber-500/10 to-orange-500/10 border border-orange-200/60 dark:border-orange-900/40 flex items-center justify-between gap-2">
               <div>
@@ -1690,6 +1868,12 @@ export const ChatCrmView: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {qualityToast && (
+        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-xl border border-emerald-500/40 text-xs font-bold animate-in fade-in slide-in-from-bottom-2 duration-150">
+          {qualityToast}
         </div>
       )}
 

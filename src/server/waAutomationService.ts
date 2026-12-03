@@ -19,6 +19,7 @@ import {
   formatMetaAdsWaReport,
   getWibRollingDateRange,
 } from "../utils/metaAdAttribution";
+import { isSpamLead } from "../utils/leadQuality";
 
 export type FuStageKey = "1" | "2" | "3" | "4" | "5";
 
@@ -1044,7 +1045,7 @@ export class WaAutomationService {
     const slaHotMs = Math.max(1, config.slaHotLeadHours || 24) * 3_600_000;
 
     for (const lead of recentLeads) {
-      if (TERMINAL_LEAD_STATUSES.has(lead.status)) continue;
+      if (TERMINAL_LEAD_STATUSES.has(lead.status) || isSpamLead(lead)) continue;
 
       const member = resolveMember(lead);
       const isValidMemberForRun = Boolean(
@@ -1169,7 +1170,7 @@ export class WaAutomationService {
       }
 
       const sampleLeads = recentLeads
-        .filter((l) => !TERMINAL_LEAD_STATUSES.has(l.status) && (l.assignedSalesId === fallbackMember.id || l.assignedSalesName === fallbackMember.name))
+        .filter((l) => !TERMINAL_LEAD_STATUSES.has(l.status) && !isSpamLead(l) && (l.assignedSalesId === fallbackMember.id || l.assignedSalesName === fallbackMember.name))
         .slice(0, 3);
 
       const sampleLines =

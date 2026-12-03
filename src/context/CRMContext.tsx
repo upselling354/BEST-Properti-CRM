@@ -56,7 +56,13 @@ interface CRMContextType {
   updateLead: (lead: Lead) => void;
   deleteLead: (id: string) => void;
   addActivity: (activity: Omit<DailyActivity, "id">) => void;
-  addFollowUp: (leadId: string, history: Omit<FollowUpHistory, "id" | "date" | "performedBy">, nextStatus?: LeadStatus, nextStageChange?: number) => void;
+  addFollowUp: (
+    leadId: string,
+    history: Omit<FollowUpHistory, "id" | "date" | "performedBy">,
+    nextStatus?: LeadStatus,
+    nextStageChange?: number,
+    extraFields?: Partial<Pick<Lead, "leadQuality" | "nqReason">>
+  ) => void;
   addTeamMember: (member: Omit<TeamMember, "id">) => void;
   updateTeamMember: (member: TeamMember) => void;
   deleteTeamMember: (id: string, soft?: boolean) => void;
@@ -69,7 +75,11 @@ interface CRMContextType {
   bulkAddLeads: (newLeadsList: Lead[]) => void;
   bulkUpdateLeads: (updatedLeadsList: Lead[]) => void;
   bulkAssignLeads: (leadIds: string[], salesId: string) => void;
-  bulkUpdateLeadsStatus: (leadIds: string[], status: LeadStatus) => void;
+  bulkUpdateLeadsStatus: (
+    leadIds: string[],
+    status: LeadStatus,
+    extraFields?: Partial<Pick<Lead, "leadQuality" | "nqReason">>
+  ) => void;
   bulkUpdateLeadsCategory: (leadIds: string[], category: "Database Baru" | "Database Lama" | "Walk-In" | "Event") => void;
   bulkDeleteLeads: (leadIds: string[]) => void;
   addProject: (project: PropertyProject) => void;
@@ -1159,7 +1169,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const bulkUpdateLeadsStatus = (leadIds: string[], status: LeadStatus) => {
+  const bulkUpdateLeadsStatus = (
+    leadIds: string[],
+    status: LeadStatus,
+    extraFields?: Partial<Pick<Lead, "leadQuality" | "nqReason">>
+  ) => {
     setLeads((prev) =>
       prev.map((l) => {
         if (leadIds.includes(l.id)) {
@@ -1170,7 +1184,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             statusChanged = true;
             oldStatus = l.status;
           }
-          const finalLead = { ...l, status, updatedAt: new Date().toISOString() };
+          const finalLead: Lead = {
+            ...l,
+            status,
+            ...(extraFields || {}),
+            updatedAt: new Date().toISOString(),
+          };
           persistMutation("leads", l.id, "set", finalLead);
           if (statusChanged && oldStatus) {
             triggerMetaConversion(finalLead, oldStatus);
@@ -1184,7 +1203,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentUser?.id || "system",
       currentUser?.name || "System",
       "Bulk Status Update",
-      `Mengubah status untuk ${leadIds.length} leads secara massal menjadi ${status}`
+      `Mengubah status untuk ${leadIds.length} leads secara massal menjadi ${status}${extraFields?.leadQuality ? ` (${extraFields.leadQuality})` : ""}`
     );
   };
 
@@ -1339,7 +1358,8 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     leadId: string,
     historyData: Omit<FollowUpHistory, "id" | "date" | "performedBy">,
     nextStatus?: LeadStatus,
-    nextStageChange?: number
+    nextStageChange?: number,
+    extraFields?: Partial<Pick<Lead, "leadQuality" | "nqReason">>
   ) => {
     let updatedLeadObj: Lead | null = null;
     setLeads((prev) =>
@@ -1360,9 +1380,10 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             handleProjectCountTransition(l.namaProyek, l.status, finalStatus);
           }
 
-          const res = {
+          const res: Lead = {
             ...l,
             status: finalStatus,
+            ...(extraFields || {}),
             followUpStage: finalStage,
             lastFollowUpDate: new Date().toISOString(),
             updatedAt: new Date().toISOString(),

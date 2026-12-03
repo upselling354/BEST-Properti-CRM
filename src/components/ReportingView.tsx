@@ -63,6 +63,7 @@ import {
   getLeadMetaRepeatDatesWib,
 } from "../utils/metaAdAttribution";
 import { normalizePhone } from "../server/phoneUtils";
+import { computeLeadQualityBreakdown } from "../utils/leadQuality";
 
 // Extracted color palette for premium design aesthetics
 const COLORS = ["#1E3A8A", "#22C55E", "#EAB308", "#F97316", "#EC4899", "#8B5CF6", "#3B82F6", "#14B8A6"];
@@ -1274,9 +1275,12 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       })
       .sort((a, b) => b.count - a.count);
 
+    const qualitySummary = computeLeadQualityBreakdown(periodLeads);
+
     return {
       periodLeads,
       totalCount,
+      qualitySummary,
       breakdown,
       coldPct,
       warmPct,
@@ -2672,6 +2676,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           return sum + 15000000; // standard Booking fee of 15jt
         }, 0);
 
+        // Lead Quality 2nd-layer breakdown (Spam vs Suspect vs NQ vs Valid Net)
+        const salesQuality = computeLeadQualityBreakdown(salesLeads);
+
         // KPI conversion rates
         const rate = salesLeads.length > 0 ? Math.round((salesDealsCount / salesLeads.length) * 100) : 0;
 
@@ -2680,6 +2687,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
           nama: member.name,
           email: member.email,
           totalLeads: salesLeads.length,
+          spamCount: salesQuality.spamCount,
+          spamPct: salesQuality.spamPct,
+          suspectCount: salesQuality.suspectCount,
+          suspectPct: salesQuality.suspectPct,
+          nqCount: salesQuality.nqCount,
+          validLeads: salesQuality.validNetCount,
+          validPct: salesQuality.validNetPct,
           surveysCount: salesSurveyLeads.length,
           surveyLeadsList: salesSurveyLeads,
           aktivitasHarian: cumulativeActivities,
@@ -6795,6 +6809,139 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               </div>
 
               {/* ========================================================================= */}
+              {/* AUDIT KUALITAS INFLOW (GROSS vs SPAM vs SUSPECT vs NQ vs LEADS VALID NET) */}
+              {/* ========================================================================= */}
+              <div className="bg-slate-50/80 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-[11px] font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                      Audit Kualitas Leads: Gross vs Spam vs Suspect vs NQ vs Valid (Net)
+                    </h4>
+                    <p className="text-[10px] text-slate-500">
+                      Memisahkan traffic spam (bot/tak jelas), suspect (belum respon), dan not qualified (SLIK/budget/lokasi) untuk menilai kualitas iklan & leads valid.
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-mono font-bold px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                    Leads Valid Rate: {leadQualityAnalysis.qualitySummary.validNetPct}%
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Total Gross Leads (${leadQualityAnalysis.qualitySummary.totalGross})`,
+                        subtitle: "Seluruh prospek masuk pada periode & filter aktif (termasuk Spam & Suspect)",
+                        metricType: "leads",
+                        leadsList: leadQualityAnalysis.periodLeads,
+                      })
+                    }
+                    className="text-left p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-400 transition cursor-pointer"
+                  >
+                    <div className="text-[10px] font-bold uppercase text-slate-400">Total Gross</div>
+                    <div className="text-lg font-black font-mono text-slate-900 dark:text-white mt-0.5">
+                      {leadQualityAnalysis.qualitySummary.totalGross}
+                    </div>
+                    <div className="text-[9.5px] text-slate-500">100% Leads Masuk</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Leads Spam (${leadQualityAnalysis.qualitySummary.spamCount} • ${leadQualityAnalysis.qualitySummary.spamPct}%)`,
+                        subtitle: "Prospek spam promosi, bot, salah sambung, atau tidak jelas (dikecualikan dari WA Reminder)",
+                        metricType: "leads",
+                        leadsList: leadQualityAnalysis.qualitySummary.spamLeads,
+                      })
+                    }
+                    className="text-left p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-900/40 hover:border-rose-400 transition cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase text-rose-600 dark:text-rose-400">
+                      <span>🚫 Spam</span>
+                      <span>{leadQualityAnalysis.qualitySummary.spamPct}%</span>
+                    </div>
+                    <div className="text-lg font-black font-mono text-rose-700 dark:text-rose-300 mt-0.5">
+                      {leadQualityAnalysis.qualitySummary.spamCount}
+                    </div>
+                    <div className="text-[9.5px] text-rose-600/80 dark:text-rose-400/80">Tak Jelas / Bot</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Leads Suspect (${leadQualityAnalysis.qualitySummary.suspectCount} • ${leadQualityAnalysis.qualitySummary.suspectPct}%)`,
+                        subtitle: "Prospek baru klik / belum merespon (aktif masuk antrean pengingat FU 1-5)",
+                        metricType: "leads",
+                        leadsList: leadQualityAnalysis.qualitySummary.suspectLeads,
+                      })
+                    }
+                    className="text-left p-3 rounded-xl bg-sky-50/70 dark:bg-sky-950/20 border border-sky-200/70 dark:border-sky-900/40 hover:border-sky-400 transition cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase text-sky-600 dark:text-sky-400">
+                      <span>👀 Suspect</span>
+                      <span>{leadQualityAnalysis.qualitySummary.suspectPct}%</span>
+                    </div>
+                    <div className="text-lg font-black font-mono text-sky-700 dark:text-sky-300 mt-0.5">
+                      {leadQualityAnalysis.qualitySummary.suspectCount}
+                    </div>
+                    <div className="text-[9.5px] text-sky-600/80 dark:text-sky-400/80">Klik / Belum Respon</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Leads Not Qualified / NQ (${leadQualityAnalysis.qualitySummary.nqCount} • ${leadQualityAnalysis.qualitySummary.nqPct}%)`,
+                        subtitle: "Prospek sudah merespon namun terkendala SLIK, Budget, atau Lokasi (di luar Spam)",
+                        metricType: "leads",
+                        leadsList: leadQualityAnalysis.qualitySummary.nqLeads,
+                      })
+                    }
+                    className="text-left p-3 rounded-xl bg-slate-100/80 dark:bg-slate-900/60 border border-slate-300/70 dark:border-slate-700 hover:border-slate-500 transition cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">
+                      <span>❄️ NQ</span>
+                      <span>{leadQualityAnalysis.qualitySummary.nqPct}%</span>
+                    </div>
+                    <div className="text-lg font-black font-mono text-slate-800 dark:text-slate-200 mt-0.5">
+                      {leadQualityAnalysis.qualitySummary.nqCount}
+                    </div>
+                    <div className="text-[9.5px] text-slate-500">SLIK / Budget / Lokasi</div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDrillDownModal({
+                        isOpen: true,
+                        title: `Leads Valid Net (${leadQualityAnalysis.qualitySummary.validNetCount} • ${leadQualityAnalysis.qualitySummary.validNetPct}%)`,
+                        subtitle: "Total Leads Gross dikurangi Leads Spam",
+                        metricType: "leads",
+                        leadsList: leadQualityAnalysis.qualitySummary.validNetLeads,
+                      })
+                    }
+                    className="col-span-2 sm:col-span-1 text-left p-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-800/60 hover:border-emerald-500 transition cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">
+                      <span>✅ Valid (Net)</span>
+                      <span>{leadQualityAnalysis.qualitySummary.validNetPct}%</span>
+                    </div>
+                    <div className="text-lg font-black font-mono text-emerald-700 dark:text-emerald-300 mt-0.5">
+                      {leadQualityAnalysis.qualitySummary.validNetCount}
+                    </div>
+                    <div className="text-[9.5px] text-emerald-600/80 dark:text-emerald-400/80">Gross - Spam</div>
+                  </button>
+                </div>
+              </div>
+
+              {/* ========================================================================= */}
               {/* EVALUASI FUNNEL TARGET VS REALISASI (PLANNING BULANAN & KPI AUDIT) */}
               {/* ========================================================================= */}
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
@@ -8091,7 +8238,26 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => handleExportToCSV(salesPerformanceData, "peringkat-kinerja-sales")}
+                  onClick={() => {
+                    const exportSalesRows = salesPerformanceData.map((r, i) => ({
+                      Ranking: i + 1,
+                      "Nama Sales": r.nama,
+                      Email: r.email,
+                      "Total Leads (Gross)": r.totalLeads,
+                      "Leads Valid (Net)": r.validLeads,
+                      "Rasio Valid (%)": `${r.validPct}%`,
+                      Spam: r.spamCount,
+                      Suspect: r.suspectCount,
+                      NQ: r.nqCount,
+                      "Survei Lokasi": r.surveysCount,
+                      "Aktivitas Harian": r.aktivitasHarian,
+                      Booking: r.bookings,
+                      Closing: r.closings,
+                      "Revenue (IDR)": r.revenue,
+                      "Rasio Konversi (%)": `${r.rate}%`,
+                    }));
+                    handleExportToCSV(exportSalesRows, "peringkat-kinerja-sales");
+                  }}
                   className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer active:scale-95"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 animate-bounce" />
@@ -8126,6 +8292,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       <th className="py-3 px-4 text-center">Rangking</th>
                       <th className="py-3 px-4">Nama Agen Sales</th>
                       <th className="py-3 px-4 text-center">Prospek Terbina (Leads)</th>
+                      <th className="py-3 px-4 text-center">Kualitas Leads (Valid / Spam / Suspect)</th>
                       <th className="py-3 px-4 text-center">Mendatangkan Survei</th>
                       <th className="py-3 px-4 text-center">Aktivitas Harian (WhatsApp/Calls)</th>
                       <th className="py-3 px-4 text-center">Pencapaian Unit Deal</th>
@@ -8148,7 +8315,25 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                             {row.nama}
                             <span className="block text-[8.5px] text-slate-400 font-normal italic lowercase">{row.email}</span>
                           </td>
-                          <td className="py-3 px-4 text-center font-mono">{row.totalLeads} Prospek</td>
+                          <td className="py-3 px-4 text-center font-mono">
+                            <span className="font-bold text-slate-900 dark:text-white">{row.totalLeads}</span> Prospek
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <div className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                              Valid: {row.validLeads} ({row.validPct}%)
+                            </div>
+                            <div className="flex items-center justify-center gap-1.5 text-[9.5px] font-mono text-slate-500 mt-0.5">
+                              <span className="text-rose-600 dark:text-rose-400 font-semibold">Spam: {row.spamCount}</span>
+                              <span>•</span>
+                              <span className="text-sky-600 dark:text-sky-400 font-semibold">Suspect: {row.suspectCount}</span>
+                              {row.nqCount > 0 && (
+                                <>
+                                  <span>•</span>
+                                  <span>NQ: {row.nqCount}</span>
+                                </>
+                              )}
+                            </div>
+                          </td>
                           <td className="py-3 px-4 text-center">
                             <button
                               type="button"

@@ -39,8 +39,9 @@ import { callGeminiApi, extractErrorMessage } from "../lib/geminiClient";
 import { AiSessionGate } from "./AiSessionGate";
 const ImportLeadsModal = lazy(() => import("./ImportLeadsModal").then(m => ({ default: m.ImportLeadsModal })));
 const PrintableSalesReportModal = lazy(() => import("./PrintableSalesReportModal").then(m => ({ default: m.PrintableSalesReportModal })));
-import { Lead, LeadStatus, TeamMember } from "../types";
+import { Lead, LeadQualityCategory, LeadStatus, TeamMember } from "../types";
 import { getWibDateString, toWibDateString } from "../utils/metaAdAttribution";
+import { NQ_REASON_PRESETS, SPAM_REASON_PRESETS, resolveLeadQuality } from "../utils/leadQuality";
 
 const getLocalDateString = () => {
   const d = new Date();
@@ -204,6 +205,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     return () => clearTimeout(timer);
   }, [searchInput]);
   const [statusFilter, setStatusFilter] = useState("All");
+  const [qualityFilter, setQualityFilter] = useState<"All" | "Suspect" | "Spam" | "NQ" | "ValidNet">("All");
   const [sourceFilter, setSourceFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [paymentFilter, setPaymentFilter] = useState("All");
@@ -461,6 +463,12 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
       // 3. Dropdowns filters
       const matchesStatus = statusFilter === "All" || lead.status === statusFilter;
+      const resolvedQuality = resolveLeadQuality(lead);
+      const matchesQuality =
+        qualityFilter === "All" ||
+        (qualityFilter === "ValidNet"
+          ? resolvedQuality !== "Spam"
+          : resolvedQuality === qualityFilter);
       const matchesSource = sourceFilter === "All" || lead.sumberLeads === sourceFilter;
       const createdWibStr = lead.createdAt ? toWibDateString(lead.createdAt) : "";
       const lastInboundWibStr = lead.lastInboundAt ? toWibDateString(lead.lastInboundAt) : "";
@@ -489,7 +497,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         return inRange(createdWibStr) || inRange(lastInboundWibStr);
       })();
 
-      return matchesSearch && matchesGlobalProj && matchesStatus && matchesSource && matchesCategory && matchesPayment && matchesSales && matchesDateRange;
+      return matchesSearch && matchesGlobalProj && matchesStatus && matchesQuality && matchesSource && matchesCategory && matchesPayment && matchesSales && matchesDateRange;
     }).sort((a, b) => {
       if (sortBy === "createdAt-desc") {
         const dateA = a.lastInboundAt && a.lastInboundAt > (a.createdAt || "") ? a.lastInboundAt : (a.createdAt || "");
@@ -518,7 +526,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       }
       return 0;
     });
-  }, [leads, currentUser, searchTerm, currentFilterProject, statusFilter, sourceFilter, categoryFilter, paymentFilter, salesFilter, startDate, endDate, sortBy]);
+  }, [leads, currentUser, searchTerm, currentFilterProject, statusFilter, qualityFilter, sourceFilter, categoryFilter, paymentFilter, salesFilter, startDate, endDate, sortBy]);
 
   // Smart Pagination computed values
   const totalPages = Math.ceil(filteredList.length / (pageSize >= 9999 ? (filteredList.length || 1) : pageSize)) || 1;
@@ -623,6 +631,12 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   };
 
   const handlePromoteLead = (leadId: string, currentStatus: LeadStatus, currentStage: number, nextStatus: LeadStatus) => {
+    const extraFields =
+      nextStatus === "Not Qualified (NQ)"
+        ? { leadQuality: "NQ" as LeadQualityCategory, nqReason: "Tidak Memenuhi Kualifikasi" }
+        : nextStatus !== "Cold Leads"
+          ? { nqReason: "" }
+          : undefined;
     addFollowUp(
       leadId,
       {
@@ -632,8 +646,51 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         type: "whatsapp",
       },
       nextStatus,
-      currentStage
+      currentStage,
+      extraFields
     );
+  };
+
+  const handleClassifyLeadQuality = (
+    lead: Lead,
+    quality: LeadQualityCategory,
+    reason?: string
+  ) => {
+    const targetStatus: LeadStatus = quality === "Suspect" ? "Cold Leads" : "Not Qualified (NQ)";
+    const resolvedReason =
+      quality === "Suspect"
+        ? ""
+        : reason || (quality === "Spam" ? "Spam Promosi / Tidak Jelas" : "Tidak Memenuhi Kualifikasi");
+    const noteText =
+      quality === "Suspect"
+        ? "Klasifikasi 1-klik: Suspect (hanya klik / belum respon — tetap masuk pengingat FU)"
+        : quality === "Spam"
+          ? `Klasifikasi 1-klik: Spam (${resolvedReason}) — pengingat WA otomatis dihentikan`
+          : `Klasifikasi 1-klik: Not Qualified / NQ (${resolvedReason})`;
+
+    addFollowUp(
+      lead.id,
+      {
+        stage: lead.followUpStage || 1,
+        note: noteText,
+        status: targetStatus,
+        type: "system",
+      },
+      targetStatus,
+      lead.followUpStage || 1,
+      {
+        leadQuality: quality,
+        nqReason: resolvedReason,
+      }
+    );
+
+    setQuickToast({
+      message: `✓ "${lead.nama}" ditandai sebagai ${quality}${resolvedReason ? ` (${resolvedReason})` : ""}`,
+      type: "success",
+    });
+    setTimeout(() => {
+      setQuickToast(null);
+    }, 3000);
   };
 
   // AI WhatsApp and Analysis Generation triggers inside drawer
@@ -944,6 +1001,27 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               <option value="Refund">Refund (Batal/Reject)</option>
               <option value="Closing">Closing</option>
               <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
+            </select>
+          </div>
+
+          {/* Quality filter (Layer 2: Suspect / Spam / NQ / Valid Net) */}
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
+            <Sparkles className="w-3 h-3 text-indigo-500 shrink-0" />
+            <span>Kualitas:</span>
+            <select
+              value={qualityFilter}
+              onChange={(e) => {
+                setQualityFilter(e.target.value as any);
+                setCurrentPage(1);
+              }}
+              className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
+              title="Filter Kualitas Lead (Suspect, Spam, NQ, atau Valid Non-Spam)"
+            >
+              <option value="All">Semua Kualitas</option>
+              <option value="ValidNet">Leads Valid (Non-Spam)</option>
+              <option value="Suspect">Suspect (Belum Respon)</option>
+              <option value="Spam">Spam / Tak Jelas</option>
+              <option value="NQ">Not Qualified (NQ)</option>
             </select>
           </div>
 
@@ -1266,27 +1344,70 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         </div>
                       </td>
                       <td className="py-3 px-4">
-                        {lead.status === "Not Qualified (NQ)" ? (
-                          getLeadNqTier(lead) === "hot" ? (
-                            <span 
-                              className="px-2 py-0.5 text-[9.5px] font-extrabold rounded-full bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 flex items-center gap-1 inline-flex shadow-xs"
-                              title="🔥 HOT NQ: Pernah survei / minat tinggi / kendala KPR perbankan. Prioritas tinggi untuk dialihkan ke bank lain atau tipe rumah lain."
-                            >
-                              <span>🔥 Hot NQ</span>
-                            </span>
-                          ) : (
-                            <span 
-                              className="px-2 py-0.5 text-[9.5px] font-bold rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30 flex items-center gap-1 inline-flex"
-                              title="❄️ COLD NQ: Spam / nomor tidak aktif / cari subsidi jauh di bawah harga."
-                            >
-                              <span>❄️ Cold NQ</span>
-                            </span>
-                          )
-                        ) : (
-                          <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${statusColors[lead.status] || "bg-slate-100"}`}>
-                            {lead.status}
-                          </span>
-                        )}
+                        {(() => {
+                          const q = resolveLeadQuality(lead);
+                          if (lead.status === "Not Qualified (NQ)") {
+                            if (q === "Spam") {
+                              return (
+                                <div className="flex flex-col items-start gap-0.5">
+                                  <span
+                                    className="px-2 py-0.5 text-[9.5px] font-extrabold rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 inline-flex items-center gap-1"
+                                    title={`🚫 SPAM: ${lead.nqReason || "Pesan promosi / tidak jelas / bot — dikecualikan dari pengingat FU"}`}
+                                  >
+                                    <span>🚫 Spam</span>
+                                  </span>
+                                  {lead.nqReason && (
+                                    <span className="text-[9px] text-slate-400 truncate max-w-[130px]" title={lead.nqReason}>
+                                      {lead.nqReason}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            }
+                            return (
+                              <div className="flex flex-col items-start gap-0.5">
+                                {getLeadNqTier(lead) === "hot" ? (
+                                  <span
+                                    className="px-2 py-0.5 text-[9.5px] font-extrabold rounded-full bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 inline-flex items-center gap-1 shadow-xs"
+                                    title="🔥 HOT NQ: Pernah survei / minat tinggi / kendala KPR perbankan. Prioritas tinggi untuk dialihkan ke bank lain atau tipe rumah lain."
+                                  >
+                                    <span>🔥 Hot NQ</span>
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="px-2 py-0.5 text-[9.5px] font-bold rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30 inline-flex items-center gap-1"
+                                    title="❄️ NQ: Tidak memenuhi kriteria produk/budget/lokasi."
+                                  >
+                                    <span>❄️ Cold NQ</span>
+                                  </span>
+                                )}
+                                {lead.nqReason && (
+                                  <span className="text-[9px] text-slate-400 truncate max-w-[130px]" title={lead.nqReason}>
+                                    {lead.nqReason}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          }
+                          return (
+                            <div className="flex flex-col items-start gap-0.5">
+                              <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${statusColors[lead.status] || "bg-slate-100"}`}>
+                                {lead.status}
+                              </span>
+                              {lead.status === "Cold Leads" && (
+                                <span
+                                  className={`px-1.5 py-0.2 text-[8.5px] font-bold rounded ${
+                                    q === "Spam"
+                                      ? "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                                      : "bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300"
+                                  }`}
+                                >
+                                  {q === "Spam" ? "🚫 Spam" : "👀 Suspect"}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 px-4">
                         <span className="text-slate-500 dark:text-slate-400 text-[10px] font-semibold">{lead.sumberLeads}</span>
@@ -1488,27 +1609,48 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     </div>
 
                     {/* Status badge */}
-                    {lead.status === "Not Qualified (NQ)" ? (
-                      getLeadNqTier(lead) === "hot" ? (
-                        <span 
-                          className="px-2 py-0.5 text-[9.5px] font-extrabold rounded-full bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 flex items-center gap-1 shrink-0"
-                          title="🔥 HOT NQ: Pernah survei / minat tinggi / kendala KPR perbankan"
-                        >
-                          🔥 Hot NQ
-                        </span>
-                      ) : (
-                        <span 
-                          className="px-2 py-0.5 text-[9.5px] font-bold rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30 flex items-center gap-1 shrink-0"
-                          title="❄️ COLD NQ: Spam / nomor tidak aktif / bukan target pasar"
-                        >
-                          ❄️ Cold NQ
-                        </span>
-                      )
-                    ) : (
-                      <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full shrink-0 ${statusColors[lead.status] || "bg-slate-100"}`}>
-                        {lead.status}
-                      </span>
-                    )}
+                    {(() => {
+                      const q = resolveLeadQuality(lead);
+                      if (lead.status === "Not Qualified (NQ)") {
+                        if (q === "Spam") {
+                          return (
+                            <span
+                              className="px-2 py-0.5 text-[9.5px] font-extrabold rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 flex items-center gap-1 shrink-0"
+                              title={lead.nqReason || "Spam / Tidak Jelas"}
+                            >
+                              🚫 Spam
+                            </span>
+                          );
+                        }
+                        return getLeadNqTier(lead) === "hot" ? (
+                          <span
+                            className="px-2 py-0.5 text-[9.5px] font-extrabold rounded-full bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-orange-700 dark:text-orange-300 border border-orange-500/30 flex items-center gap-1 shrink-0"
+                            title="🔥 HOT NQ: Pernah survei / minat tinggi / kendala KPR perbankan"
+                          >
+                            🔥 Hot NQ
+                          </span>
+                        ) : (
+                          <span
+                            className="px-2 py-0.5 text-[9.5px] font-bold rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-400 border border-slate-500/30 flex items-center gap-1 shrink-0"
+                            title={lead.nqReason || "Not Qualified"}
+                          >
+                            ❄️ Cold NQ
+                          </span>
+                        );
+                      }
+                      return (
+                        <div className="flex flex-col items-end gap-0.5 shrink-0">
+                          <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full ${statusColors[lead.status] || "bg-slate-100"}`}>
+                            {lead.status}
+                          </span>
+                          {lead.status === "Cold Leads" && (
+                            <span className="text-[8.5px] font-bold text-sky-600 dark:text-sky-400">
+                              {q === "Spam" ? "🚫 Spam" : "👀 Suspect"}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Project and Unit Info */}
@@ -1798,6 +1940,104 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                       </button>
                     )}
                   </div>
+                </div>
+              );
+            })()}
+
+            {/* 1-Click Lead Quality Classification Bar (Suspect / Spam / NQ) */}
+            {(() => {
+              const resolvedQ = resolveLeadQuality(activeLead);
+              const isTerminalDeal = activeLead.status === "Booking" || activeLead.status === "Closing";
+              if (isTerminalDeal) return null;
+
+              return (
+                <div className="bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 px-4 py-2 space-y-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-[10px]">
+                      <span className="font-bold uppercase tracking-wider text-slate-400">Kualitas:</span>
+                      <span
+                        className={`px-2 py-0.5 rounded font-extrabold ${
+                          resolvedQ === "Spam"
+                            ? "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+                            : resolvedQ === "NQ"
+                              ? "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                              : resolvedQ === "Suspect"
+                                ? "bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300"
+                                : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                        }`}
+                      >
+                        {resolvedQ === "Progressed" ? "Valid (Terkualifikasi)" : resolvedQ}
+                      </span>
+                      {activeLead.nqReason && (resolvedQ === "Spam" || resolvedQ === "NQ") && (
+                        <span className="text-[10px] text-slate-500 truncate max-w-[140px]" title={activeLead.nqReason}>
+                          • {activeLead.nqReason}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleClassifyLeadQuality(activeLead, "Suspect")}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer border ${
+                          resolvedQ === "Suspect"
+                            ? "bg-sky-600 text-white border-sky-600 shadow-xs"
+                            : "bg-white dark:bg-slate-950 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800 hover:bg-sky-50 dark:hover:bg-sky-950/40"
+                        }`}
+                        title="Hanya klik / belum respon — tetap aktif di pengingat FU 1-5"
+                      >
+                        👀 Suspect
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleClassifyLeadQuality(activeLead, "Spam", "Spam Promosi / Tidak Jelas")}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer border ${
+                          resolvedQ === "Spam"
+                            ? "bg-rose-600 text-white border-rose-600 shadow-xs"
+                            : "bg-white dark:bg-slate-950 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                        }`}
+                        title="Spam promosi / bot / salah sambung — hentikan pengingat FU otomatis"
+                      >
+                        🚫 Spam
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleClassifyLeadQuality(activeLead, "NQ", "Tidak Memenuhi Kualifikasi")}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all cursor-pointer border ${
+                          resolvedQ === "NQ"
+                            ? "bg-slate-700 text-white border-slate-700 shadow-xs"
+                            : "bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        }`}
+                        title="Sudah respon tapi tidak masuk kriteria (SLIK, Budget, Lokasi)"
+                      >
+                        ❄️ NQ
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick 1-click reason chips when Spam or NQ */}
+                  {(resolvedQ === "NQ" || resolvedQ === "Spam") && (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      <span className="text-[9px] font-semibold text-slate-400 mr-0.5">Alasan:</span>
+                      {(resolvedQ === "Spam" ? SPAM_REASON_PRESETS : NQ_REASON_PRESETS).map((reason) => {
+                        const isSelected = activeLead.nqReason === reason;
+                        return (
+                          <button
+                            key={reason}
+                            type="button"
+                            onClick={() => handleClassifyLeadQuality(activeLead, resolvedQ, reason)}
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-semibold cursor-pointer border transition-colors ${
+                              isSelected
+                                ? "bg-indigo-600 text-white border-indigo-600"
+                                : "bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400"
+                            }`}
+                          >
+                            {reason}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -2993,10 +3233,18 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                   <TrendingUp className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   <select
                     onChange={(e) => {
-                      if (e.target.value) {
-                        bulkUpdateLeadsStatus(selectedLeadIds, e.target.value as any);
-                        setSelectedLeadIds([]);
+                      const val = e.target.value;
+                      if (!val) return;
+                      if (val === "__QUALITY__:Suspect") {
+                        bulkUpdateLeadsStatus(selectedLeadIds, "Cold Leads", { leadQuality: "Suspect", nqReason: "" });
+                      } else if (val === "__QUALITY__:Spam") {
+                        bulkUpdateLeadsStatus(selectedLeadIds, "Not Qualified (NQ)", { leadQuality: "Spam", nqReason: "Spam Promosi / Tidak Jelas" });
+                      } else if (val === "__QUALITY__:NQ") {
+                        bulkUpdateLeadsStatus(selectedLeadIds, "Not Qualified (NQ)", { leadQuality: "NQ", nqReason: "Tidak Memenuhi Kualifikasi" });
+                      } else {
+                        bulkUpdateLeadsStatus(selectedLeadIds, val as any);
                       }
+                      setSelectedLeadIds([]);
                     }}
                     defaultValue=""
                     className="bg-slate-950 hover:bg-slate-900 text-xs text-slate-200 border border-slate-800 rounded-lg py-1.5 px-2.5 font-medium cursor-pointer focus:outline-none focus:border-emerald-500 transition-colors"
@@ -3012,6 +3260,11 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     <option value="Refund">Refund</option>
                     <option value="Closing">Closing</option>
                     <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
+                    <optgroup label="Klasifikasi Kualitas">
+                      <option value="__QUALITY__:Suspect">👀 Tandai Suspect (Belum Respon)</option>
+                      <option value="__QUALITY__:Spam">🚫 Tandai Spam (Stop FU)</option>
+                      <option value="__QUALITY__:NQ">❄️ Tandai NQ (Tak Sesuai)</option>
+                    </optgroup>
                   </select>
                 </div>
 
@@ -3185,10 +3438,18 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
                   <select
                     onChange={(e) => {
-                      if (e.target.value) {
-                        bulkUpdateLeadsStatus(selectedLeadIds, e.target.value as any);
-                        setSelectedLeadIds([]);
+                      const val = e.target.value;
+                      if (!val) return;
+                      if (val === "__QUALITY__:Suspect") {
+                        bulkUpdateLeadsStatus(selectedLeadIds, "Cold Leads", { leadQuality: "Suspect", nqReason: "" });
+                      } else if (val === "__QUALITY__:Spam") {
+                        bulkUpdateLeadsStatus(selectedLeadIds, "Not Qualified (NQ)", { leadQuality: "Spam", nqReason: "Spam Promosi / Tidak Jelas" });
+                      } else if (val === "__QUALITY__:NQ") {
+                        bulkUpdateLeadsStatus(selectedLeadIds, "Not Qualified (NQ)", { leadQuality: "NQ", nqReason: "Tidak Memenuhi Kualifikasi" });
+                      } else {
+                        bulkUpdateLeadsStatus(selectedLeadIds, val as any);
                       }
+                      setSelectedLeadIds([]);
                     }}
                     defaultValue=""
                     className="w-full bg-slate-950 text-[11px] text-slate-200 border border-slate-800 rounded-lg p-2 font-medium focus:outline-none"
@@ -3204,6 +3465,11 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                     <option value="Refund">Refund</option>
                     <option value="Closing">Closing</option>
                     <option value="Not Qualified (NQ)">Not Qualified (NQ)</option>
+                    <optgroup label="Klasifikasi Kualitas">
+                      <option value="__QUALITY__:Suspect">👀 Tandai Suspect</option>
+                      <option value="__QUALITY__:Spam">🚫 Tandai Spam</option>
+                      <option value="__QUALITY__:NQ">❄️ Tandai NQ</option>
+                    </optgroup>
                   </select>
                 </div>
               </div>
