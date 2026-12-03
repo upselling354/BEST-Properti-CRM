@@ -10,6 +10,8 @@ import {
   onAuthStateChanged 
 } from "firebase/auth";
 import { standardizeSumberLeads } from "../utils/leadStandardizer";
+import { establishAiSessionWithFirebase, logoutAiSession } from "../lib/geminiClient";
+import { crmApiFetch } from "../lib/authFetch";
 import { 
   getPendingMutations, 
   enqueuePendingMutation, 
@@ -1342,6 +1344,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     persistMutation("team_members", member.id, "set", updatedMember);
     setCurrentUser(updatedMember);
 
+    // Single source of truth for Firebase Auth -> HttpOnly AI Session sync (non-blocking; never blocks CRM login)
+    if (auth.currentUser) {
+      establishAiSessionWithFirebase().catch(() => {});
+    }
+
     addActivityLog(member.id, member.name, "Login", "Melakukan login sistem via Firebase Authentication");
     return { success: true };
   };
@@ -1350,6 +1357,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (currentUser) {
       addActivityLog(currentUser.id, currentUser.name, "Logout", "Keluar dari sistem secara manual");
     }
+    logoutAiSession().catch(() => {});
     await signOut(auth).catch(e => console.error("Firebase auth sign out error:", e));
     setCurrentUser(null);
   };
@@ -1839,7 +1847,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           diffAvailable -= 1;
         } else if (newStatus === "Closing") {
           diffSold += 1;
-          diffAvailable += 1;
+          diffAvailable -= 1;
         }
 
         const updatedProj = {
@@ -2103,7 +2111,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     try {
-      const response = await fetch("/api/meta/conversion", {
+      const response = await crmApiFetch("/api/meta/conversion", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

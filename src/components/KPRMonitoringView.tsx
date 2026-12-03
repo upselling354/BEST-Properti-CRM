@@ -417,16 +417,38 @@ export const KPRMonitoringView: React.FC = () => {
     XLSX.writeFile(wb, `Laporan_Monitoring_KPR_${dateStr}.xlsx`);
   };
 
-  // Print PDF / Print Window
+  // Print PDF via hidden iframe (popup-safe & HTML-escaped)
   const handlePrintPDF = () => {
     if (filteredKprs.length === 0) {
-      alert("Tidak ada data KPR untuk dicetak.");
       return;
     }
 
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
-      alert("Gagal membuka jendela cetak. Mohon izinkan popup di browser Anda.");
+    const esc = (val: unknown): string =>
+      String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "none";
+    iframe.style.zIndex = "-9999";
+    document.body.appendChild(iframe);
+
+    const printDoc = iframe.contentWindow?.document;
+    if (!printDoc) {
+      try {
+        document.body.removeChild(iframe);
+      } catch {
+        // ignore
+      }
+      window.print();
       return;
     }
 
@@ -441,7 +463,7 @@ export const KPRMonitoringView: React.FC = () => {
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Laporan Monitoring KPR & Financing - ${new Date().toISOString().split("T")[0]}</title>
+        <title>Laporan Monitoring KPR & Financing - ${esc(new Date().toISOString().split("T")[0])}</title>
         <style>
           @page { size: A4 landscape; margin: 10mm; }
           body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 11px; color: #0f172a; margin: 0; padding: 15px; }
@@ -477,9 +499,9 @@ export const KPRMonitoringView: React.FC = () => {
             <div class="subtitle">Sistem Informasi CRM Properti & Pemantauan Berkas Bank</div>
           </div>
           <div class="meta">
-            <div><strong>Dicetak Pada:</strong> ${printDate}</div>
+            <div><strong>Dicetak Pada:</strong> ${esc(printDate)}</div>
             <div><strong>Total Data:</strong> ${filteredKprs.length} Konsumen</div>
-            <div><strong>Filter Proyek:</strong> ${filterProject} | <strong>Bank:</strong> ${filterBank}</div>
+            <div><strong>Filter Proyek:</strong> ${esc(filterProject)} | <strong>Bank:</strong> ${esc(filterBank)}</div>
           </div>
         </div>
 
@@ -532,14 +554,14 @@ export const KPRMonitoringView: React.FC = () => {
               return `
                 <tr>
                   <td style="text-align: center;">${idx + 1}</td>
-                  <td style="font-weight: 800; color: #0f172a;">${kpr.leadName}</td>
-                  <td>${kpr.projectName}<br><small style="color:#64748b;">${kpr.unitType}</small></td>
-                  <td><strong>${kpr.bankName}</strong></td>
-                  <td>${startDate}</td>
+                  <td style="font-weight: 800; color: #0f172a;">${esc(kpr.leadName)}</td>
+                  <td>${esc(kpr.projectName)}<br><small style="color:#64748b;">${esc(kpr.unitType)}</small></td>
+                  <td><strong>${esc(kpr.bankName)}</strong></td>
+                  <td>${esc(startDate)}</td>
                   <td style="text-align: center;">${docsCount}/7 (${docsPct}%)</td>
-                  <td>${kpr.coachingStatus}</td>
-                  <td>${kpr.interviewStatus}</td>
-                  <td><span class="badge ${badgeClass}">${kpr.creditApprovalStatus}</span></td>
+                  <td>${esc(kpr.coachingStatus)}</td>
+                  <td>${esc(kpr.interviewStatus)}</td>
+                  <td><span class="badge ${badgeClass}">${esc(kpr.creditApprovalStatus)}</span></td>
                   <td style="font-weight: 800; color: #047857;">Rp ${(kpr.approvedPlafon || 0).toLocaleString("id-ID")}</td>
                   <td style="text-align: center; font-weight: 800;">${processDays !== null ? processDays + " hr" : "-"}</td>
                 </tr>
@@ -556,18 +578,25 @@ export const KPRMonitoringView: React.FC = () => {
             <div><strong>Manager KPR & Marketing</strong></div>
           </div>
         </div>
-
-        <script>
-          window.onload = function() {
-            window.print();
-          };
-        </script>
       </body>
       </html>
     `;
 
-    printWindow.document.write(htmlContent);
-    printWindow.document.close();
+    printDoc.open();
+    printDoc.write(htmlContent);
+    printDoc.close();
+
+    setTimeout(() => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+      setTimeout(() => {
+        try {
+          document.body.removeChild(iframe);
+        } catch {
+          // ignore
+        }
+      }, 1500);
+    }, 300);
   };
 
   return (

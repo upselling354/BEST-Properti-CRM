@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { callGeminiApi, extractErrorMessage, getStatusGuidance } from "../lib/geminiClient";
+import { AiSessionGate } from "./AiSessionGate";
 
 interface ChatMessage {
   id: string;
@@ -232,7 +233,7 @@ export const AiAssistantView: React.FC = () => {
         pembayaran: activeLead.pembayaran,
       } : null,
       totalProjectsCount: projects.length,
-      availableProjects: projects.map(p => p.nama),
+      availableProjects: projects.map(p => p.name),
     };
 
     try {
@@ -305,6 +306,9 @@ export const AiAssistantView: React.FC = () => {
           <span>Hapus Riwayat Chat</span>
         </button>
       </div>
+
+      {/* Inline AI Session & Live Quota Bar (zero impact on CRM login) */}
+      <AiSessionGate />
 
       {/* Grid: Context & AI Controls vs Conversational Panel */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">

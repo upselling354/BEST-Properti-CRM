@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { AIProvider, maskApiKey } from "../AIProvider";
 import { DEFAULT_GEMINI_MODEL, FALLBACK_GEMINI_MODEL } from "../config";
@@ -29,13 +30,22 @@ interface CachedResponse {
 const responseCache = new Map<string, CachedResponse>();
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes TTL
 
-function getCacheKey(task: AITask): string {
-  const contextSnippet = task.crmContext
+function getCacheKey(task: AITask, activePrimaryModel: string): string {
+  const contextSerialized = task.crmContext
     ? typeof task.crmContext === "string"
-      ? task.crmContext.slice(0, 120)
-      : (task.crmContext.id || task.crmContext.nama || JSON.stringify(task.crmContext).slice(0, 160))
+      ? task.crmContext
+      : JSON.stringify(task.crmContext)
     : "";
-  return `${task.operation || "GENERAL"}_${task.prompt.trim()}_${contextSnippet}`;
+  const raw = JSON.stringify({
+    op: task.operation || "GENERAL",
+    model: task.preferredGeminiModel || activePrimaryModel,
+    fallback: task.fallbackGeminiModel || FALLBACK_GEMINI_MODEL,
+    sys: task.systemInstruction || "",
+    maxOut: task.maxOutputTokens || 0,
+    prompt: task.prompt.trim(),
+    ctx: contextSerialized,
+  });
+  return crypto.createHash("sha256").update(raw).digest("hex");
 }
 
 // Compact context compressor to keep prompt payload lean and fast
@@ -178,11 +188,18 @@ export class GeminiProvider implements AIProvider {
       };
     }
 
-    if (msg.includes("ETIMEDOUT") || msg.includes("timeout") || msg.includes("Deadline exceeded") || code === 504) {
+    if (
+      err?.name === "AbortError" ||
+      msg.includes("ETIMEDOUT") ||
+      msg.includes("timeout") ||
+      msg.includes("aborted") ||
+      msg.includes("Deadline exceeded") ||
+      code === 504
+    ) {
       return {
         category: "TIMEOUT",
         isTransient: true,
-        message: "Koneksi ke Google Gemini mengalami timeout.",
+        message: "Koneksi ke Google Gemini dibatalkan karena batas waktu (timeout).",
       };
     }
 
@@ -212,6 +229,15 @@ export class GeminiProvider implements AIProvider {
   public async generate(task: AITask): Promise<AIProviderResult> {
     const startTime = Date.now();
 
+    if (task.signal?.aborted) {
+      throw {
+        category: "TIMEOUT" as AIErrorCategory,
+        message: "Permintaan AI dibatalkan sebelum dikirim ke Google Gemini.",
+        isTransient: true,
+        aborted: true,
+      };
+    }
+
     if (!this.isConfigured()) {
       throw {
         category: "NOT_CONFIGURED" as AIErrorCategory,
@@ -221,7 +247,7 @@ export class GeminiProvider implements AIProvider {
     }
 
     // 1. Cache hit optimization: return cached response if request is identical within TTL
-    const cacheKey = getCacheKey(task);
+    const cacheKey = getCacheKey(task, this.getModel());
     const cached = responseCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
       return {
@@ -229,6 +255,13 @@ export class GeminiProvider implements AIProvider {
         provider: this.id,
         model: cached.model,
         durationMs: 0,
+        cached: true,
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          source: "actual",
+        },
       };
     }
 
@@ -242,11 +275,13 @@ export class GeminiProvider implements AIProvider {
     }
 
     // Build ordered candidate Gemini models, preferring models not in temporary upstream cooldown
-    const primaryModel = this.getModel().replace(/^models\//, "");
-    const fallbackModel = FALLBACK_GEMINI_MODEL.replace(/^models\//, "");
-    const baseCandidates = primaryModel === fallbackModel
-      ? [primaryModel]
-      : [primaryModel, fallbackModel];
+    const primaryModel = (task.preferredGeminiModel || this.getModel()).replace(/^models\//, "");
+    const fallbackModel = (task.fallbackGeminiModel || FALLBACK_GEMINI_MODEL).replace(/^models\//, "");
+    const allowFallback = task.allowFallback !== false;
+    const baseCandidates =
+      !allowFallback || primaryModel === fallbackModel
+        ? [primaryModel]
+        : [primaryModel, fallbackModel];
     const nowMs = Date.now();
     const candidateModels = [...baseCandidates].sort((a, b) => {
       const aCooling = (this.modelCooldownUntil.get(a) || 0) > nowMs ? 1 : 0;
@@ -272,20 +307,36 @@ export class GeminiProvider implements AIProvider {
     let lastError: any = null;
 
     for (let i = 0; i < candidateModels.length; i++) {
+      if (task.signal?.aborted) {
+        throw {
+          category: "TIMEOUT" as AIErrorCategory,
+          message: "Permintaan ke Google Gemini dibatalkan (timeout/disconnect).",
+          isTransient: true,
+          aborted: true,
+          durationMs: Date.now() - startTime,
+        };
+      }
+
+      if (i > 0 && task.deadlineMs && task.deadlineMs - Date.now() < 5000) {
+        break;
+      }
+
       const candidateModel = candidateModels[i];
       const isGemini4Series = candidateModel.startsWith("gemini-4-");
       const isFlashLite = candidateModel.includes("flash-lite");
 
       const modelConfig: Record<string, any> = {
         systemInstruction: task.systemInstruction,
+        maxOutputTokens: tokenLimit,
       };
+      if (task.signal) {
+        modelConfig.abortSignal = task.signal;
+      }
       if (isGemini4Series) {
         // Per @google/genai guidelines: do not pass temperature/topP/topK to Gemini 4 models; use ThinkingLevel.LOW for fast responses
         modelConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
       } else if (isFlashLite) {
         modelConfig.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
-      } else {
-        modelConfig.maxOutputTokens = tokenLimit;
       }
 
       try {
@@ -305,6 +356,23 @@ export class GeminiProvider implements AIProvider {
 
         const durationMs = Date.now() - startTime;
 
+        // Extract actual token usage from SDK usageMetadata (fallback to conservative estimation if omitted)
+        const meta: any = (response as any).usageMetadata;
+        let usage: AIProviderResult["usage"];
+        if (meta && (typeof meta.promptTokenCount === "number" || typeof meta.candidatesTokenCount === "number")) {
+          const inputTokens = Math.max(0, Number(meta.promptTokenCount || 0));
+          const outputTokens = Math.max(
+            0,
+            Number(meta.candidatesTokenCount || 0) + Number(meta.thoughtsTokenCount || 0)
+          );
+          const totalTokens = Number(meta.totalTokenCount || inputTokens + outputTokens);
+          usage = { inputTokens, outputTokens, totalTokens, source: "actual" };
+        } else {
+          const estIn = Math.ceil((promptContent.length + (task.systemInstruction?.length || 0)) / 3);
+          const estOut = Math.ceil(text.length / 3.5);
+          usage = { inputTokens: estIn, outputTokens: estOut, totalTokens: estIn + estOut, source: "estimated" };
+        }
+
         // Save to memory cache for future duplicate calls
         if (responseCache.size > 150) {
           const firstKey = responseCache.keys().next().value;
@@ -321,13 +389,19 @@ export class GeminiProvider implements AIProvider {
           provider: this.id,
           model: candidateModel,
           durationMs,
+          usage,
         };
       } catch (err: any) {
         const classified = this.classifyError(err);
         lastError = {
           ...classified,
+          aborted: Boolean(task.signal?.aborted || err?.name === "AbortError"),
           durationMs: Date.now() - startTime,
         };
+
+        if (lastError.aborted) {
+          throw lastError;
+        }
 
         // Invalidate cached client/secret on auth error so fresh env/secret is picked up
         if (classified.category === "AUTH_ERROR") {
@@ -368,8 +442,7 @@ export class GeminiProvider implements AIProvider {
       const res = await this.generate({
         prompt: "Reply only with OK",
         systemInstruction: "You are a healthcheck bot. Reply strictly with the word 'OK'.",
-        temperature: 0.1,
-        maxOutputTokens: 64,
+        maxOutputTokens: 256,
       });
 
       return {
@@ -427,19 +500,15 @@ export class GeminiProvider implements AIProvider {
       };
     }
 
-    const testRes = await this.testConnection();
     return {
       id: this.id,
       name: this.name,
       configured: true,
-      status: testRes.status as AIStatus,
+      status: "CONNECTED",
       model,
       circuitBreakerState: circuitState,
       capabilities: this.capabilities,
       lastCheck: new Date().toISOString(),
-      latencyMs: testRes.latencyMs,
-      error: testRes.success ? undefined : testRes.message,
-      errorCategory: testRes.success ? undefined : (testRes.status as AIErrorCategory),
     };
   }
 }

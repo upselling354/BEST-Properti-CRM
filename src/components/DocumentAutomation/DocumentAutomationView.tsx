@@ -337,7 +337,7 @@ export const DocumentAutomationView: React.FC = () => {
                             <button
                               onClick={() => {
                                 const text = encodeURIComponent(`Dokumen ${doc.templateTitle} - ${doc.docNumber} untuk Bpk/Ibu ${doc.leadName}`);
-                                window.open(`https://wa.me/${doc.leadPhone.replace(/\D/g, "")}?text=${text}`, "_blank");
+                                window.open(`https://wa.me/${doc.leadPhone.replace(/\D/g, "")}?text=${text}`, "_blank", "noopener,noreferrer");
                               }}
                               className="p-1.5 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 rounded-lg cursor-pointer"
                               title="Kirim ke WA"

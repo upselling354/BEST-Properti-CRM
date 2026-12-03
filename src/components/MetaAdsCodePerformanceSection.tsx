@@ -30,6 +30,7 @@ import {
   MetaAdAttributionMode,
   sanitizeCsvCell,
 } from "../utils/metaAdAttribution";
+import { crmApiFetch } from "../lib/authFetch";
 
 interface BackfillPreviewItem {
   leadId: string;
@@ -147,7 +148,7 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
     setBackfillLoading(true);
     setBackfillError(null);
     try {
-      const res = await fetch("/api/admin/meta-ads/backfill", {
+      const res = await crmApiFetch("/api/admin/meta-ads/backfill", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,

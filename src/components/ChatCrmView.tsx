@@ -31,6 +31,7 @@ import { collection, onSnapshot, query, orderBy, doc, setDoc, getDoc, where, lim
 import { db } from "../firebase";
 import { useCRM } from "../context/CRMContext";
 import { ChatConversation, ChatMessage } from "../types";
+import { crmApiFetch } from "../lib/authFetch";
 
 export const ChatCrmView: React.FC = () => {
   const { currentUser, leads, addLead, projects, teamMembers, activeTeamMembers, addFollowUp } = useCRM();
@@ -80,7 +81,7 @@ export const ChatCrmView: React.FC = () => {
   } | null>(null);
 
   const safeFetchJson = async (url: string, options?: RequestInit) => {
-    const response = await fetch(url, options);
+    const response = await crmApiFetch(url, options);
     const contentType = response.headers.get("content-type");
 
     if (!response.ok) {
@@ -284,7 +285,7 @@ export const ChatCrmView: React.FC = () => {
   const handleToggleDeviceStatus = async (newStatus: "CONNECTED" | "DISCONNECTED" | "ERROR") => {
     setDeviceStatus(newStatus);
     try {
-      await fetch("/api/chat/toggle-device-status", {
+      await crmApiFetch("/api/chat/toggle-device-status", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ deviceId: "device-1", status: newStatus })

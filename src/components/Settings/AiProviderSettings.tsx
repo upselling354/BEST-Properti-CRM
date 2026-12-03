@@ -419,7 +419,7 @@ export const AiProviderSettings: React.FC<AiProviderSettingsProps> = ({ userRole
             name: "Google Gemini",
             configured: true,
             maskedKey: "AIza••••••••92x",
-            model: "gemini-3.8-flash",
+            model: "gemini-3.1-flash-lite",
             capabilities: ["GENERAL_CHAT", "CRM_ANALYSIS", "WHATSAPP_COPY", "LEAD_SCORING"],
             isPrimary: routing.primary === "gemini",
             priorityRank: 1,

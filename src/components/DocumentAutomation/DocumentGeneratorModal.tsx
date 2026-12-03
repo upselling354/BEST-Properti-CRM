@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { X, CheckCircle, AlertTriangle, AlertCircle, FileText, Send, Printer, Download, Sparkles, RefreshCw, UserCheck, ShieldCheck } from "lucide-react";
 import { DocumentTemplate, GeneratedDocument, AIValidationResult } from "../../types/document";
 import { Lead, PropertyProject } from "../../types";
-import { buildPlaceholderMapFromLead, renderDocumentContent, validateDocumentData, generateDocNumber } from "../../utils/documentEngine";
+import { buildPlaceholderMapFromLead, renderDocumentContent, validateDocumentData, generateDocNumber, sanitizeDocumentHtml } from "../../utils/documentEngine";
 import { terbilang, formatRupiah } from "../../utils/terbilang";
 
 interface DocumentGeneratorModalProps {
@@ -164,7 +164,7 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
   };
 
   const renderedPreviewHtml = selectedTemplate
-    ? renderDocumentContent(selectedTemplate.defaultContentHtml, formValues)
+    ? sanitizeDocumentHtml(renderDocumentContent(selectedTemplate.defaultContentHtml, formValues))
     : "";
 
   return (

@@ -2418,7 +2418,7 @@ export const ProjectManagementView: React.FC = () => {
                           onClick={() => {
                             const template = item.textTemplate || "Brosur resmi property";
                             const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(template)}`;
-                            window.open(waUrl, "_blank");
+                            window.open(waUrl, "_blank", "noopener,noreferrer");
                           }}
                           className="flex-1 py-1 px-2 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg flex items-center justify-center gap-1 font-bold shadow-xs active:scale-95 transition-transform cursor-pointer"
                         >

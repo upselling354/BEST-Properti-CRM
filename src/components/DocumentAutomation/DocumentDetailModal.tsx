@@ -3,7 +3,7 @@ import { X, Printer, Download, Share2, CheckCircle, ShieldCheck, Lock, Clock, Us
 import { GeneratedDocument } from "../../types/document";
 import { formatRupiah } from "../../utils/terbilang";
 import { initialDocumentTemplates } from "../../data/documentTemplates";
-import { buildPlaceholderMapFromLead, renderDocumentContent } from "../../utils/documentEngine";
+import { buildPlaceholderMapFromLead, renderDocumentContent, sanitizeDocumentHtml } from "../../utils/documentEngine";
 
 interface DocumentDetailModalProps {
   isOpen: boolean;
@@ -22,10 +22,10 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
   currentUserName,
   onUpdateDocument
 }) => {
-  if (!isOpen || !document) return null;
-
   const [activeTab, setActiveTab] = useState<"document" | "approval" | "signature">("document");
   const [approvalNote, setApprovalNote] = useState("");
+
+  if (!isOpen || !document) return null;
 
   const handleApprove = (isApproved: boolean) => {
     const newStatus = isApproved ? "Approved" : "Rejected";
@@ -84,7 +84,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
       `💰 *Nominal:* ${formatRupiah(document.amount)}\n\n` +
       `Dokumen ini telah terverifikasi secara digital. Terima kasih!`
     );
-    window.open(`https://wa.me/${document.leadPhone.replace(/\D/g, "")}?text=${text}`, "_blank");
+    window.open(`https://wa.me/${document.leadPhone.replace(/\D/g, "")}?text=${text}`, "_blank", "noopener,noreferrer");
   };
 
   // Compute effective rendered HTML (fallback if document.renderedContentHtml is empty)
@@ -101,7 +101,9 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
       ...document.placeholderValues
     }
   );
-  const docContentHtml = document.renderedContentHtml || (template ? renderDocumentContent(template.defaultContentHtml, fallbackValues) : "");
+  const docContentHtml = sanitizeDocumentHtml(
+    document.renderedContentHtml || (template ? renderDocumentContent(template.defaultContentHtml, fallbackValues) : "")
+  );
 
   return (
     <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto animate-fade-in">

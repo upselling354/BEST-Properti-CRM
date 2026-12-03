@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { callGeminiApi, extractErrorMessage } from "../lib/geminiClient";
+import { AiSessionGate } from "./AiSessionGate";
 import { ImportLeadsModal } from "./ImportLeadsModal";
 import { PrintableSalesReportModal } from "./PrintableSalesReportModal";
 import { Lead, LeadStatus, TeamMember } from "../types";
@@ -2200,6 +2201,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
               {/* AI Assistant TAB */}
               {drawerTab === "ai" && (
                 <div className="space-y-4">
+                  <AiSessionGate compact />
                   <div className="p-4 bg-gradient-to-r from-blue-900/10 to-indigo-950/15 border border-indigo-200/40 dark:border-slate-800 rounded-xl">
                     <div className="flex items-center gap-1.5 font-bold text-indigo-700 dark:text-indigo-400 text-xs mb-1">
                       <Sparkles className="w-4 h-4 text-orange-500 animate-pulse" />

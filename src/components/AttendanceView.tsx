@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Attendance } from "../types";
+import { crmApiFetch } from "../lib/authFetch";
 
 export const AttendanceView: React.FC = () => {
   const { 
@@ -194,6 +195,8 @@ export const AttendanceView: React.FC = () => {
 
   // --- Selfie Camera state ---
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoStreamRef = useRef<MediaStream | null>(null);
+  const cameraRequestedRef = useRef<boolean>(false);
   const fileCameraInputRef = useRef<HTMLInputElement | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [videoStream, setVideoStream] = useState<MediaStream | null>(null);
@@ -235,32 +238,50 @@ export const AttendanceView: React.FC = () => {
   ];
 
   const startCamera = async () => {
+    if (videoStreamRef.current) {
+      videoStreamRef.current.getTracks().forEach((track) => track.stop());
+      videoStreamRef.current = null;
+    }
+    cameraRequestedRef.current = true;
     setCameraError(null);
     setCameraActive(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ 
         video: { width: 320, height: 240, facingMode: "user" } 
       });
+      if (!cameraRequestedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      videoStreamRef.current = stream;
       setVideoStream(stream);
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
       }
     } catch (err: any) {
+      if (!cameraRequestedRef.current) return;
       console.warn("Camera block:", err);
       setCameraError("Kamera live dibatasi browser/sandbox. Klik tombol Ambil Foto Kamera HP di bawah.");
     }
   };
 
   const stopCamera = () => {
-    if (videoStream) {
-      videoStream.getTracks().forEach(track => track.stop());
-      setVideoStream(null);
+    cameraRequestedRef.current = false;
+    const activeStream = videoStreamRef.current;
+    if (activeStream) {
+      activeStream.getTracks().forEach((track) => track.stop());
+      videoStreamRef.current = null;
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setVideoStream(null);
     setCameraActive(false);
   };
 
   const captureSnapshot = () => {
-    if (videoStream && videoRef.current) {
+    const activeStream = videoStreamRef.current || videoStream;
+    if (activeStream && videoRef.current) {
       const canvas = document.createElement("canvas");
       canvas.width = 300;
       canvas.height = 225;
@@ -447,7 +468,7 @@ export const AttendanceView: React.FC = () => {
 
     if (!shouldSendFonnte) return;
 
-    fetch("/api/attendance/notify-wa", {
+    crmApiFetch("/api/attendance/notify-wa", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

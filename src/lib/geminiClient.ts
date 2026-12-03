@@ -15,6 +15,40 @@ export interface GeminiStatus {
   fallbackStatus?: string;
 }
 
+export interface AiSessionInfo {
+  userId: string;
+  displayName: string;
+  email: string;
+  aiRole: "owner" | "admin" | "sales" | "viewer";
+  authMethod: "firebase" | "passcode";
+  expiresAt: string;
+}
+
+export interface AiQuotaSummary {
+  enabled: boolean;
+  emergencyKillSwitch: boolean;
+  rpmLimit: number;
+  rpmUsed: number;
+  dailyLimit: number;
+  dailyUsed: number;
+  dailyRemaining: number;
+  monthlyLimit: number;
+  monthlyUsed: number;
+  monthlyRemaining: number;
+  nextDailyResetIso: string;
+  nextMonthlyResetIso: string;
+}
+
+export interface AiSessionStatusResponse {
+  configured: boolean;
+  missing?: string[];
+  authenticated: boolean;
+  bootstrapClaimed: boolean;
+  code?: string;
+  session?: AiSessionInfo;
+  quotaSummary?: AiQuotaSummary | null;
+}
+
 export class AiGatewayError extends Error {
   status: string;
   code?: number;
@@ -27,6 +61,34 @@ export class AiGatewayError extends Error {
     this.code = code;
     this.requestId = requestId;
   }
+}
+
+/**
+ * Read readable CSRF double-submit cookie set by /api/auth/session
+ */
+export function getAiCsrfToken(): string {
+  if (typeof document === "undefined") return "";
+  const match = document.cookie.match(/(?:^|;\s*)best_crm_ai_csrf=([^;]+)/);
+  if (!match) return "";
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function buildAiHeaders(includeJson = true): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+  if (includeJson) {
+    headers["Content-Type"] = "application/json";
+  }
+  const csrf = getAiCsrfToken();
+  if (csrf) {
+    headers["X-CSRF-Token"] = csrf;
+  }
+  return headers;
 }
 
 /**
@@ -59,10 +121,10 @@ export function getStatusGuidance(status?: string): string {
     case "NOT_CONFIGURED":
       return "API Key belum dikonfigurasi pada server BEST CRM.";
     case "AUTH_ERROR":
-      return "Kredensial API Key tidak valid atau izin ditolak (401/403).";
+      return "Sesi AI belum aktif atau Anda tidak memiliki izin. Aktifkan sesi AI di bagian atas panel atau hubungi Admin/Owner.";
     case "RATE_LIMITED":
     case "RATE_LIMIT":
-      return "Layanan sedang mencapai batas kuota (rate limit 429). Silakan tunggu beberapa saat lagi.";
+      return "Batas kuota atau rate limit AI tercapai. Silakan tunggu atau hubungi Admin/Owner untuk penyesuaian kuota.";
     case "MODEL_ERROR":
     case "MODEL_UNAVAILABLE":
       return "Model AI yang dipilih tidak tersedia atau sedang offline.";
@@ -71,12 +133,12 @@ export function getStatusGuidance(status?: string): string {
     case "UPSTREAM_ERROR":
       return "Layanan AI provider upstream sedang mengalami gangguan sementara. Silakan coba ulang beberapa detik lagi.";
     case "GATEWAY_ROUTING_ERROR":
-      return "Endpoint /api backend tidak merespon sebagai JSON (mengembalikan halaman HTML). Pastikan aplikasi dibuka melalui server aktif (bukan hosting statis) atau muat ulang halaman (Refresh).";
+      return "Endpoint /api backend tidak merespon sebagai JSON (mengembalikan halaman HTML). Pastikan aplikasi dibuka melalui server aktif atau muat ulang halaman.";
     case "NETWORK_ERROR":
       return "BEST AI Gateway tidak dapat menjangkau server backend. Pastikan server aktif dan koneksi internet stabil.";
     case "SERVER_ERROR":
     case "ERROR":
-      return "Terjadi kesalahan pada AI Gateway server.";
+      return "Terjadi kesalahan pada AI Gateway server atau AI Governance belum dikonfigurasi lengkap.";
     default:
       return "Silakan periksa konfigurasi server atau coba beberapa saat lagi.";
   }
@@ -90,9 +152,251 @@ export function parseGeminiError(error: any, status?: string): string {
   return msg;
 }
 
+// ======================== AI SESSION AUTH LIFECYCLE ========================
+
+let inflightFirebaseSessionPromise: Promise<{ success: boolean; error?: string; code?: string }> | null = null;
+
+export async function getAiSessionStatus(): Promise<AiSessionStatusResponse> {
+  try {
+    const res = await fetch("/api/auth/session", {
+      method: "GET",
+      credentials: "include",
+      headers: { Accept: "application/json" },
+    });
+    if (res.headers.get("content-type")?.includes("application/json")) {
+      return await res.json();
+    }
+  } catch {}
+  return {
+    configured: false,
+    authenticated: false,
+    bootstrapClaimed: false,
+  };
+}
+
 /**
- * Test individual AI provider connection (Gemini, OpenAI, Hugging Face)
+ * Single-flight deduplicated Firebase ID Token -> HttpOnly AI Session exchange.
  */
+export async function establishAiSessionWithFirebase(): Promise<{
+  success: boolean;
+  session?: AiSessionInfo;
+  code?: string;
+  error?: string;
+}> {
+  if (inflightFirebaseSessionPromise) {
+    return inflightFirebaseSessionPromise;
+  }
+
+  inflightFirebaseSessionPromise = (async () => {
+    try {
+      const fbUser = auth.currentUser;
+      if (!fbUser) {
+        return { success: false, code: "NO_FIREBASE_USER", error: "Tidak ada sesi Firebase Auth aktif." };
+      }
+      const idToken = await fbUser.getIdToken();
+      const res = await fetch("/api/auth/session", {
+        method: "POST",
+        credentials: "include",
+        headers: buildAiHeaders(true),
+        body: JSON.stringify({ method: "firebase", idToken }),
+      });
+      const data = await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+      return data;
+    } catch (err: any) {
+      return { success: false, error: extractErrorMessage(err, "Gagal membuat sesi AI.") };
+    } finally {
+      inflightFirebaseSessionPromise = null;
+    }
+  })();
+
+  return inflightFirebaseSessionPromise;
+}
+
+export async function establishAiSessionWithPasscode(
+  identifier: string,
+  passcode: string
+): Promise<{ success: boolean; session?: AiSessionInfo; code?: string; error?: string }> {
+  try {
+    const res = await fetch("/api/auth/session", {
+      method: "POST",
+      credentials: "include",
+      headers: buildAiHeaders(true),
+      body: JSON.stringify({ method: "passcode", identifier, passcode }),
+    });
+    return await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+  } catch (err: any) {
+    return { success: false, error: extractErrorMessage(err, "Gagal menghubungi server autentikasi AI.") };
+  }
+}
+
+export async function logoutAiSession(): Promise<void> {
+  try {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "include",
+      headers: buildAiHeaders(false),
+    });
+  } catch {}
+}
+
+export async function bootstrapAiOwner(payload: {
+  bootstrapToken: string;
+  userId?: string;
+  displayName?: string;
+  email: string;
+  initialPasscode?: string;
+  useFirebaseToken?: boolean;
+}): Promise<{ success: boolean; message?: string; error?: string; owner?: any }> {
+  try {
+    const idToken =
+      payload.useFirebaseToken && auth.currentUser
+        ? await auth.currentUser.getIdToken().catch(() => "")
+        : "";
+    const res = await fetch("/api/ai/admin/bootstrap-owner", {
+      method: "POST",
+      credentials: "include",
+      headers: buildAiHeaders(true),
+      body: JSON.stringify({
+        bootstrapToken: payload.bootstrapToken,
+        userId: payload.userId,
+        displayName: payload.displayName,
+        email: payload.email,
+        initialPasscode: payload.initialPasscode || undefined,
+        ...(idToken ? { idToken } : {}),
+      }),
+    });
+    return await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+  } catch (err: any) {
+    return { success: false, error: extractErrorMessage(err, "Gagal melakukan bootstrap Owner.") };
+  }
+}
+
+// ======================== AI GOVERNANCE ADMIN API CLIENT ========================
+
+export async function getAiAdminOverview(): Promise<any> {
+  const res = await fetch("/api/ai/admin/overview", {
+    method: "GET",
+    credentials: "include",
+    headers: buildAiHeaders(false),
+  });
+  return await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+}
+
+export async function updateAiGlobalConfig(payload: Record<string, any>): Promise<any> {
+  const res = await fetch("/api/ai/admin/global-config", {
+    method: "PUT",
+    credentials: "include",
+    headers: buildAiHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  return await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+}
+
+export async function upsertAiIdentity(payload: {
+  userId: string;
+  displayName: string;
+  email: string;
+  aiRole: "owner" | "admin" | "sales" | "viewer";
+  status: "active" | "suspended" | "revoked";
+  newPasscode?: string;
+  phoneForWeakCheck?: string;
+}): Promise<any> {
+  const res = await fetch("/api/ai/admin/identities", {
+    method: "POST",
+    credentials: "include",
+    headers: buildAiHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  return await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+}
+
+export async function revokeAiIdentity(userId: string): Promise<any> {
+  const res = await fetch(`/api/ai/admin/identities/${encodeURIComponent(userId)}/revoke`, {
+    method: "POST",
+    credentials: "include",
+    headers: buildAiHeaders(true),
+    body: JSON.stringify({}),
+  });
+  return await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+}
+
+export async function updateAiUserQuota(
+  userId: string,
+  payload: {
+    enabled?: boolean;
+    rpmLimit?: number;
+    dailyLimit?: number;
+    monthlyLimit?: number;
+    maxInputTokens?: number;
+    maxOutputTokens?: number;
+    maxConcurrent?: number;
+  }
+): Promise<any> {
+  const res = await fetch(`/api/ai/admin/quotas/${encodeURIComponent(userId)}`, {
+    method: "PUT",
+    credentials: "include",
+    headers: buildAiHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  return await res.json().catch(() => ({ success: false, error: `HTTP ${res.status}` }));
+}
+
+export async function getAiUsageLogs(limit = 100): Promise<any> {
+  const res = await fetch(`/api/ai/admin/usage-logs?limit=${limit}`, {
+    method: "GET",
+    credentials: "include",
+    headers: buildAiHeaders(false),
+  });
+  return await res.json().catch(() => ({ success: false, logs: [] }));
+}
+
+export async function getAiAuditLogs(limit = 100): Promise<any> {
+  const res = await fetch(`/api/ai/admin/audit-logs?limit=${limit}`, {
+    method: "GET",
+    credentials: "include",
+    headers: buildAiHeaders(false),
+  });
+  return await res.json().catch(() => ({ success: false, logs: [] }));
+}
+
+export async function verifyAiAuditChain(): Promise<any> {
+  const res = await fetch("/api/ai/admin/audit-logs/verify", {
+    method: "GET",
+    credentials: "include",
+    headers: buildAiHeaders(false),
+  });
+  return await res.json().catch(() => ({ success: false, valid: false }));
+}
+
+export async function downloadAiLogsExport(type: "usage" | "audit", format: "csv" | "ndjson"): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const endpoint = type === "audit" ? `/api/ai/admin/audit-logs/export?format=${format}` : `/api/ai/admin/usage-logs/export?format=${format}`;
+    const res = await fetch(endpoint, {
+      method: "GET",
+      credentials: "include",
+      headers: buildAiHeaders(false),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      return { ok: false, error: extractErrorMessage(errData.error, `HTTP ${res.status}`) };
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `best-crm-ai-${type}-${new Date().toISOString().slice(0, 10)}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: extractErrorMessage(err, "Gagal mengunduh ekspor log.") };
+  }
+}
+
+// ======================== AI PROVIDER DIAGNOSTICS & GATEWAY CALLS ========================
+
 export async function testAiProvider(provider: "gemini" | "openai" | "huggingface"): Promise<{
   success: boolean;
   provider: string;
@@ -102,14 +406,11 @@ export async function testAiProvider(provider: "gemini" | "openai" | "huggingfac
   latencyMs?: number;
 }> {
   try {
-    const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => "") : "";
     const res = await fetch(`/api/ai/test/${provider}`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-      },
+      credentials: "include",
+      headers: buildAiHeaders(true),
+      body: JSON.stringify({}),
     });
     const data = await res.json().catch(() => ({
       success: false,
@@ -128,13 +429,11 @@ export async function testAiProvider(provider: "gemini" | "openai" | "huggingfac
   }
 }
 
-/**
- * Get AI provider statuses
- */
 export async function getAiProvidersStatus(): Promise<any> {
   try {
     const res = await fetch("/api/ai/providers/status", {
       method: "GET",
+      credentials: "include",
       headers: { Accept: "application/json" },
     });
     if (res.headers.get("content-type")?.includes("application/json")) {
@@ -146,9 +445,6 @@ export async function getAiProvidersStatus(): Promise<any> {
   }
 }
 
-/**
- * Get AI Admin configuration info (masked keys & priority)
- */
 export async function getAiConfig(_userRole?: string): Promise<{
   providers: Array<{
     provider: "gemini" | "openai" | "huggingface";
@@ -167,13 +463,10 @@ export async function getAiConfig(_userRole?: string): Promise<{
   };
 } | null> {
   try {
-    const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => "") : "";
     const res = await fetch("/api/ai/config", {
       method: "GET",
-      headers: {
-        Accept: "application/json",
-        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-      },
+      credentials: "include",
+      headers: buildAiHeaders(false),
     });
     if (res.ok) {
       return await res.json();
@@ -184,9 +477,6 @@ export async function getAiConfig(_userRole?: string): Promise<{
   }
 }
 
-/**
- * Save AI configuration & routing priority
- */
 export async function saveAiConfig(
   payload: {
     routing?: {
@@ -201,14 +491,10 @@ export async function saveAiConfig(
   _userRole?: string
 ): Promise<{ success: boolean; message?: string; error?: string; routing?: any; providers?: any }> {
   try {
-    const idToken = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => "") : "";
     const res = await fetch("/api/ai/config", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-      },
+      credentials: "include",
+      headers: buildAiHeaders(true),
       body: JSON.stringify(payload),
     });
     return await res.json();
@@ -220,13 +506,11 @@ export async function saveAiConfig(
   }
 }
 
-/**
- * Fetch status of Hugging Face fallback provider (backward compatible)
- */
 export async function getHuggingFaceStatus(): Promise<any> {
   try {
     const res = await fetch("/api/ai/providers/huggingface/status", {
       method: "GET",
+      credentials: "include",
       headers: { Accept: "application/json" },
     });
     if (res.headers.get("content-type")?.includes("application/json")) {
@@ -238,7 +522,7 @@ export async function getHuggingFaceStatus(): Promise<any> {
       status: "NETWORK_ERROR",
       message: `Server HTTP ${res.status}`,
     };
-  } catch (err: any) {
+  } catch {
     return {
       id: "huggingface",
       configured: false,
@@ -248,13 +532,11 @@ export async function getHuggingFaceStatus(): Promise<any> {
   }
 }
 
-/**
- * Fetch overall AI Health & Metrics
- */
 export async function getAiHealth(): Promise<any> {
   try {
     const res = await fetch("/api/ai/health", {
       method: "GET",
+      credentials: "include",
       headers: { Accept: "application/json" },
     });
     if (res.headers.get("content-type")?.includes("application/json")) {
@@ -266,14 +548,13 @@ export async function getAiHealth(): Promise<any> {
   }
 }
 
-/**
- * Test Failover Diagnostic
- */
 export async function triggerFailoverTest(): Promise<any> {
   try {
     const res = await fetch("/api/ai/test/failover", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      credentials: "include",
+      headers: buildAiHeaders(true),
+      body: JSON.stringify({}),
     });
     if (res.headers.get("content-type")?.includes("application/json")) {
       return await res.json();
@@ -284,19 +565,16 @@ export async function triggerFailoverTest(): Promise<any> {
   }
 }
 
-/**
- * Fetch status of the server-side Gemini gateway
- */
 export async function getGeminiStatus(): Promise<GeminiStatus> {
   try {
     const res = await fetch("/api/ai/gemini/status", {
       method: "GET",
+      credentials: "include",
       headers: { Accept: "application/json" },
     });
     const contentType = res.headers.get("content-type") || "";
     if (contentType.includes("application/json")) {
-      const data = await res.json();
-      return data;
+      return await res.json();
     }
     const text = await res.text();
     return {
@@ -306,7 +584,7 @@ export async function getGeminiStatus(): Promise<GeminiStatus> {
       message: `Server HTTP ${res.status}: ${text.slice(0, 100)}`,
       lastCheck: new Date().toISOString(),
     };
-  } catch (err: any) {
+  } catch {
     return {
       provider: "gemini",
       configured: false,
@@ -317,9 +595,6 @@ export async function getGeminiStatus(): Promise<GeminiStatus> {
   }
 }
 
-/**
- * Call server-side Gemini Gateway endpoint
- */
 export async function callGeminiApi(
   endpoint: "/api/gemini/general" | "/api/gemini/analyze" | "/api/gemini/whatsapp" | "/api/gemini/predict",
   bodyPayload: any,
@@ -332,10 +607,8 @@ export async function callGeminiApi(
     try {
       const response = await fetch(endpoint, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
+        credentials: "include",
+        headers: buildAiHeaders(true),
         body: JSON.stringify({
           ...bodyPayload,
           systemInstruction,
@@ -373,8 +646,8 @@ export async function callGeminiApi(
         return data;
       }
 
-      // Retry once on transient HTTP 502/503/504 gateway hiccup
-      if (attempt < maxAttempts && [502, 503, 504].includes(response.status)) {
+      // Never retry on 401/403/429 or explicit kill-switch; only retry transient 502/504 hiccups
+      if (attempt < maxAttempts && [502, 504].includes(response.status)) {
         await new Promise((resolve) => setTimeout(resolve, 600));
         continue;
       }
@@ -416,3 +689,4 @@ export async function callGeminiApi(
     error: "Gagal memproses permintaan ke BEST AI Gateway.",
   };
 }
+

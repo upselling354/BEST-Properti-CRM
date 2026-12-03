@@ -46,7 +46,7 @@ export const LoginPage: React.FC = () => {
   const [regPhone, setRegPhone] = useState("");
   const [regPassword, setRegPassword] = useState("");
   const [regConfirmPassword, setRegConfirmPassword] = useState("");
-  const [regRole, setRegRole] = useState<"Owner" | "Manager" | "Sales" | "Marketing">("Sales");
+  const [regRole, setRegRole] = useState<"Sales" | "Marketing">("Sales");
 
   // States for Forgot Password Interaction Modal
   const [isForgotOpen, setIsForgotOpen] = useState(false);
@@ -215,11 +215,13 @@ export const LoginPage: React.FC = () => {
         avatarUrl = "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80";
       }
 
+      const safeRegRole: "Sales" | "Marketing" = regRole === "Marketing" ? "Marketing" : "Sales";
+
       addTeamMember({
         name: regName.trim(),
         email: regEmail.trim().toLowerCase(),
         password: regPassword,
-        role: regRole,
+        role: safeRegRole,
         phone: regPhone.trim(),
         avatar: avatarUrl,
         assignedProject: "Arcadia Townhouse",
@@ -910,8 +912,8 @@ export const LoginPage: React.FC = () => {
                   {/* Pilih Role */}
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-slate-500 dark:text-slate-400 block">Pilih Role *</label>
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {(["Owner", "Manager", "Sales", "Marketing"] as const).map((roleOption) => (
+                    <div className="grid grid-cols-2 gap-2">
+                      {(["Sales", "Marketing"] as const).map((roleOption) => (
                         <button
                           key={roleOption}
                           type="button"
@@ -926,6 +928,9 @@ export const LoginPage: React.FC = () => {
                         </button>
                       ))}
                     </div>
+                    <p className="text-[10px] text-slate-400">
+                      Akun Owner, Manager, dan Admin dikelola secara internal oleh Administrator.
+                    </p>
                   </div>
 
                   {/* Password */}

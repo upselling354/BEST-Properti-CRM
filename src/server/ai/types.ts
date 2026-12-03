@@ -28,6 +28,15 @@ export type AICapability =
   | "WHATSAPP_COPY"
   | "LEAD_SCORING";
 
+export type AICostSource = "actual" | "estimated" | "unknown";
+
+export interface AITokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  source: AICostSource;
+}
+
 export interface AITask {
   prompt: string;
   systemInstruction?: string;
@@ -37,6 +46,11 @@ export interface AITask {
   maxOutputTokens?: number;
   simulateGeminiFailure?: boolean;
   simulateFailureProvider?: AIProviderId;
+  signal?: AbortSignal;
+  deadlineMs?: number;
+  allowFallback?: boolean;
+  preferredGeminiModel?: string;
+  fallbackGeminiModel?: string;
 }
 
 export interface AIProviderResult {
@@ -44,6 +58,8 @@ export interface AIProviderResult {
   provider: AIProviderId;
   model: string;
   durationMs: number;
+  usage?: AITokenUsage;
+  cached?: boolean;
   fallbackUsed?: boolean;
   primaryFailure?: {
     provider: AIProviderId;

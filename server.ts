@@ -21,9 +21,42 @@ import { aiRouter } from "./src/server/ai/aiRouter";
 import { geminiProvider } from "./src/server/ai/providers/geminiProvider";
 import { openAiProvider } from "./src/server/ai/providers/openAiProvider";
 import { huggingFaceProvider } from "./src/server/ai/providers/huggingFaceProvider";
-import { verifyFirebaseTokenAndRole, AuthVerificationResult } from "./src/server/firebaseAdmin";
+import { getAdminAuth } from "./src/server/firebaseAdmin";
 import { aiSecretService } from "./src/server/ai/secretService";
 import { saveRoutingConfigToFirestore } from "./src/server/ai/routingPersistence";
+import { sanitizeGeminiModel, VERIFIED_GEMINI_MODELS } from "./src/server/ai/config";
+import {
+  governanceStore,
+  getWibTimeBuckets,
+  GlobalAiGovernanceConfig,
+  UserAiQuotaConfig,
+} from "./src/server/ai/governanceStore";
+import {
+  aiIdentityRegistry,
+  AiGovernanceRole,
+  AiIdentityStatus,
+  timingSafeStringEqual,
+  toPublicIdentity,
+} from "./src/server/ai/identityRegistry";
+import {
+  AI_SESSION_COOKIE,
+  authenticateForAiSession,
+  checkAuthRateLimit,
+  clearAiSessionCookies,
+  clearAuthFailures,
+  createServerSession,
+  destroyServerSession,
+  isAiGovernanceConfigured,
+  isTrustedOrigin,
+  parseCookies,
+  recordAuthFailure,
+  requireAiAuth,
+  requireAiRole,
+  resolveAiSession,
+  setAiSessionCookies,
+} from "./src/server/ai/sessionAuth";
+import { aiQuotaService } from "./src/server/ai/quotaService";
+import crypto from "crypto";
 
 dotenv.config();
 
@@ -41,16 +74,16 @@ if (!isServerlessRuntime) {
     const luaPath = "/etc/nginx/user_auth_verification.lua";
     if (fs.existsSync(luaPath)) {
       const luaContent = fs.readFileSync(luaPath, "utf8");
-      const bypassLine = `if string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") or string.match(request_uri, "^/api/automation") or string.match(request_uri, "^/api/attendance") or string.match(request_uri, "^/api/gemini") or string.match(request_uri, "^/api/ai") then`;
+      const bypassLine = `if string.match(request_uri, "^/api/webhooks?") or string.match(request_uri, "^/api/webhook") or string.match(request_uri, "^/api/health") or string.match(request_uri, "^/api/chat") or string.match(request_uri, "^/api/fonnte") or string.match(request_uri, "^/api/automation") or string.match(request_uri, "^/api/attendance") or string.match(request_uri, "^/api/gemini") or string.match(request_uri, "^/api/ai") or string.match(request_uri, "^/api/auth") then`;
       let updated: string | null = null;
 
       if (!luaContent.includes("/api/webhooks?")) {
         const needle = 'if ngx.var.host == "localhost"';
         if (luaContent.includes(needle)) {
-          const bypassCode = `-- Allow public webhooks, AI gateway, and health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\n${bypassLine}\n  return\nend\n`;
+          const bypassCode = `-- Allow public webhooks, AI gateway, auth session, and health check to bypass auth bridge\nlocal request_uri = ngx.var.uri or ""\n${bypassLine}\n  return\nend\n`;
           updated = luaContent.replace(needle, bypassCode + needle);
         }
-      } else if (!luaContent.includes("/api/gemini")) {
+      } else if (!luaContent.includes("/api/auth")) {
         updated = luaContent.replace(
           /if string\.match\(request_uri, "\^\/api\/webhooks\?"\)[^\n]*then/,
           bypassLine
@@ -228,14 +261,35 @@ app.use(WEBHOOK_PATHS, (req, res, next) => {
   return express.raw({ type: "*/*" })(req, res, next);
 });
 
+// Ping CRM Webhook: enforce strict 64KB payload ceiling & capture rawBody for HMAC BEFORE global 2MB parser
+app.use(
+  "/api/webhooks/ping-crm",
+  express.json({
+    limit: "64kb",
+    verify: (req, _res, buf) => {
+      (req as any).rawBody = buf;
+    },
+  })
+);
+
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true, limit: "2mb" }));
 
-// Global CORS Middleware to support preflight OPTIONS and cross-origin requests cleanly
+// Global CORS Middleware: supports HttpOnly cookies (credentials) for trusted origins while keeping webhooks open
 app.use((req, res, next) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+  const origin = String(req.headers.origin || "").trim();
+  if (origin && isTrustedOrigin(req)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+    res.setHeader("Vary", "Origin");
+  } else if (!origin) {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "*");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, X-CSRF-Token, X-Requested-With, X-Cron-Secret, X-Berdu-Secret, X-Ping-Signature, X-Ping-Secret"
+  );
   if (req.method === "OPTIONS") {
     return res.sendStatus(200);
   }
@@ -446,11 +500,181 @@ function isQuotaExceededError(err: any): boolean {
   );
 }
 
+interface ResolvedCrmCaller {
+  verified: boolean;
+  uid?: string;
+  email?: string;
+  role: string;
+}
+
+function maskPhoneSafe(raw?: string): string {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (digits.length < 6) return digits ? "***" : "";
+  return `${digits.slice(0, 4)}••••${digits.slice(-3)}`;
+}
+
+async function resolveCrmCaller(req: express.Request): Promise<
+  | { ok: true; caller: ResolvedCrmCaller }
+  | { ok: false; status: number; code: string; error: string }
+> {
+  if (!isTrustedOrigin(req)) {
+    return {
+      ok: false,
+      status: 403,
+      code: "UNTRUSTED_ORIGIN",
+      error: "Permintaan ditolak: Origin tidak termasuk domain tepercaya.",
+    };
+  }
+
+  const cookies = parseCookies(req.headers.cookie);
+  if (cookies[AI_SESSION_COOKIE]) {
+    const aiRes = await resolveAiSession(req);
+    if (aiRes.ok === false) {
+      return {
+        ok: false,
+        status: aiRes.status,
+        code: aiRes.code,
+        error: aiRes.error,
+      };
+    }
+    req.aiSession = aiRes.session;
+    return {
+      ok: true,
+      caller: {
+        verified: true,
+        uid: aiRes.session.userId,
+        email: aiRes.session.email,
+        role: aiRes.session.aiRole.toLowerCase(),
+      },
+    };
+  }
+
+  const authHeader = String(req.headers.authorization || "");
+  if (authHeader.startsWith("Bearer ")) {
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken) {
+      return { ok: false, status: 401, code: "EMPTY_TOKEN", error: "Token otorisasi kosong." };
+    }
+    try {
+      const fbAuth = await getAdminAuth();
+      const decoded = await fbAuth.verifyIdToken(idToken);
+      const emailLower = String(decoded.email || "").trim().toLowerCase();
+      let role = String((decoded as any).role || "").trim().toLowerCase();
+
+      if (!role && isAiGovernanceConfigured().ready) {
+        const aiIdentity = await aiIdentityRegistry.getByFirebaseIdentity(decoded.uid, decoded.email).catch(() => null);
+        if (aiIdentity && aiIdentity.status === "active") {
+          role = aiIdentity.aiRole.toLowerCase();
+        }
+      }
+
+      if (!role) {
+        try {
+          const userSnap = await getDoc(doc(db, "users", decoded.uid));
+          if (userSnap.exists() && typeof userSnap.data()?.role === "string") {
+            role = String(userSnap.data().role).trim().toLowerCase();
+          }
+        } catch {}
+      }
+
+      if (!role && emailLower) {
+        try {
+          const qTeam = query(collection(db, "team_members"), where("email", "==", emailLower));
+          const teamSnap = await getDocs(qTeam);
+          const activeDoc = teamSnap.docs.find((d) => !d.data()?.isDeleted && d.data()?.status !== "inactive");
+          if (activeDoc && typeof activeDoc.data()?.role === "string") {
+            role = String(activeDoc.data().role).trim().toLowerCase();
+          }
+        } catch {}
+      }
+
+      if (!role && emailLower === "upselling354@gmail.com") {
+        role = "owner";
+      }
+
+      return {
+        ok: true,
+        caller: {
+          verified: true,
+          uid: decoded.uid,
+          email: decoded.email,
+          role: role || "sales",
+        },
+      };
+    } catch {
+      return {
+        ok: false,
+        status: 401,
+        code: "INVALID_FIREBASE_TOKEN",
+        error: "Sesi Firebase tidak valid atau telah kedaluwarsa.",
+      };
+    }
+  }
+
+  if (process.env.STRICT_CRM_API_AUTH === "true") {
+    return {
+      ok: false,
+      status: 401,
+      code: "AUTH_REQUIRED",
+      error: "Autentikasi server diperlukan untuk mengakses endpoint ini.",
+    };
+  }
+
+  const uiHeader = String(req.headers["x-requested-with"] || "").trim();
+  if (uiHeader !== "BEST-CRM-UI") {
+    return {
+      ok: false,
+      status: 401,
+      code: "CRM_UI_AUTH_REQUIRED",
+      error: "Akses ditolak: Endpoint internal hanya dapat diakses dari aplikasi BEST CRM terverifikasi.",
+    };
+  }
+
+  return {
+    ok: true,
+    caller: {
+      verified: false,
+      role: "ui_session",
+    },
+  };
+}
+
+function requireCrmOperator(adminOnly: boolean) {
+  return async (req: express.Request, res: express.Response, next: express.NextFunction): Promise<void> => {
+    if (req.method === "OPTIONS") {
+      res.sendStatus(200);
+      return;
+    }
+    const resolved = await resolveCrmCaller(req);
+    if (resolved.ok === false) {
+      res.status(resolved.status).json({
+        success: false,
+        code: resolved.code,
+        error: resolved.error,
+      });
+      return;
+    }
+    if (adminOnly && resolved.caller.verified) {
+      const allowed = ["owner", "admin", "superadmin", "manager"];
+      if (!allowed.includes(resolved.caller.role)) {
+        res.status(403).json({
+          success: false,
+          code: "INSUFFICIENT_ROLE",
+          error: `Akses ditolak: Role '${resolved.caller.role}' tidak memiliki izin administratif.`,
+        });
+        return;
+      }
+    }
+    (req as any).crmCaller = resolved.caller;
+    next();
+  };
+}
+
 // Endpoint to check latest webhook debug info with Firestore fallback & quota protection
-app.get("/api/chat/debug-webhook", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.get("/api/chat/debug-webhook", requireCrmOperator(false), async (req, res) => {
   res.setHeader("Content-Type", "application/json");
 
+  const isVerifiedCaller = Boolean((req as any).crmCaller?.verified);
   let persistentLog = lastWebhookDebugLog;
   let persistentRecentMessages = [...recentWhatsAppMessages];
   const isQuotaLocked = Date.now() < firestoreQuotaExceededUntil;
@@ -516,6 +740,25 @@ app.get("/api/chat/debug-webhook", async (req, res) => {
   }
 
   const isReal = !!(persistentLog && persistentLog.isSimulation !== true && persistentLog.device !== "test-simulasi-ui");
+  const safeLog = persistentLog
+    ? isVerifiedCaller
+      ? persistentLog
+      : {
+          ...persistentLog,
+          sender: maskPhoneSafe(persistentLog.sender),
+          message: persistentLog.message ? `${String(persistentLog.message).slice(0, 40)}...` : "",
+          parsedPayload: undefined,
+        }
+    : null;
+  const safeMessages = persistentRecentMessages.slice(0, 10).map((m) =>
+    isVerifiedCaller
+      ? m
+      : {
+          ...m,
+          phone: maskPhoneSafe(m.phone),
+          text: m.text ? `${String(m.text).slice(0, 40)}...` : "",
+        }
+  );
 
   return res.json({
     success: true,
@@ -523,19 +766,27 @@ app.get("/api/chat/debug-webhook", async (req, res) => {
     time: new Date().toISOString(),
     webhookReceived: persistentLog ? (isReal ? "YES" : "SIMULATION_ONLY") : "NO",
     realWebhookReceived: isReal,
-    lastWebhookLog: persistentLog || null,
+    lastWebhookLog: safeLog,
     recentMessagesCount: persistentRecentMessages.length,
-    recentMessages: persistentRecentMessages.slice(0, 10),
+    recentMessages: safeMessages,
     quotaStatus: isQuotaLocked ? "CACHED_MEMORY" : "NORMAL"
   });
 });
 
 // Endpoint to get recent messages (useful if Firestore quota is exceeded)
-app.get("/api/chat/recent-messages", (req, res) => {
+app.get("/api/chat/recent-messages", requireCrmOperator(false), (req, res) => {
+  const isVerifiedCaller = Boolean((req as any).crmCaller?.verified);
+  const messages = isVerifiedCaller
+    ? recentWhatsAppMessages
+    : recentWhatsAppMessages.map((m) => ({
+        ...m,
+        phone: maskPhoneSafe(m.phone),
+        text: m.text ? `${String(m.text).slice(0, 40)}...` : "",
+      }));
   res.json({
     success: true,
-    count: recentWhatsAppMessages.length,
-    messages: recentWhatsAppMessages
+    count: messages.length,
+    messages
   });
 });
 
@@ -910,7 +1161,7 @@ app.post(WEBHOOK_PATHS, async (req, res) => {
 });
 
 // POST/ALL endpoint for sending outbound chat messages from BEST CRM
-app.all("/api/chat/send", async (req, res) => {
+app.all("/api/chat/send", requireCrmOperator(false), async (req, res) => {
   try {
     const { conversationId, phone, text, deviceId, senderName } = req.body || {};
     if (!phone || !text) {
@@ -954,8 +1205,7 @@ app.all("/api/chat/send", async (req, res) => {
 });
 
 // GET/POST endpoint to query active WhatsApp Device Status
-app.all("/api/chat/device-status", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.all("/api/chat/device-status", requireCrmOperator(false), async (req, res) => {
   try {
     await ensureFonnteTokenLoaded();
     const deviceId = ((req.query.deviceId || req.body?.deviceId) as string) || "device-1";
@@ -975,8 +1225,7 @@ app.all("/api/chat/device-status", async (req, res) => {
 });
 
 // GET endpoint to get Fonnte configuration status
-app.get("/api/chat/fonnte-config", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.get("/api/chat/fonnte-config", requireCrmOperator(false), async (req, res) => {
   try {
     await ensureFonnteTokenLoaded();
     const token = WhatsAppProvider.getFonnteToken() || "";
@@ -993,8 +1242,7 @@ app.get("/api/chat/fonnte-config", async (req, res) => {
 });
 
 // POST endpoint to update Fonnte API Token
-app.post("/api/chat/fonnte-config", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.post("/api/chat/fonnte-config", requireCrmOperator(true), async (req, res) => {
   try {
     const { token } = req.body || {};
     const cleanToken = (token || "").trim();
@@ -1031,8 +1279,7 @@ app.post("/api/chat/fonnte-config", async (req, res) => {
 });
 
 // GET endpoint to retrieve Sales Round-Robin Rotator configuration and live distribution counts
-app.get("/api/chat/rotator-config", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.get("/api/chat/rotator-config", requireCrmOperator(false), async (req, res) => {
   try {
     if (req.query.refresh === "true") {
       LeadService.invalidateCache();
@@ -1056,8 +1303,7 @@ app.get("/api/chat/rotator-config", async (req, res) => {
 });
 
 // POST endpoint to save Sales Round-Robin Rotator configuration or reset counts
-app.post("/api/chat/rotator-config", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.post("/api/chat/rotator-config", requireCrmOperator(true), async (req, res) => {
   try {
     const body = req.body || {};
     const config = await LeadService.saveRotatorConfig(db, {
@@ -1075,8 +1321,7 @@ app.post("/api/chat/rotator-config", async (req, res) => {
 });
 
 // POST endpoint to test sending a live WhatsApp lead notification to the target/next Sales PIC
-app.post("/api/chat/test-sales-notify", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.post("/api/chat/test-sales-notify", requireCrmOperator(true), async (req, res) => {
   try {
     const { salesId } = req.body || {};
     const [config, activeMembers] = await Promise.all([
@@ -1148,12 +1393,21 @@ app.post("/api/chat/test-sales-notify", async (req, res) => {
 
 // ======================== WA AUTOMATION (REMINDER FU 1-5 & REKAP HARIAN) ========================
 
-// GET current WA Automation config (auto-generates cronSecret on first load)
-app.get("/api/automation/config", async (_req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+// GET current WA Automation config (auto-generates cronSecret on first load; redacts cronSecret unless verified admin)
+app.get("/api/automation/config", requireCrmOperator(true), async (req, res) => {
   try {
     const config = await WaAutomationService.getConfig(db, true);
-    return res.json({ success: true, config });
+    const isVerified = Boolean((req as any).crmCaller?.verified);
+    return res.json({
+      success: true,
+      cronSecretRedacted: !isVerified,
+      config: isVerified
+        ? config
+        : {
+            ...config,
+            cronSecret: "",
+          },
+    });
   } catch (err: any) {
     return res.status(500).json({
       success: false,
@@ -1163,11 +1417,20 @@ app.get("/api/automation/config", async (_req, res) => {
 });
 
 // POST save WA Automation config
-app.post("/api/automation/config", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.post("/api/automation/config", requireCrmOperator(true), async (req, res) => {
   try {
     const config = await WaAutomationService.saveConfig(db, req.body || {});
-    return res.json({ success: true, config });
+    const isVerified = Boolean((req as any).crmCaller?.verified);
+    return res.json({
+      success: true,
+      cronSecretRedacted: !isVerified,
+      config: isVerified
+        ? config
+        : {
+            ...config,
+            cronSecret: "",
+          },
+    });
   } catch (err: any) {
     return res.status(500).json({
       success: false,
@@ -1178,10 +1441,6 @@ app.post("/api/automation/config", async (req, res) => {
 
 // GET/POST Cron Runner endpoint (called by cron-job.org every 15 minutes)
 app.all("/api/automation/run-cron", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Cron-Secret");
-
   if (req.method === "OPTIONS") {
     return res.sendStatus(200);
   }
@@ -1191,20 +1450,22 @@ app.all("/api/automation/run-cron", async (req, res) => {
     const authHeader = String(req.headers.authorization || "");
     const bearerKey = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
     const providedKey = String(
-      req.query.key ||
       req.headers["x-cron-secret"] ||
       bearerKey ||
+      req.query.key ||
       req.body?.key ||
       ""
     ).trim();
 
     const envSecret = (process.env.CRON_SECRET || "").trim();
-    const validKey = providedKey && (providedKey === config.cronSecret || (envSecret && providedKey === envSecret));
+    const matchesConfig = Boolean(config.cronSecret && providedKey && timingSafeStringEqual(providedKey, config.cronSecret));
+    const matchesEnv = Boolean(envSecret && providedKey && timingSafeStringEqual(providedKey, envSecret));
+    const validKey = matchesConfig || matchesEnv;
 
     if (!validKey) {
       return res.status(401).json({
         success: false,
-        error: "Unauthorized: kunci cron (?key=...) tidak valid atau belum disertakan."
+        error: "Unauthorized: kunci cron tidak valid atau belum disertakan."
       });
     }
 
@@ -1222,8 +1483,7 @@ app.all("/api/automation/run-cron", async (req, res) => {
 });
 
 // POST manual test for Follow-Up 1-5 Reminder WA
-app.post("/api/automation/test-fu-reminder", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.post("/api/automation/test-fu-reminder", requireCrmOperator(true), async (req, res) => {
   try {
     const { salesId } = req.body || {};
     const result = await WaAutomationService.runFollowUpReminders(
@@ -1241,8 +1501,7 @@ app.post("/api/automation/test-fu-reminder", async (req, res) => {
 });
 
 // POST manual test for Daily Leads Recap WA
-app.post("/api/automation/test-daily-recap", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.post("/api/automation/test-daily-recap", requireCrmOperator(true), async (req, res) => {
   try {
     const { salesId, sendAdminOnly } = req.body || {};
     const result = await WaAutomationService.runDailyLeadsRecap(
@@ -1264,8 +1523,7 @@ app.post("/api/automation/test-daily-recap", async (req, res) => {
 });
 
 // POST manual test for Auto-Reply Lead Baru WA (sends preview to chosen test Sales/phone)
-app.post("/api/automation/test-auto-reply", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.post("/api/automation/test-auto-reply", requireCrmOperator(true), async (req, res) => {
   try {
     const { salesId, targetPhone, template } = req.body || {};
     const result = await WaAutomationService.testAutoReply(
@@ -1290,8 +1548,7 @@ app.post("/api/automation/test-auto-reply", async (req, res) => {
 let metaAdsBackfillInFlight = false;
 
 // POST manual test / preview for Meta Ads Performance WA Report (7 Hari Terakhir)
-app.post("/api/automation/test-meta-ads-report", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.post("/api/automation/test-meta-ads-report", requireCrmOperator(true), async (req, res) => {
   try {
     const { targetPhone, previewOnly } = req.body || {};
     const sanitizedTargetPhone =
@@ -1317,8 +1574,7 @@ app.post("/api/automation/test-meta-ads-report", async (req, res) => {
 });
 
 // POST optional historical Meta Ads attribution backfill (DRY RUN by default; requires explicit dryRun:false + confirmExecute:true to mutate)
-app.post("/api/admin/meta-ads/backfill", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.post("/api/admin/meta-ads/backfill", requireCrmOperator(true), async (req, res) => {
   if (metaAdsBackfillInFlight) {
     return res.status(409).json({
       success: false,
@@ -1342,8 +1598,7 @@ app.post("/api/admin/meta-ads/backfill", async (req, res) => {
 });
 
 // ======================== ATTENDANCE WA NOTIFICATION (ADMIN / KOORDINATOR MARKETING) ========================
-app.post("/api/attendance/notify-wa", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
+app.post("/api/attendance/notify-wa", requireCrmOperator(false), async (req, res) => {
   try {
     const {
       type,
@@ -1486,11 +1741,7 @@ app.post("/api/attendance/notify-wa", async (req, res) => {
 });
 
 // GET/POST endpoint to test connection with live WhatsApp Provider (Fonnte/Meta)
-app.all("/api/chat/test-connection", async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
-
+app.all("/api/chat/test-connection", requireCrmOperator(false), async (req, res) => {
   if (req.method === "OPTIONS") {
     return res.sendStatus(200);
   }
@@ -1526,7 +1777,7 @@ app.all("/api/chat/test-connection", async (req, res) => {
 });
 
 // POST/ALL endpoint to toggle or set WhatsApp Device status for testing
-app.all("/api/chat/toggle-device-status", async (req, res) => {
+app.all("/api/chat/toggle-device-status", requireCrmOperator(true), async (req, res) => {
   try {
     const { deviceId = "device-1", status = "CONNECTED" } = req.body || {};
     
@@ -1552,7 +1803,7 @@ app.all("/api/chat/toggle-device-status", async (req, res) => {
 });
 
 // POST/ALL endpoint to retry sending a failed message
-app.all("/api/chat/retry", async (req, res) => {
+app.all("/api/chat/retry", requireCrmOperator(false), async (req, res) => {
   try {
     const { messageId, phone, text, deviceId } = req.body || {};
     if (!messageId || !phone || !text) {
@@ -1576,23 +1827,586 @@ app.all("/api/chat/retry", async (req, res) => {
 });
 
 
-// ======================== AI GATEWAY & MULTI-PROVIDER ENDPOINTS ========================
+// ======================== AI GOVERNANCE AUTH, SESSION & ADMIN ENDPOINTS ========================
 
-// Authentication & Role Check middleware for Admin AI configuration
-async function requireAdminRole(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const authHeader = req.headers.authorization;
-  const result: AuthVerificationResult = await verifyFirebaseTokenAndRole(authHeader);
+const requireAiAdmin = requireAiRole(["admin", "owner"]);
+const requireAiOwner = requireAiRole(["owner"]);
 
-  if (result.ok === false) {
-    return res.status(result.status).json({
-      success: false,
-      error: result.error,
+// Helper to escape CSV cells cleanly
+function csvEscape(val: unknown): string {
+  const s = val === null || val === undefined ? "" : String(val);
+  if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+// 0a. Session Status Check: GET /api/auth/session
+app.get("/api/auth/session", async (req, res) => {
+  const cfg = isAiGovernanceConfigured();
+  if (!cfg.ready) {
+    return res.status(200).json({
+      configured: false,
+      missing: cfg.missing,
+      authenticated: false,
+      bootstrapClaimed: false,
     });
   }
 
-  (req as any).auth = result.user;
-  next();
-}
+  const bootstrapClaimed = await aiIdentityRegistry.isBootstrapClaimed().catch(() => false);
+  const resolved = await resolveAiSession(req);
+  if (resolved.ok === false) {
+    return res.status(200).json({
+      configured: true,
+      authenticated: false,
+      bootstrapClaimed,
+      code: resolved.code,
+    });
+  }
+
+  const buckets = getWibTimeBuckets();
+  const [userQuota, userUsage, globalCfg] = await Promise.all([
+    governanceStore.getUserQuota(resolved.session.userId, resolved.session.aiRole),
+    governanceStore.getUserUsageSnapshot(resolved.session.userId, buckets.dayKey, buckets.monthKey, buckets.minuteBucket),
+    governanceStore.getGlobalConfig(),
+  ]).catch(() => [null, null, null] as any);
+
+  return res.status(200).json({
+    configured: true,
+    authenticated: true,
+    bootstrapClaimed,
+    session: {
+      userId: resolved.session.userId,
+      displayName: resolved.session.displayName,
+      email: resolved.session.email,
+      aiRole: resolved.session.aiRole,
+      authMethod: resolved.session.authMethod,
+      expiresAt: resolved.session.expiresAt,
+    },
+    quotaSummary: userQuota && userUsage ? {
+      enabled: userQuota.enabled && !globalCfg?.emergencyKillSwitch,
+      emergencyKillSwitch: Boolean(globalCfg?.emergencyKillSwitch),
+      rpmLimit: userQuota.rpmLimit,
+      rpmUsed: userUsage.rpmUsed,
+      dailyLimit: userQuota.dailyLimit,
+      dailyUsed: userUsage.dailyUsed,
+      dailyRemaining: Math.max(0, userQuota.dailyLimit - userUsage.dailyUsed),
+      monthlyLimit: userQuota.monthlyLimit,
+      monthlyUsed: userUsage.monthlyUsed,
+      monthlyRemaining: Math.max(0, userQuota.monthlyLimit - userUsage.monthlyUsed),
+      nextDailyResetIso: buckets.nextDailyResetIso,
+      nextMonthlyResetIso: buckets.nextMonthlyResetIso,
+    } : null,
+  });
+});
+
+// 0b. Create AI HttpOnly Session: POST /api/auth/session (Firebase ID Token OR Dedicated AI Passcode)
+app.post("/api/auth/session", async (req, res) => {
+  if (!isTrustedOrigin(req)) {
+    return res.status(403).json({
+      success: false,
+      code: "UNTRUSTED_ORIGIN",
+      error: "Origin permintaan tidak diizinkan.",
+    });
+  }
+
+  const cfg = isAiGovernanceConfigured();
+  if (!cfg.ready) {
+    return res.status(503).json({
+      success: false,
+      code: "GOVERNANCE_NOT_CONFIGURED",
+      error: `Konfigurasi AI Governance server belum lengkap: ${cfg.missing.join(", ")}`,
+    });
+  }
+
+  try {
+    const rl = await checkAuthRateLimit(req);
+    if (!rl.allowed) {
+      return res.status(429).json({
+        success: false,
+        code: "AUTH_RATE_LIMITED",
+        retryAfterSec: rl.retryAfterSec,
+        error: "Terlalu banyak percobaan autentikasi AI yang gagal. Coba lagi dalam 15 menit.",
+      });
+    }
+
+    const { method, idToken, identifier, passcode } = req.body || {};
+    const authMethod: "firebase" | "passcode" = method === "passcode" ? "passcode" : "firebase";
+
+    const authResult = await authenticateForAiSession({
+      method: authMethod,
+      idToken,
+      identifier,
+      passcode,
+    });
+
+    if (authResult.ok === false) {
+      await recordAuthFailure(req).catch(() => {});
+      return res.status(authResult.status).json({
+        success: false,
+        code: authResult.code,
+        error: authResult.error,
+      });
+    }
+
+    await clearAuthFailures(req).catch(() => {});
+    const { session, signedSid, csrfToken } = await createServerSession(authResult.identity, authMethod);
+    setAiSessionCookies(req, res, signedSid, csrfToken);
+
+    return res.status(200).json({
+      success: true,
+      session: {
+        userId: session.userId,
+        displayName: session.displayName,
+        email: session.email,
+        aiRole: session.aiRole,
+        authMethod: session.authMethod,
+        expiresAt: session.expiresAt,
+      },
+    });
+  } catch (err: any) {
+    return res.status(503).json({
+      success: false,
+      code: "AUTH_SERVICE_ERROR",
+      error: "Gagal membuat sesi AI. Pastikan koneksi Upstash Redis aktif.",
+    });
+  }
+});
+
+// 0c. Logout AI Session: POST /api/auth/logout
+app.post("/api/auth/logout", async (req, res) => {
+  try {
+    await destroyServerSession(req);
+  } catch {}
+  clearAiSessionCookies(req, res);
+  return res.status(200).json({ success: true });
+});
+
+// 0d. Authenticated User's Own Quota: GET /api/ai/me/quota
+app.get("/api/ai/me/quota", requireAiAuth, async (req, res) => {
+  try {
+    const sess = req.aiSession!;
+    const buckets = getWibTimeBuckets();
+    const [quota, usage, globalCfg] = await Promise.all([
+      governanceStore.getUserQuota(sess.userId, sess.aiRole),
+      governanceStore.getUserUsageSnapshot(sess.userId, buckets.dayKey, buckets.monthKey, buckets.minuteBucket),
+      governanceStore.getGlobalConfig(),
+    ]);
+    return res.status(200).json({
+      success: true,
+      userId: sess.userId,
+      displayName: sess.displayName,
+      aiRole: sess.aiRole,
+      emergencyKillSwitch: globalCfg.emergencyKillSwitch,
+      quota,
+      usage,
+      resetAt: {
+        dailyIso: buckets.nextDailyResetIso,
+        monthlyIso: buckets.nextMonthlyResetIso,
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Gagal memuat kuota AI." });
+  }
+});
+
+// 0e. One-Time Atomic Owner Bootstrap: POST /api/ai/admin/bootstrap-owner
+app.post("/api/ai/admin/bootstrap-owner", async (req, res) => {
+  if (!isTrustedOrigin(req)) {
+    return res.status(403).json({ success: false, error: "Origin permintaan tidak diizinkan." });
+  }
+  const cfg = isAiGovernanceConfigured();
+  if (!cfg.ready) {
+    return res.status(503).json({
+      success: false,
+      code: "GOVERNANCE_NOT_CONFIGURED",
+      error: `Konfigurasi AI Governance server belum lengkap: ${cfg.missing.join(", ")}`,
+    });
+  }
+
+  try {
+    const rl = await checkAuthRateLimit(req);
+    if (!rl.allowed) {
+      return res.status(429).json({ success: false, error: "Terlalu banyak percobaan gagal. Coba lagi nanti." });
+    }
+
+    const { bootstrapToken, idToken, userId, displayName, email, initialPasscode } = req.body || {};
+    let verifiedEmail = String(email || "").trim().toLowerCase();
+    let linkedFirebaseUid: string | undefined;
+
+    // If Firebase ID Token is provided, verify it cryptographically and extract authoritative email/uid
+    if (idToken && typeof idToken === "string" && idToken.trim()) {
+      const auth = await getAdminAuth();
+      const decoded = await auth.verifyIdToken(idToken.trim());
+      if (decoded.email) verifiedEmail = decoded.email.toLowerCase();
+      linkedFirebaseUid = decoded.uid;
+    }
+
+    if (!verifiedEmail) {
+      await recordAuthFailure(req).catch(() => {});
+      return res.status(400).json({ success: false, error: "Email Owner wajib disertakan." });
+    }
+
+    const ownerPublic = await aiIdentityRegistry.bootstrapFirstOwner({
+      bootstrapToken: String(bootstrapToken || ""),
+      userId: String(userId || linkedFirebaseUid || `owner-${Date.now()}`),
+      displayName: String(displayName || "Owner BEST CRM"),
+      email: verifiedEmail,
+      linkedFirebaseUid,
+      initialPasscode: initialPasscode ? String(initialPasscode) : undefined,
+    });
+
+    await clearAuthFailures(req).catch(() => {});
+
+    // Automatically issue an Owner HttpOnly session on successful bootstrap
+    const ownerRecord = await aiIdentityRegistry.getByUserId(ownerPublic.userId);
+    if (ownerRecord) {
+      const { signedSid, csrfToken } = await createServerSession(ownerRecord, linkedFirebaseUid ? "firebase" : "passcode");
+      setAiSessionCookies(req, res, signedSid, csrfToken);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Bootstrap Owner AI Governance berhasil! Segera hapus AI_BOOTSTRAP_TOKEN dari environment Vercel.",
+      owner: ownerPublic,
+    });
+  } catch (err: any) {
+    const msg = err?.message || "Gagal melakukan bootstrap Owner.";
+    if (msg.startsWith("BOOTSTRAP_ALREADY_CLAIMED")) {
+      return res.status(409).json({ success: false, code: "BOOTSTRAP_ALREADY_CLAIMED", error: msg });
+    }
+    if (msg.startsWith("INVALID_BOOTSTRAP_TOKEN") || msg.startsWith("BOOTSTRAP_EMAIL_MISMATCH")) {
+      await recordAuthFailure(req).catch(() => {});
+      return res.status(401).json({ success: false, error: msg });
+    }
+    return res.status(400).json({ success: false, error: msg });
+  }
+});
+
+// 0f. Admin Overview Dashboard: GET /api/ai/admin/overview
+app.get("/api/ai/admin/overview", requireAiAdmin, async (_req, res) => {
+  try {
+    const reconciled = await governanceStore.reconcileExpiredReservations(25).catch(() => 0);
+    const buckets = getWibTimeBuckets();
+    const [globalConfig, spendSnapshot, redisPing, identities] = await Promise.all([
+      governanceStore.getGlobalConfig(),
+      governanceStore.getGlobalSpendSnapshot(buckets.dayKey, buckets.monthKey),
+      governanceStore.ping(),
+      aiIdentityRegistry.listAll(),
+    ]);
+
+    const users = await Promise.all(
+      identities.map(async (ident) => {
+        const [quota, usage] = await Promise.all([
+          governanceStore.getUserQuota(ident.userId, ident.aiRole),
+          governanceStore.getUserUsageSnapshot(ident.userId, buckets.dayKey, buckets.monthKey, buckets.minuteBucket),
+        ]);
+        return {
+          identity: toPublicIdentity(ident),
+          quota,
+          usage,
+        };
+      })
+    );
+
+    const topUsers = [...users]
+      .sort((a, b) => b.usage.monthlyUsed - a.usage.monthlyUsed)
+      .slice(0, 10)
+      .map((u) => ({
+        userId: u.identity.userId,
+        displayName: u.identity.displayName,
+        aiRole: u.identity.aiRole,
+        dailyUsed: u.usage.dailyUsed,
+        monthlyUsed: u.usage.monthlyUsed,
+        monthlyTokens: u.usage.monthlyInputTokens + u.usage.monthlyOutputTokens,
+      }));
+
+    return res.status(200).json({
+      success: true,
+      reconciledExpiredReservations: reconciled,
+      redis: redisPing,
+      verifiedModels: VERIFIED_GEMINI_MODELS,
+      resetAt: {
+        dailyIso: buckets.nextDailyResetIso,
+        monthlyIso: buckets.nextMonthlyResetIso,
+      },
+      globalConfig,
+      spendSnapshot,
+      users,
+      topUsers,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Gagal memuat dashboard AI Governance." });
+  }
+});
+
+// 0g. Update Global Config & Emergency Kill Switch: PUT /api/ai/admin/global-config
+app.put("/api/ai/admin/global-config", requireAiAdmin, async (req, res) => {
+  try {
+    const sess = req.aiSession!;
+    const current = await governanceStore.getGlobalConfig();
+    const body = req.body || {};
+
+    // Only Owner can toggle Emergency Kill Switch
+    if (
+      typeof body.emergencyKillSwitch === "boolean" &&
+      body.emergencyKillSwitch !== current.emergencyKillSwitch &&
+      sess.aiRole !== "owner"
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: "OWNER_ONLY_KILL_SWITCH",
+        error: "Hanya Owner yang dapat mengaktifkan atau menonaktifkan Emergency Kill Switch.",
+      });
+    }
+
+    const clampInt = (val: unknown, fallback: number, min: number, max: number) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.min(max, Math.max(min, Math.floor(n)));
+    };
+
+    const updated: GlobalAiGovernanceConfig = {
+      emergencyKillSwitch:
+        typeof body.emergencyKillSwitch === "boolean" ? body.emergencyKillSwitch : current.emergencyKillSwitch,
+      globalRpmLimit: clampInt(body.globalRpmLimit, current.globalRpmLimit, 1, 10000),
+      globalDailyRequestLimit: clampInt(body.globalDailyRequestLimit, current.globalDailyRequestLimit, 1, 500000),
+      globalMonthlyRequestLimit: clampInt(body.globalMonthlyRequestLimit, current.globalMonthlyRequestLimit, 1, 10000000),
+      globalMaxConcurrent: clampInt(body.globalMaxConcurrent, current.globalMaxConcurrent, 1, 200),
+      globalDailySpendLimitMicroUsd: clampInt(
+        body.globalDailySpendLimitMicroUsd,
+        current.globalDailySpendLimitMicroUsd,
+        0,
+        1_000_000_000
+      ),
+      globalMonthlySpendLimitMicroUsd: clampInt(
+        body.globalMonthlySpendLimitMicroUsd,
+        current.globalMonthlySpendLimitMicroUsd,
+        0,
+        10_000_000_000
+      ),
+      maxSingleRequestCostMicroUsd: clampInt(
+        body.maxSingleRequestCostMicroUsd,
+        current.maxSingleRequestCostMicroUsd,
+        1000,
+        10_000_000
+      ),
+      unknownCostFallbackRatio:
+        typeof body.unknownCostFallbackRatio === "number" && Number.isFinite(body.unknownCostFallbackRatio)
+          ? Math.min(1, Math.max(0.1, body.unknownCostFallbackRatio))
+          : current.unknownCostFallbackRatio,
+      defaultPrimaryGeminiModel: body.defaultPrimaryGeminiModel
+        ? sanitizeGeminiModel(String(body.defaultPrimaryGeminiModel))
+        : current.defaultPrimaryGeminiModel,
+      defaultFallbackGeminiModel: body.defaultFallbackGeminiModel
+        ? sanitizeGeminiModel(String(body.defaultFallbackGeminiModel))
+        : current.defaultFallbackGeminiModel,
+      webhookSystemDailyLimit: clampInt(body.webhookSystemDailyLimit, current.webhookSystemDailyLimit, 0, 50000),
+      webhookSystemRpmLimit: clampInt(body.webhookSystemRpmLimit, current.webhookSystemRpmLimit, 0, 500),
+      updatedAt: new Date().toISOString(),
+      updatedBy: sess.userId,
+    };
+
+    await governanceStore.saveGlobalConfig(updated);
+    await governanceStore.appendAuditLog({
+      actorUserId: sess.userId,
+      actorRole: sess.aiRole,
+      action:
+        updated.emergencyKillSwitch !== current.emergencyKillSwitch
+          ? updated.emergencyKillSwitch
+            ? "ENABLE_KILL_SWITCH"
+            : "DISABLE_KILL_SWITCH"
+          : "UPDATE_GLOBAL_AI_CONFIG",
+      targetId: "global",
+      summary: `Pembaruan konfigurasi global AI Governance oleh ${sess.displayName}.`,
+      before: current as unknown as Record<string, unknown>,
+      after: updated as unknown as Record<string, unknown>,
+    });
+
+    return res.status(200).json({ success: true, globalConfig: updated });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Gagal menyimpan konfigurasi global." });
+  }
+});
+
+// 0h. Enroll / Update AI Identity & Passcode: POST /api/ai/admin/identities
+app.post("/api/ai/admin/identities", requireAiAdmin, async (req, res) => {
+  try {
+    const sess = req.aiSession!;
+    const { userId, displayName, email, aiRole, status, newPasscode, phoneForWeakCheck, linkedFirebaseUid } = req.body || {};
+    if (!userId || !displayName || !email) {
+      return res.status(400).json({ success: false, error: "userId, displayName, dan email wajib diisi." });
+    }
+
+    const identity = await aiIdentityRegistry.upsertIdentity({
+      actorUserId: sess.userId,
+      actorRole: sess.aiRole,
+      userId: String(userId),
+      displayName: String(displayName),
+      email: String(email),
+      aiRole: (aiRole || "sales") as AiGovernanceRole,
+      status: (status || "active") as AiIdentityStatus,
+      newPasscode: newPasscode ? String(newPasscode) : undefined,
+      phoneForWeakCheck: phoneForWeakCheck ? String(phoneForWeakCheck) : undefined,
+      linkedFirebaseUid: linkedFirebaseUid ? String(linkedFirebaseUid) : undefined,
+    });
+
+    return res.status(200).json({ success: true, identity });
+  } catch (err: any) {
+    const msg = err?.message || "Gagal menyimpan identitas AI.";
+    const statusCode = msg.startsWith("FORBIDDEN_") ? 403 : 400;
+    return res.status(statusCode).json({ success: false, error: msg });
+  }
+});
+
+// 0i. Instant Access Revocation: POST /api/ai/admin/identities/:userId/revoke
+app.post("/api/ai/admin/identities/:userId/revoke", requireAiAdmin, async (req, res) => {
+  try {
+    const sess = req.aiSession!;
+    const result = await aiIdentityRegistry.revokeIdentity({
+      actorUserId: sess.userId,
+      actorRole: sess.aiRole,
+      targetUserId: req.params.userId,
+    });
+    return res.status(200).json({ success: true, ...result });
+  } catch (err: any) {
+    const msg = err?.message || "Gagal mencabut akses AI.";
+    const statusCode = msg.startsWith("FORBIDDEN_") ? 403 : 400;
+    return res.status(statusCode).json({ success: false, error: msg });
+  }
+});
+
+// 0j. Update Per-User Quota: PUT /api/ai/admin/quotas/:userId
+app.put("/api/ai/admin/quotas/:userId", requireAiAdmin, async (req, res) => {
+  try {
+    const sess = req.aiSession!;
+    const targetUserId = req.params.userId;
+    const targetIdentity = await aiIdentityRegistry.getByUserId(targetUserId);
+    if (!targetIdentity) {
+      return res.status(404).json({ success: false, error: "Identitas AI user tidak ditemukan." });
+    }
+    if (sess.aiRole !== "owner" && (targetIdentity.aiRole === "owner" || targetIdentity.aiRole === "admin")) {
+      return res.status(403).json({ success: false, error: "Admin tidak dapat mengubah kuota milik Owner atau Admin lain." });
+    }
+
+    const current = await governanceStore.getUserQuota(targetUserId, targetIdentity.aiRole);
+    const body = req.body || {};
+    const clampInt = (val: unknown, fallback: number, min: number, max: number) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.min(max, Math.max(min, Math.floor(n)));
+    };
+
+    const updated: UserAiQuotaConfig = {
+      userId: targetUserId,
+      enabled: typeof body.enabled === "boolean" ? body.enabled : current.enabled,
+      rpmLimit: clampInt(body.rpmLimit, current.rpmLimit, 1, 1000),
+      dailyLimit: clampInt(body.dailyLimit, current.dailyLimit, 0, 100000),
+      monthlyLimit: clampInt(body.monthlyLimit, current.monthlyLimit, 0, 2000000),
+      maxInputTokens: clampInt(body.maxInputTokens, current.maxInputTokens, 256, 200000),
+      maxOutputTokens: clampInt(body.maxOutputTokens, current.maxOutputTokens, 64, 32768),
+      maxConcurrent: clampInt(body.maxConcurrent, current.maxConcurrent, 1, 50),
+      updatedAt: new Date().toISOString(),
+      updatedBy: sess.userId,
+    };
+
+    await governanceStore.saveUserQuota(updated);
+    await governanceStore.appendAuditLog({
+      actorUserId: sess.userId,
+      actorRole: sess.aiRole,
+      action: "UPDATE_USER_AI_QUOTA",
+      targetId: targetUserId,
+      summary: `Kuota AI diperbarui untuk ${targetIdentity.displayName} (enabled=${updated.enabled}, rpm=${updated.rpmLimit}, daily=${updated.dailyLimit}, monthly=${updated.monthlyLimit}).`,
+      before: current as unknown as Record<string, unknown>,
+      after: updated as unknown as Record<string, unknown>,
+    });
+
+    return res.status(200).json({ success: true, quota: updated });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Gagal memperbarui kuota user." });
+  }
+});
+
+// 0k. Usage Logs & Export: GET /api/ai/admin/usage-logs & /export
+app.get("/api/ai/admin/usage-logs", requireAiAdmin, async (req, res) => {
+  try {
+    const limit = Math.min(Number(req.query.limit || 100), 1000);
+    const logs = await governanceStore.listUsageLogs(limit);
+    return res.status(200).json({ success: true, count: logs.length, logs });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Gagal memuat usage logs." });
+  }
+});
+
+app.get("/api/ai/admin/usage-logs/export", requireAiAdmin, async (req, res) => {
+  try {
+    const format = String(req.query.format || "csv").toLowerCase();
+    const logs = await governanceStore.listUsageLogs(1000);
+    const filename = `best-crm-ai-usage-${new Date().toISOString().slice(0, 10)}.${format === "ndjson" ? "ndjson" : "csv"}`;
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    if (format === "ndjson") {
+      res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+      return res.send(logs.map((l) => JSON.stringify(l)).join("\n"));
+    }
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    const header = "id,timestamp,userId,userName,aiRole,feature,provider,model,status,inputTokens,outputTokens,costMicroUsd,costSource,durationMs,fallbackUsed,errorCode";
+    const rows = logs.map((l) =>
+      [
+        l.id, l.timestamp, l.userId, l.userName, l.aiRole, l.feature, l.provider, l.model,
+        l.status, l.inputTokens, l.outputTokens, l.costMicroUsd, l.costSource, l.durationMs,
+        l.fallbackUsed, l.errorCode || "",
+      ].map(csvEscape).join(",")
+    );
+    return res.send([header, ...rows].join("\n"));
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Gagal mengekspor usage logs." });
+  }
+});
+
+// 0l. Tamper-Evident Audit Logs, Verification & Export
+app.get("/api/ai/admin/audit-logs", requireAiAdmin, async (req, res) => {
+  try {
+    const limit = Math.min(Number(req.query.limit || 100), 1000);
+    const logs = await governanceStore.listAuditLogs(limit);
+    return res.status(200).json({ success: true, count: logs.length, logs });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Gagal memuat audit logs." });
+  }
+});
+
+app.get("/api/ai/admin/audit-logs/verify", requireAiAdmin, async (_req, res) => {
+  try {
+    const verification = await governanceStore.verifyAuditChain();
+    return res.status(200).json({ success: true, ...verification });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Gagal memverifikasi rantai audit." });
+  }
+});
+
+app.get("/api/ai/admin/audit-logs/export", requireAiOwner, async (req, res) => {
+  try {
+    const format = String(req.query.format || "ndjson").toLowerCase();
+    const logs = await governanceStore.listAuditLogs(2000);
+    const filename = `best-crm-ai-audit-${new Date().toISOString().slice(0, 10)}.${format === "csv" ? "csv" : "ndjson"}`;
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    if (format === "csv") {
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      const header = "id,timestamp,actorUserId,actorRole,action,targetId,summary,prevHash,entryHash";
+      const rows = logs.map((l) =>
+        [l.id, l.timestamp, l.actorUserId, l.actorRole, l.action, l.targetId, l.summary, l.prevHash, l.entryHash]
+          .map(csvEscape)
+          .join(",")
+      );
+      return res.send([header, ...rows].join("\n"));
+    }
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    return res.send(logs.map((l) => JSON.stringify(l)).join("\n"));
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || "Gagal mengekspor audit logs." });
+  }
+});
+
+// ======================== AI GATEWAY & MULTI-PROVIDER ENDPOINTS ========================
 
 // 1. Provider Status API: GET /api/ai/providers/status
 app.get("/api/ai/providers/status", async (_req, res) => {
@@ -1607,8 +2421,8 @@ app.get("/api/ai/providers/status", async (_req, res) => {
   }
 });
 
-// 2. Test Connection Endpoints: Protected with requireAdminRole
-app.post("/api/ai/test/gemini", requireAdminRole, async (_req, res) => {
+// 2. Test Connection Endpoints: Protected strictly with requireAiAdmin (Upstash RBAC)
+app.post("/api/ai/test/gemini", requireAiAdmin, async (_req, res) => {
   try {
     const result = await geminiProvider.testConnection();
     res.status(200).json(result);
@@ -1622,7 +2436,7 @@ app.post("/api/ai/test/gemini", requireAdminRole, async (_req, res) => {
   }
 });
 
-app.post("/api/ai/test/openai", requireAdminRole, async (_req, res) => {
+app.post("/api/ai/test/openai", requireAiAdmin, async (_req, res) => {
   try {
     const result = await openAiProvider.testConnection();
     res.status(200).json(result);
@@ -1636,7 +2450,7 @@ app.post("/api/ai/test/openai", requireAdminRole, async (_req, res) => {
   }
 });
 
-app.post("/api/ai/test/huggingface", requireAdminRole, async (_req, res) => {
+app.post("/api/ai/test/huggingface", requireAiAdmin, async (_req, res) => {
   try {
     const result = await huggingFaceProvider.testConnection();
     res.status(200).json(result);
@@ -1650,8 +2464,8 @@ app.post("/api/ai/test/huggingface", requireAdminRole, async (_req, res) => {
   }
 });
 
-// 3. AI Config API: GET /api/ai/config & POST /api/ai/config (Admin Only)
-app.get("/api/ai/config", requireAdminRole, (_req, res) => {
+// 3. AI Config API: GET /api/ai/config & POST /api/ai/config (Admin/Owner Only via Upstash RBAC)
+app.get("/api/ai/config", requireAiAdmin, (_req, res) => {
   try {
     const providers = aiRouter.getProviderConfigInfos();
     const routing = aiRouter.getRoutingConfig();
@@ -1664,32 +2478,39 @@ app.get("/api/ai/config", requireAdminRole, (_req, res) => {
   }
 });
 
-app.post("/api/ai/config", requireAdminRole, async (req, res) => {
+app.post("/api/ai/config", requireAiAdmin, async (req, res) => {
   const { routing, apiKey, provider } = req.body || {};
-  const currentUid = (req as any).auth?.uid || "admin-system";
+  const sess = req.aiSession!;
+  const currentUid = sess.userId;
 
   try {
-    // 1. Handle Routing Priority Update if provided (Persisted to Firestore)
+    // 1. Handle Routing Priority Update if provided
     let updatedRouting = aiRouter.getRoutingConfig();
     if (routing) {
       const persistedRouting = await saveRoutingConfigToFirestore(routing, currentUid);
       updatedRouting = aiRouter.setRoutingConfig(persistedRouting);
 
-      console.log(
-        JSON.stringify({
-          auditLog: true,
+      await governanceStore
+        .appendAuditLog({
+          actorUserId: sess.userId,
+          actorRole: sess.aiRole,
           action: "UPDATE_AI_ROUTING",
-          adminUid: currentUid,
-          primary: updatedRouting.primary,
-          timestamp: new Date().toISOString(),
-          success: true,
+          targetId: "routing",
+          summary: `Prioritas routing AI diubah menjadi primary=${updatedRouting.primary}, fallback1=${updatedRouting.fallback1}.`,
+          after: updatedRouting as unknown as Record<string, unknown>,
         })
-      );
+        .catch(() => {});
     }
 
-    // 2. Handle API Key update securely (Secret Manager + Invalidation)
-    let secretUpdateNotice = "Konfigurasi routing AI berhasil disimpan ke database Firestore.";
+    // 2. Handle API Key update securely (Owner only for secret rotation)
+    let secretUpdateNotice = "Konfigurasi routing AI berhasil disimpan.";
     if (apiKey && typeof apiKey === "string" && apiKey.trim() !== "") {
+      if (sess.aiRole !== "owner") {
+        return res.status(403).json({
+          success: false,
+          error: "Hanya Owner yang dapat memperbarui API Key provider AI.",
+        });
+      }
       const targetProvider = String(provider || "").toLowerCase();
       const sanitizedKey = apiKey.trim();
 
@@ -1703,18 +2524,17 @@ app.post("/api/ai/config", requireAdminRole, async (req, res) => {
       const secretResult = await aiSecretService.setSecret(targetProvider as any, sanitizedKey);
       secretUpdateNotice = secretResult.message;
 
-      // Audit Log (Zero-Secret logging: never log apiKey or bearer tokens)
-      console.log(
-        JSON.stringify({
-          auditLog: true,
-          action: "UPDATE_AI_KEY",
-          provider: targetProvider,
-          persistent: secretResult.persistent,
-          adminUid: currentUid,
-          timestamp: new Date().toISOString(),
-          success: true,
+      // Zero-Secret audit log
+      await governanceStore
+        .appendAuditLog({
+          actorUserId: sess.userId,
+          actorRole: sess.aiRole,
+          action: "UPDATE_AI_PROVIDER_KEY",
+          targetId: targetProvider,
+          summary: `API Key provider '${targetProvider}' diperbarui (persistent=${secretResult.persistent}).`,
+          after: { provider: targetProvider, persistent: secretResult.persistent },
         })
-      );
+        .catch(() => {});
     }
 
     res.status(200).json({
@@ -1761,7 +2581,7 @@ app.get("/api/ai/health", async (_req, res) => {
   }
 });
 
-// Backward-compatible endpoints
+// Backward-compatible status endpoints
 app.all("/api/ai/gemini/status", async (req, res) => {
   if (req.method === "OPTIONS") return res.sendStatus(200);
   try {
@@ -1808,22 +2628,35 @@ app.all("/api/ai/providers", async (_req, res) => {
   });
 });
 
-app.all("/api/ai/test/failover", async (req, res) => {
-  if (req.method === "OPTIONS") return res.sendStatus(200);
+app.post("/api/ai/test/failover", requireAiAdmin, async (req, res) => {
   try {
-    const result = await aiRouter.executeTask({
-      prompt: "Halo, ini adalah simulasi uji failover.",
-      simulateGeminiFailure: true,
-      operation: "GENERAL_CHAT",
+    const governed = await aiQuotaService.executeGovernedTask({
+      session: req.aiSession!,
+      feature: "GENERAL_CHAT",
+      req,
+      task: {
+        prompt: "Halo, ini adalah simulasi uji failover.",
+        simulateGeminiFailure: true,
+        operation: "GENERAL_CHAT",
+      },
     });
+    if (governed.ok === false) {
+      return res.status(governed.httpStatus).json({
+        ok: false,
+        success: false,
+        status: governed.status,
+        code: governed.code,
+        message: governed.error,
+      });
+    }
     res.status(200).json({
       ok: true,
       success: true,
-      provider: result.provider,
-      model: result.model,
-      content: result.text,
-      fallbackUsed: result.fallbackUsed,
-      primaryFailure: result.primaryFailure,
+      provider: governed.result.provider,
+      model: governed.result.model,
+      content: governed.result.text,
+      fallbackUsed: governed.result.fallbackUsed,
+      primaryFailure: governed.result.primaryFailure,
     });
   } catch (err: any) {
     res.status(200).json({
@@ -1836,12 +2669,11 @@ app.all("/api/ai/test/failover", async (req, res) => {
   }
 });
 
-// AI Assistant endpoint: Analyze Quality of Lead
-app.all("/api/gemini/analyze", async (req, res) => {
-  if (req.method === "OPTIONS") return res.sendStatus(200);
+// AI Assistant endpoint: Analyze Quality of Lead (Governed + Authenticated)
+app.post("/api/gemini/analyze", requireAiAuth, async (req, res) => {
   const lead = req.body?.lead;
   if (!lead) {
-    return res.status(200).json({ success: false, error: "Lead data is required" });
+    return res.status(400).json({ success: false, error: "Lead data is required" });
   }
 
   const prompt = `Lakukan analisis kualitas dan potensi closing dari lead properti berikut khusus untuk industri properti di Indonesia:
@@ -1860,44 +2692,51 @@ Berikan output dalam teks Markdown Bahasa Indonesia yang profesional:
 2. Tingkat Minat & Minat Proyek.
 3. Estimasi Skor Kualitas Lead (0-100) dan predikat (Cold, Warm, Hot).`;
 
-  try {
-    const result = await aiRouter.executeTask({
+  const governed = await aiQuotaService.executeGovernedTask({
+    session: req.aiSession!,
+    feature: "CRM_ANALYSIS",
+    req,
+    task: {
       prompt,
       systemInstruction: "Anda adalah Product Architect & Property Sales Coach Assistant ahli di bidang Real Estate Indonesia. Berikan analisis dengan bahasa Indonesia yang membimbing, profesional, dan tajam.",
       operation: "CRM_ANALYSIS",
-    });
+    },
+  });
 
-    const text = result.text;
-    const matches = text.match(/score.*?(\d+)|skor.*?(\d+)/i);
-    const score = matches ? parseInt(matches[1] || matches[2]) : 80;
-    return res.json({
-      success: true,
-      mode: result.fallbackUsed ? "fallback" : "live",
-      provider: result.provider,
-      model: result.model,
-      analysis: text,
-      score: score || 80,
-      _ai: {
-        provider: result.provider,
-        fallbackUsed: result.fallbackUsed,
-      },
-    });
-  } catch (err: any) {
-    return res.json({
+  if (governed.ok === false) {
+    if (governed.retryAfterSec) res.setHeader("Retry-After", String(governed.retryAfterSec));
+    return res.status(governed.httpStatus).json({
       success: false,
-      provider: err?.provider || "gemini",
-      status: err?.category || "ERROR",
-      error: err?.message || "Gagal melakukan analisis lead.",
+      status: governed.status,
+      code: governed.code,
+      error: governed.error,
     });
   }
+
+  const result = governed.result;
+  const text = result.text;
+  const matches = text.match(/score.*?(\d+)|skor.*?(\d+)/i);
+  const score = matches ? parseInt(matches[1] || matches[2]) : 80;
+  return res.json({
+    success: true,
+    mode: result.fallbackUsed ? "fallback" : "live",
+    provider: result.provider,
+    model: result.model,
+    analysis: text,
+    score: score || 80,
+    _ai: {
+      provider: result.provider,
+      fallbackUsed: result.fallbackUsed,
+      costSource: governed.governance.costSource,
+    },
+  });
 });
 
-// AI Assistant endpoint: Generate WhatsApp Message Template custom for the lead
-app.all("/api/gemini/whatsapp", async (req, res) => {
-  if (req.method === "OPTIONS") return res.sendStatus(200);
+// AI Assistant endpoint: Generate WhatsApp Message Template custom for the lead (Governed + Authenticated)
+app.post("/api/gemini/whatsapp", requireAiAuth, async (req, res) => {
   const { lead, stage } = req.body || {};
   if (!lead) {
-    return res.status(200).json({ success: false, error: "Lead data is required" });
+    return res.status(400).json({ success: false, error: "Lead data is required" });
   }
 
   const stages = stage || "Follow Up Pertama";
@@ -1914,40 +2753,47 @@ Instruksi Tambahan:
 - Berikan Call-to-Action (CTA) yang spesifik untuk mengajak berdiskusi atau survey show unit.
 - Output hanya pesan WhatsApp yang siap dicopy tanpa teks tambahan.`;
 
-  try {
-    const result = await aiRouter.executeTask({
+  const governed = await aiQuotaService.executeGovernedTask({
+    session: req.aiSession!,
+    feature: "WHATSAPP_COPY",
+    req,
+    task: {
       prompt,
       systemInstruction: "Anda adalah Copywriter Sales Properti yang sangat handal di Indonesia. Tuliskan pesan WhatsApp yang natural, tidak kaku, dan berkonversi tinggi.",
       operation: "WHATSAPP_COPY",
-    });
+    },
+  });
 
-    return res.json({
-      success: true,
-      mode: result.fallbackUsed ? "fallback" : "live",
-      provider: result.provider,
-      model: result.model,
-      message: result.text,
-      _ai: {
-        provider: result.provider,
-        fallbackUsed: result.fallbackUsed,
-      },
-    });
-  } catch (err: any) {
-    return res.json({
+  if (governed.ok === false) {
+    if (governed.retryAfterSec) res.setHeader("Retry-After", String(governed.retryAfterSec));
+    return res.status(governed.httpStatus).json({
       success: false,
-      provider: err?.provider || "gemini",
-      status: err?.category || "ERROR",
-      error: err?.message || "Gagal membuat pesan WhatsApp.",
+      status: governed.status,
+      code: governed.code,
+      error: governed.error,
     });
   }
+
+  const result = governed.result;
+  return res.json({
+    success: true,
+    mode: result.fallbackUsed ? "fallback" : "live",
+    provider: result.provider,
+    model: result.model,
+    message: result.text,
+    _ai: {
+      provider: result.provider,
+      fallbackUsed: result.fallbackUsed,
+      costSource: governed.governance.costSource,
+    },
+  });
 });
 
-// AI Assistant endpoint: Predict Closing and Recommendation
-app.all("/api/gemini/predict", async (req, res) => {
-  if (req.method === "OPTIONS") return res.sendStatus(200);
+// AI Assistant endpoint: Predict Closing and Recommendation (Governed + Authenticated)
+app.post("/api/gemini/predict", requireAiAuth, async (req, res) => {
   const lead = req.body?.lead;
   if (!lead) {
-    return res.status(200).json({ success: false, error: "Lead data is required" });
+    return res.status(400).json({ success: false, error: "Lead data is required" });
   }
 
   const prompt = `Berikan prediksi peluang closing (dalam persen %) dan rekomendasi tindakan strategis terbaik untuk lead properti berikut:
@@ -1965,49 +2811,55 @@ Berikan respon dalam Bahasa Indonesia terstruktur:
 3. Hambatan utama yang harus diantisipasi.
 4. Rekomendasi langkah taktis operasional selanjutnya.`;
 
-  try {
-    const result = await aiRouter.executeTask({
+  const governed = await aiQuotaService.executeGovernedTask({
+    session: req.aiSession!,
+    feature: "LEAD_SCORING",
+    req,
+    task: {
       prompt,
       systemInstruction: "Anda adalah Konsultan Bisnis & Direktur Penjualan Properti Indonesia. Beri masukan strategis yang tajam, realistis, dan berorientasi pada pencapaian target closing.",
       operation: "LEAD_SCORING",
-    });
+    },
+  });
 
-    const text = result.text;
-    const probabilityMatch = text.match(/(\d+)\s*%/);
-    const probability = probabilityMatch ? parseInt(probabilityMatch[1]) : 75;
-
-    return res.json({
-      success: true,
-      mode: result.fallbackUsed ? "fallback" : "live",
-      provider: result.provider,
-      model: result.model,
-      probability,
-      prediction: text,
-      _ai: {
-        provider: result.provider,
-        fallbackUsed: result.fallbackUsed,
-      },
-    });
-  } catch (err: any) {
-    return res.json({
+  if (governed.ok === false) {
+    if (governed.retryAfterSec) res.setHeader("Retry-After", String(governed.retryAfterSec));
+    return res.status(governed.httpStatus).json({
       success: false,
-      provider: err?.provider || "gemini",
-      status: err?.category || "ERROR",
-      error: err?.message || "Gagal memprediksi peluang closing.",
+      status: governed.status,
+      code: governed.code,
+      error: governed.error,
     });
   }
+
+  const result = governed.result;
+  const text = result.text;
+  const probabilityMatch = text.match(/(\d+)\s*%/);
+  const probability = probabilityMatch ? parseInt(probabilityMatch[1]) : 75;
+
+  return res.json({
+    success: true,
+    mode: result.fallbackUsed ? "fallback" : "live",
+    provider: result.provider,
+    model: result.model,
+    probability,
+    prediction: text,
+    _ai: {
+      provider: result.provider,
+      fallbackUsed: result.fallbackUsed,
+      costSource: governed.governance.costSource,
+    },
+  });
 });
 
-// AI Assistant endpoint: General chat/question query
-app.all("/api/gemini/general", async (req, res) => {
-  if (req.method === "OPTIONS") return res.sendStatus(200);
+// AI Assistant endpoint: General chat/question query (Governed + Authenticated)
+app.post("/api/gemini/general", requireAiAuth, async (req, res) => {
   const { prompt = "Tes koneksi AI Gateway", crmContext, systemInstruction: customSystemInstruction } = req.body || {};
 
-  // CRM context sanitization & safety validation
   if (crmContext && typeof crmContext === "object") {
     const contextSize = JSON.stringify(crmContext).length;
     if (contextSize > 250000) {
-      console.warn(`[AIRouter] CRM Context payload size too large (${contextSize} bytes). Truncating...`);
+      console.warn(`[AIRouter] CRM Context payload size too large (${contextSize} bytes). Compressing...`);
     }
   }
 
@@ -2018,37 +2870,43 @@ app.all("/api/gemini/general", async (req, res) => {
       ? customSystemInstruction.trim()
       : defaultSystemInstruction;
 
-  try {
-    const result = await aiRouter.executeTask({
+  const governed = await aiQuotaService.executeGovernedTask({
+    session: req.aiSession!,
+    feature: "GENERAL_CHAT",
+    req,
+    task: {
       prompt,
       systemInstruction,
       crmContext,
       operation: "GENERAL_CHAT",
-    });
+    },
+  });
 
-    return res.json({
-      success: true,
-      mode: result.fallbackUsed ? "fallback" : "live",
-      provider: result.provider,
-      model: result.model,
-      text: result.text,
-      fallbackUsed: result.fallbackUsed,
-      primaryFailure: result.primaryFailure,
-      durationMs: result.durationMs,
-    });
-  } catch (err: any) {
-    return res.json({
+  if (governed.ok === false) {
+    if (governed.retryAfterSec) res.setHeader("Retry-After", String(governed.retryAfterSec));
+    return res.status(governed.httpStatus).json({
       success: false,
-      provider: err?.provider || "gemini",
-      status: err?.category || "ERROR",
-      code: 500,
-      error: err?.message || "Gagal memproses pertanyaan AI.",
+      status: governed.status,
+      code: governed.code,
+      error: governed.error,
     });
   }
+
+  const result = governed.result;
+  return res.json({
+    success: true,
+    mode: result.fallbackUsed ? "fallback" : "live",
+    provider: result.provider,
+    model: result.model,
+    text: result.text,
+    fallbackUsed: result.fallbackUsed,
+    primaryFailure: result.primaryFailure,
+    durationMs: result.durationMs,
+  });
 });
 
 // Meta Conversion API (CAPI) Endpoint
-app.post("/api/meta/conversion", async (req, res) => {
+app.post("/api/meta/conversion", requireCrmOperator(false), async (req, res) => {
   const { pixelId, accessToken, eventName, lead, previousStatus } = req.body;
 
   if (!lead) {
@@ -2209,45 +3067,123 @@ app.post("/api/meta/conversion", async (req, res) => {
   }
 });
 
-// ======================== WEBHOOK ENDPOINT: PING CRM ========================
+// ======================== OPTIONAL WEBHOOK ENDPOINT: PING CRM ========================
+// Disabled / fail-closed by default while PING_CRM_WEBHOOK_SECRET is not configured.
 app.post("/api/webhooks/ping-crm", async (req, res) => {
   try {
-    const { 
-      nama, 
-      nomorWa, 
-      cs_name, 
-      pesan, 
-      pekerjaan, 
-      domisili, 
-      namaProyek, 
-      typeMinat, 
-      pembayaran,
-      sumberLeads 
-    } = req.body;
+    const webhookSecret = (process.env.PING_CRM_WEBHOOK_SECRET || "").trim();
+    const rawAuthMode = (process.env.PING_CRM_WEBHOOK_AUTH_MODE || "").trim().toLowerCase();
+    const effectiveMode =
+      rawAuthMode === "disabled" || !webhookSecret
+        ? "disabled"
+        : rawAuthMode === "warn"
+        ? "warn"
+        : "strict";
 
-    console.log("Menerima webhook Ping CRM:", req.body);
+    if (effectiveMode === "disabled") {
+      return res.status(403).json({
+        success: false,
+        code: "PING_CRM_WEBHOOK_DISABLED",
+        error: "Integrasi webhook Ping CRM saat ini tidak diaktifkan.",
+      });
+    }
+
+    // Verify signature (X-Ping-Signature HMAC-SHA256) OR shared secret (X-Ping-Secret / ?token=)
+    let signatureValid = false;
+    const hmacHeader = String(req.headers["x-ping-signature"] || "").trim().replace(/^sha256=/i, "");
+    const secretHeader = String(req.headers["x-ping-secret"] || "").trim();
+    const queryToken = typeof req.query.token === "string" ? req.query.token.trim() : "";
+
+    if (hmacHeader && req.rawBody) {
+      const expectedHmac = crypto.createHmac("sha256", webhookSecret).update(req.rawBody).digest("hex");
+      signatureValid = timingSafeStringEqual(hmacHeader.toLowerCase(), expectedHmac.toLowerCase());
+    } else if (secretHeader) {
+      signatureValid = timingSafeStringEqual(secretHeader, webhookSecret);
+    } else if (queryToken) {
+      signatureValid = timingSafeStringEqual(queryToken, webhookSecret);
+    }
+
+    if (!signatureValid) {
+      const warnUntil = (process.env.PING_CRM_WARN_UNTIL || "").trim();
+      const warnExpired = warnUntil ? Date.now() > Date.parse(warnUntil) : false;
+      if (effectiveMode === "strict" || warnExpired) {
+        console.warn(JSON.stringify({ webhook: "ping-crm", event: "AUTH_REJECTED", mode: effectiveMode }));
+        return res.status(401).json({
+          success: false,
+          code: "INVALID_WEBHOOK_SIGNATURE",
+          error: "Autentikasi webhook Ping CRM gagal.",
+        });
+      }
+      console.warn(JSON.stringify({ webhook: "ping-crm", event: "AUTH_WARN_TRANSITION", warnUntil: warnUntil || "unset" }));
+    }
+
+    const {
+      eventId,
+      messageId,
+      nama,
+      nomorWa,
+      cs_name,
+      pesan,
+      pekerjaan,
+      domisili,
+      namaProyek,
+      typeMinat,
+      pembayaran,
+      sumberLeads,
+    } = req.body || {};
+
+    // Normalize phone early for idempotency & lookup
+    const normalizedPhone = normalizePhone(String(nomorWa || "")) || "6281234567890";
+    const pesanStr = typeof pesan === "string" ? pesan.slice(0, 4000) : "";
+
+    // Layer 1: Exact Webhook Retry Idempotency (isolated try/catch — Redis outage NEVER blocks lead ingestion)
+    try {
+      if (governanceStore.isConfigured()) {
+        const fiveMinBucket = Math.floor(Date.now() / (5 * 60 * 1000));
+        const dedupRaw = eventId || messageId
+          ? `id:${String(eventId || messageId)}`
+          : `hash:${normalizedPhone}:${pesanStr}:${fiveMinBucket}`;
+        const dedupHash = crypto.createHash("sha256").update(dedupRaw).digest("hex");
+        const setRes = await governanceStore.command<string | null>(
+          ["SET", `ai:webhook:dedup:${dedupHash}`, "1", "NX", "EX", 900],
+          1500
+        );
+        if (setRes !== "OK") {
+          return res.status(200).json({
+            success: true,
+            deduplicated: true,
+            message: "Duplicate webhook retry acknowledged.",
+          });
+        }
+      }
+    } catch {
+      // Redis unavailable -> continue cleanly without blocking lead save
+    }
 
     // Default values
-    let finalNama = nama || "";
-    let finalNomorWa = nomorWa || "";
-    let finalPekerjaan = pekerjaan || "Wiraswasta / Swasta";
-    let finalDomisili = domisili || "Indonesia";
-    let finalNamaProyek = namaProyek || "";
-    let finalTypeMinat = typeMinat || "Standard";
-    let finalPembayaran = pembayaran || "KPR";
-    let finalSumberLeads = sumberLeads || "WhatsApp Ping CRM";
-    let finalCatatan = pesan || "";
+    let finalNama = typeof nama === "string" ? nama.trim() : "";
+    const finalNomorWa = normalizedPhone;
+    let finalPekerjaan = typeof pekerjaan === "string" && pekerjaan.trim() ? pekerjaan.trim() : "Wiraswasta / Swasta";
+    let finalDomisili = typeof domisili === "string" && domisili.trim() ? domisili.trim() : "Indonesia";
+    let explicitProject = typeof namaProyek === "string" ? namaProyek.trim() : "";
+    let finalTypeMinat = typeof typeMinat === "string" && typeMinat.trim() ? typeMinat.trim() : "Standard";
+    let finalPembayaran = typeof pembayaran === "string" && pembayaran.trim() ? pembayaran.trim() : "KPR";
+    const finalSumberLeads = typeof sumberLeads === "string" && sumberLeads.trim() ? sumberLeads.trim() : "WhatsApp Ping CRM";
+    const finalCatatan = pesanStr;
 
-    // 1. If we have a message and some core fields are missing, let's use Gemini to parse them intelligently!
-    const ai = getAiClient();
-    if (ai && pesan && (!finalNama || !finalNamaProyek || finalPekerjaan === "Wiraswasta / Swasta" || finalDomisili === "Indonesia")) {
+    // Governed AI Extraction (isolated try/catch + <= 10s timeout; skipped fail-closed if Redis/Gemini unavailable)
+    const needsExtraction =
+      Boolean(pesanStr) &&
+      (!finalNama || !explicitProject || finalPekerjaan === "Wiraswasta / Swasta" || finalDomisili === "Indonesia");
+
+    if (needsExtraction && governanceStore.isConfigured()) {
       try {
         const extractionPrompt = `Lakukan parsing pesan chat WhatsApp masuk berikut untuk mengekstrak detail data prospek properti:
-Pesan Chat: "${pesan}"
+Pesan Chat: "${pesanStr}"
 
 Ekstrak bidang-bidang berikut dan berikan format respon dalam JSON objek:
 {
-  "nama": "Nama lengkap prospek jika disebutkan (atau nama panggilan, kosongkan jika tidak ada)",
+  "nama": "Nama lengkap prospek jika disebutkan (kosongkan jika tidak ada)",
   "pekerjaan": "Pekerjaan/Profesi prospek jika disebutkan (kosongkan jika tidak ada)",
   "domisili": "Kota tinggal/domisili jika disebutkan (kosongkan jika tidak ada)",
   "namaProyek": "Nama proyek properti yang diminati (kosongkan jika tidak ada)",
@@ -2255,104 +3191,157 @@ Ekstrak bidang-bidang berikut dan berikan format respon dalam JSON objek:
   "pembayaran": "Metode pembayaran yang dipilih: 'KPR' atau 'Cash Bertahap' atau 'Cash Keras' (kosongkan jika tidak ada)"
 }
 
-Penting:
-- Balas HANYA dengan JSON valid, tanpa markdown backticks atau penjelasan tambahan.`;
+Penting: Balas HANYA dengan JSON valid tanpa markdown backticks.`;
 
-        const response = await ai.models.generateContent({
-          model: DEFAULT_GEMINI_MODEL,
-          contents: extractionPrompt,
-          config: {
-            responseMimeType: "application/json",
-            maxOutputTokens: 200,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          }
+        const governed = await aiQuotaService.executeGovernedTask({
+          session: {
+            sid: "system-ping-crm",
+            userId: "system:ping_crm",
+            displayName: "System (Ping CRM Webhook)",
+            email: "system-webhook@internal",
+            aiRole: "sales",
+            tokenVersion: 1,
+            csrfSecret: "",
+            authMethod: "passcode",
+            createdAt: new Date().toISOString(),
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          },
+          feature: "WEBHOOK_EXTRACTION",
+          req,
+          task: {
+            prompt: extractionPrompt,
+            operation: "CRM_ANALYSIS",
+            maxOutputTokens: 220,
+          },
         });
 
-        if (response.text) {
-          const aiParsed = JSON.parse(response.text.trim());
-          if (aiParsed.nama && !finalNama) finalNama = aiParsed.nama;
-          if (aiParsed.pekerjaan && finalPekerjaan === "Wiraswasta / Swasta") finalPekerjaan = aiParsed.pekerjaan;
-          if (aiParsed.domisili && finalDomisili === "Indonesia") finalDomisili = aiParsed.domisili;
-          if (aiParsed.namaProyek && !finalNamaProyek) finalNamaProyek = aiParsed.namaProyek;
-          if (aiParsed.typeMinat && finalTypeMinat === "Standard") finalTypeMinat = aiParsed.typeMinat;
+        if (governed.ok && governed.result.text) {
+          const cleanedJson = governed.result.text.replace(/^```json\s*|\s*```$/g, "").trim();
+          const aiParsed = JSON.parse(cleanedJson);
+          if (aiParsed.nama && !finalNama) finalNama = String(aiParsed.nama).trim();
+          if (aiParsed.pekerjaan && finalPekerjaan === "Wiraswasta / Swasta") finalPekerjaan = String(aiParsed.pekerjaan).trim();
+          if (aiParsed.domisili && finalDomisili === "Indonesia") finalDomisili = String(aiParsed.domisili).trim();
+          if (aiParsed.namaProyek && !explicitProject) explicitProject = String(aiParsed.namaProyek).trim();
+          if (aiParsed.typeMinat && finalTypeMinat === "Standard") finalTypeMinat = String(aiParsed.typeMinat).trim();
           if (aiParsed.pembayaran) {
-            const pay = aiParsed.pembayaran.trim();
+            const pay = String(aiParsed.pembayaran).trim();
             if (["KPR", "Cash Bertahap", "Cash Keras"].includes(pay)) {
-              finalPembayaran = pay as "KPR" | "Cash Bertahap" | "Cash Keras";
+              finalPembayaran = pay;
             }
           }
         }
-      } catch (aiErr) {
-        console.warn("Gagal mengekstrak pesan dengan Gemini:", aiErr);
+      } catch {
+        // AI extraction failed/skipped -> proceed cleanly with raw payload defaults
       }
     }
 
-    // 2. Normalize and apply safety defaults
-    if (!finalNama || finalNama.trim() === "") {
-      finalNama = "Prospek Baru (Ping CRM)";
-    }
-    
-    // Normalize phone number to canonical format (628xxxxxxxxxx)
-    finalNomorWa = normalizePhone(finalNomorWa) || "6281234567890";
+    if (!finalNama) finalNama = "Prospek Baru (Ping CRM)";
 
-    // Default project selection if not matched
-    if (!finalNamaProyek || finalNamaProyek.trim() === "") {
+    // Layer 2: Check existing lead by normalized phone — NEVER drop new project inquiries!
+    const nowIso = new Date().toISOString();
+    let existingLeadDoc: { id: string; data: any } | null = null;
+    try {
+      const existingSnap = await getDocs(query(collection(db, "leads"), where("nomorWa", "==", finalNomorWa)));
+      if (!existingSnap.empty) {
+        const d = existingSnap.docs[0];
+        existingLeadDoc = { id: d.id, data: d.data() };
+      }
+    } catch {}
+
+    const existingProjectNorm = (existingLeadDoc?.data?.namaProyek || "").trim().toLowerCase();
+    const explicitProjectNorm = explicitProject.trim().toLowerCase();
+    const isDifferentExplicitProject =
+      Boolean(existingLeadDoc) &&
+      Boolean(explicitProjectNorm) &&
+      Boolean(existingProjectNorm) &&
+      explicitProjectNorm !== existingProjectNorm;
+
+    // Same phone + same/unspecified project -> non-destructive merge (preserve metaAdCode, assignedSalesId, status)
+    if (existingLeadDoc && !isDifferentExplicitProject) {
+      const prev = existingLeadDoc.data;
+      const mergedHistory = [
+        ...(Array.isArray(prev.followUpHistory) ? prev.followUpHistory : []),
+        {
+          id: `hist-ping-${Date.now()}`,
+          date: nowIso,
+          stage: prev.followUpStage || 1,
+          note: `[Ping CRM Inbound] ${finalCatatan || "Pesan lanjutan masuk via Ping CRM."}`,
+          status: prev.status || "Cold Leads",
+          type: "system",
+          performedBy: "System (Ping CRM Webhook)",
+        },
+      ];
+      const mergedNote = finalCatatan
+        ? `${prev.catatan ? `${prev.catatan}\n` : ""}[${nowIso.slice(0, 16)}] Ping CRM: ${finalCatatan}`
+        : prev.catatan;
+
+      await setDoc(
+        doc(db, "leads", existingLeadDoc.id),
+        {
+          catatan: mergedNote,
+          lastInboundAt: nowIso,
+          inboundCount: Number(prev.inboundCount || 1) + 1,
+          updatedAt: nowIso,
+          followUpHistory: mergedHistory,
+        },
+        { merge: true }
+      );
+
+      console.log(JSON.stringify({ webhook: "ping-crm", action: "MERGED_EXISTING_LEAD", leadId: existingLeadDoc.id }));
+      return res.status(200).json({
+        success: true,
+        action: "merged",
+        leadId: existingLeadDoc.id,
+        message: "Inbound inquiry merged into existing lead without overwriting sales assignment.",
+      });
+    }
+
+    // Resolve default project only when creating a new lead (new phone OR explicit different project)
+    let finalNamaProyek = explicitProject;
+    if (!finalNamaProyek) {
       try {
         const projSnapshot = await getDocs(collection(db, "projects"));
         const firstProj = projSnapshot.docs[0]?.data();
-        if (firstProj) {
-          finalNamaProyek = firstProj.name;
-        } else {
-          finalNamaProyek = "Arcadia Townhouse";
-        }
-      } catch (e) {
+        finalNamaProyek = firstProj?.name || "Arcadia Townhouse";
+      } catch {
         finalNamaProyek = "Arcadia Townhouse";
       }
     }
 
-    // 3. CS Assignment & Mapping from "team_members" collection in Firestore
-    let assignedSalesId = "user-2"; // Default fallback (e.g. Adit Nugroho)
+    // CS Assignment & Mapping from "team_members"
+    let assignedSalesId = "user-2";
     let inputtedBySalesId = "system";
     let inputtedBySalesName = "System (Ping CRM Webhook)";
-
     try {
       const teamSnapshot = await getDocs(collection(db, "team_members"));
       const teamMembers: any[] = [];
-      teamSnapshot.forEach((doc) => {
-        teamMembers.push({ id: doc.id, ...doc.data() });
+      teamSnapshot.forEach((memberDoc) => {
+        teamMembers.push({ id: memberDoc.id, ...memberDoc.data() });
       });
 
-      if (cs_name) {
+      if (cs_name && typeof cs_name === "string") {
         const matchedCs = teamMembers.find(
-          (m) => m.name.toLowerCase().includes(cs_name.toLowerCase()) || 
-                 cs_name.toLowerCase().includes(m.name.toLowerCase())
+          (m) =>
+            m.name?.toLowerCase().includes(cs_name.toLowerCase()) ||
+            cs_name.toLowerCase().includes(m.name?.toLowerCase())
         );
         if (matchedCs) {
           assignedSalesId = matchedCs.id;
           inputtedBySalesId = matchedCs.id;
           inputtedBySalesName = matchedCs.name;
-        } else {
-          // Check if any CS/Sales matches role-wise
-          const fallbackCs = teamMembers.find((m) => m.role === "CS" || m.role === "Sales");
-          if (fallbackCs) {
-            assignedSalesId = fallbackCs.id;
-          }
-        }
-      } else {
-        // Fallback to the first available CS or Sales
-        const fallbackCs = teamMembers.find((m) => m.role === "CS" || m.role === "Sales");
-        if (fallbackCs) {
-          assignedSalesId = fallbackCs.id;
         }
       }
-    } catch (teamErr) {
-      console.error("Gagal membaca daftar CS/Team Members:", teamErr);
-    }
+      if (assignedSalesId === "user-2") {
+        const fallbackCs = teamMembers.find((m) => m.role === "CS" || m.role === "Sales");
+        if (fallbackCs) assignedSalesId = fallbackCs.id;
+      }
+    } catch {}
 
-    // 4. Construct the Lead Object (strict conformity to types.ts / Lead model)
     const leadId = "lead-ping-" + Date.now();
-    const nowIso = new Date().toISOString();
-    
+    const crossProjectRef = isDifferentExplicitProject && existingLeadDoc
+      ? ` [Inquiry proyek baru; lead sebelumnya: ${existingLeadDoc.id}]`
+      : "";
+
     const newLead = {
       id: leadId,
       nama: finalNama,
@@ -2366,60 +3355,51 @@ Penting:
       status: "Cold Leads",
       kategoriLeads: "Database Baru",
       followUpStage: 1,
-      catatan: finalCatatan || "Masuk otomatis via integrasi Ping CRM.",
-      assignedSalesId: assignedSalesId,
+      catatan: `${finalCatatan || "Masuk otomatis via integrasi Ping CRM."}${crossProjectRef}`,
+      assignedSalesId,
       createdAt: nowIso,
       updatedAt: nowIso,
-      inputtedBySalesId: inputtedBySalesId,
-      inputtedBySalesName: inputtedBySalesName,
+      inputtedBySalesId,
+      inputtedBySalesName,
       followUpHistory: [
         {
           id: "hist-ping-" + Date.now(),
           date: nowIso,
           stage: 1,
-          note: `Lead diterima real-time oleh CS ${inputtedBySalesName} di Ping CRM dan otomatis tersinkronisasi ke sistem BEST.`,
+          note: `Lead diterima real-time oleh CS ${inputtedBySalesName} di Ping CRM dan otomatis tersinkronisasi ke sistem BEST.${crossProjectRef}`,
           status: "Database Baru",
           type: "system",
           performedBy: inputtedBySalesName,
-        }
-      ]
+        },
+      ],
     };
 
-    // 5. Store lead into Firestore
     await setDoc(doc(db, "leads", leadId), newLead);
 
-    // 6. Log system activity
     const logId = "log-ping-" + Date.now();
-    const newLog = {
+    await setDoc(doc(db, "user_activity_logs", logId), {
       id: logId,
       userId: inputtedBySalesId,
       userName: inputtedBySalesName,
       action: "Otomatisasi Masuk (Ping CRM)",
       timestamp: nowIso,
-      details: `Prospek baru '${finalNama}' masuk secara real-time dari Chat CRM Ping, diterima CS '${inputtedBySalesName}' dan berhasil disimpan.`
-    };
-    await setDoc(doc(db, "user_activity_logs", logId), newLog);
+      details: `Prospek baru (${leadId}) untuk proyek '${finalNamaProyek}' masuk via Ping CRM.`,
+    }).catch(() => {});
 
-    console.log("Lead berhasil disimpan otomatis:", newLead);
+    console.log(JSON.stringify({ webhook: "ping-crm", action: "CREATED_LEAD", leadId, crossProject: isDifferentExplicitProject }));
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
+      action: isDifferentExplicitProject ? "created_new_project_lead" : "created",
       message: "Lead synchronized and saved successfully!",
-      leadId: leadId,
+      leadId,
       assignedSales: inputtedBySalesName,
-      leadDetails: {
-        nama: finalNama,
-        nomorWa: finalNomorWa,
-        proyek: finalNamaProyek,
-        status: "Cold Leads"
-      }
     });
   } catch (error: any) {
-    console.error("Gagal memproses webhook Ping CRM:", error);
-    res.status(500).json({
+    console.error(JSON.stringify({ webhook: "ping-crm", event: "ERROR", message: error?.message || "Unknown" }));
+    return res.status(500).json({
       success: false,
       error: "Internal Server Error",
-      details: error.message
     });
   }
 });
@@ -2427,144 +3407,130 @@ Penting:
 // ======================== WEBHOOK ENDPOINT: BERDU SMART PROXY ========================
 app.post("/api/webhooks/berdu", async (req, res) => {
   try {
-    console.log("Menerima webhook Berdu:", req.body);
-    const payload = req.body;
+    // Optional shared secret check when BERDU_WEBHOOK_SECRET is configured
+    const berduSecret = (process.env.BERDU_WEBHOOK_SECRET || "").trim();
+    if (berduSecret) {
+      const provided = String(req.headers["x-berdu-secret"] || req.query.token || "").trim();
+      if (!provided || !timingSafeStringEqual(provided, berduSecret)) {
+        console.warn(JSON.stringify({ webhook: "berdu", event: "AUTH_REJECTED" }));
+        return res.status(401).json({ success: false, error: "Unauthorized Berdu webhook." });
+      }
+    }
 
-    // 1. Ekstrak nama, telepon, catatan, dan proyek dari payload Berdu
-    let name = payload.name || "";
-    let phone = payload.phone || "";
-    let email = payload.email || "";
-    let notes = payload.notes || payload.customer_notes || "";
+    const payload = req.body && typeof req.body === "object" ? req.body : {};
+
+    // 1. Ekstrak nama, telepon, catatan, dan proyek dari payload Berdu (bounded & sanitized)
+    let name = typeof payload.name === "string" ? payload.name.slice(0, 160) : "";
+    let phone = typeof payload.phone === "string" ? payload.phone.slice(0, 40) : "";
+    let notes = typeof payload.notes === "string" ? payload.notes.slice(0, 2000) : (typeof payload.customer_notes === "string" ? payload.customer_notes.slice(0, 2000) : "");
     let projectName = "";
 
     // Parse struktur nested jika ada
-    if (payload.customer) {
-      if (!name) name = payload.customer.name || "";
-      if (!phone) phone = payload.customer.phone || "";
-      if (!email) email = payload.customer.email || "";
+    if (payload.customer && typeof payload.customer === "object") {
+      if (!name && typeof payload.customer.name === "string") name = payload.customer.name.slice(0, 160);
+      if (!phone && typeof payload.customer.phone === "string") phone = payload.customer.phone.slice(0, 40);
     }
-    if (payload.shipping_address) {
-      if (!name) name = payload.shipping_address.name || "";
-      if (!phone) phone = payload.shipping_address.phone || "";
+    if (payload.shipping_address && typeof payload.shipping_address === "object") {
+      if (!name && typeof payload.shipping_address.name === "string") name = payload.shipping_address.name.slice(0, 160);
+      if (!phone && typeof payload.shipping_address.phone === "string") phone = payload.shipping_address.phone.slice(0, 40);
     }
-    if (payload.billing_address) {
-      if (!name) name = payload.billing_address.name || "";
-      if (!phone) phone = payload.billing_address.phone || "";
+    if (payload.billing_address && typeof payload.billing_address === "object") {
+      if (!name && typeof payload.billing_address.name === "string") name = payload.billing_address.name.slice(0, 160);
+      if (!phone && typeof payload.billing_address.phone === "string") phone = payload.billing_address.phone.slice(0, 40);
     }
     
     // Parse produk untuk mencocokkan proyek properti
     if (payload.items && Array.isArray(payload.items) && payload.items.length > 0) {
-      projectName = payload.items[0].name || "";
+      if (typeof payload.items[0]?.name === "string") {
+        projectName = payload.items[0].name.slice(0, 160);
+      }
     }
 
     // Parse field custom di dalam payload.data jika berupa formulir kustom Berdu
     if (payload.data && typeof payload.data === "object") {
       const dataKeys = Object.keys(payload.data);
       for (const key of dataKeys) {
-        const val = payload.data[key];
+        const valRaw = payload.data[key];
+        const val = typeof valRaw === "string" ? valRaw.slice(0, 500) : "";
+        if (!val) continue;
         const keyLower = key.toLowerCase();
         if (keyLower.includes("nama") && !name) {
-          name = val;
+          name = val.slice(0, 160);
         } else if ((keyLower.includes("wa") || keyLower.includes("telp") || keyLower.includes("phone")) && !phone) {
-          phone = val;
-        } else if (keyLower.includes("proyek") || keyLower.includes("produk") || keyLower.includes("unit")) {
-          projectName = val;
-        } else if (keyLower.includes("catatan") || keyLower.includes("pesan")) {
-          notes = val;
+          phone = val.slice(0, 40);
+        } else if ((keyLower.includes("proyek") || keyLower.includes("produk") || keyLower.includes("unit")) && !projectName) {
+          projectName = val.slice(0, 160);
+        } else if ((keyLower.includes("catatan") || keyLower.includes("pesan")) && !notes) {
+          notes = val.slice(0, 2000);
         }
       }
     }
 
     // Normalisasi data prospek
-    if (!name || name.trim() === "") {
+    name = name.trim();
+    if (!name) {
       name = "Prospek Baru (Berdu LP)";
     }
     phone = normalizePhone(phone) || "6281234567890";
 
     // Fallback nama proyek jika kosong
-    if (!projectName || projectName.trim() === "") {
+    projectName = projectName.trim();
+    if (!projectName) {
       try {
         const projSnapshot = await getDocs(collection(db, "projects"));
         const firstProj = projSnapshot.docs[0]?.data();
-        if (firstProj) {
-          projectName = firstProj.name;
-        } else {
-          projectName = "Arcadia Townhouse";
-        }
-      } catch (e) {
+        projectName = firstProj?.name || "Arcadia Townhouse";
+      } catch {
         projectName = "Arcadia Townhouse";
       }
     }
 
-    // 2. Ambil daftar CS untuk mencocokkan secara manual atau melakukan Auto Round-Robin
-    let assignedSalesId = "user-2"; // Fallback Adit Nugroho
+    // 2. Ambil daftar CS aktif & konfigurasi rotator (tanpa scan penuh koleksi leads!)
+    let assignedSalesId = "user-2";
     let inputtedBySalesId = "system";
     let inputtedBySalesName = "Berdu LP Integrator";
 
     try {
-      const teamSnapshot = await getDocs(collection(db, "team_members"));
-      const teamMembers: any[] = [];
-      teamSnapshot.forEach((doc) => {
-        teamMembers.push({ id: doc.id, ...doc.data() });
-      });
+      const [rotatorConfig, activeMembers] = await Promise.all([
+        LeadService.getRotatorConfig(db),
+        LeadService.getActiveTeamMembers(db),
+      ]);
+      const eligiblePool = LeadService.filterEligibleSales(activeMembers, rotatorConfig);
 
-      // Filter CS / Sales yang aktif
-      const activeCs = teamMembers.filter(m => (m.role === "CS" || m.role === "Sales") && m.status === "active");
+      if (eligiblePool.length > 0) {
+        const payloadSearchable = `${name} ${notes} ${typeof payload.cs_name === "string" ? payload.cs_name : ""}`.toLowerCase();
+        let matchedCs = eligiblePool.find(
+          (cs) =>
+            (cs.phone && payloadSearchable.includes(cs.phone.toLowerCase())) ||
+            (cs.name && payloadSearchable.includes(cs.name.toLowerCase()))
+        );
 
-      if (activeCs.length > 0) {
-        let matchedCs = null;
-        
-        // Cari apakah payload mengandung info nama atau nomor WA dari CS tertentu
-        const payloadString = JSON.stringify(payload).toLowerCase();
-        for (const cs of activeCs) {
-          if (cs.phone && payloadString.includes(cs.phone.toLowerCase())) {
-            matchedCs = cs;
-            break;
-          }
-          if (cs.name && payloadString.includes(cs.name.toLowerCase())) {
-            matchedCs = cs;
-            break;
-          }
-        }
-
-        if (matchedCs) {
-          assignedSalesId = matchedCs.id;
-          inputtedBySalesId = matchedCs.id;
-          inputtedBySalesName = matchedCs.name;
-        } else {
-          // Jika tidak ada CS spesifik di payload, jalankan Auto Round-Robin (Pembagian merata)
-          // CS yang memiliki jumlah leads paling sedikit akan ditugaskan
-          const leadsSnapshot = await getDocs(collection(db, "leads"));
-          const leadCounts: { [key: string]: number } = {};
-          
-          activeCs.forEach(cs => {
-            leadCounts[cs.id] = 0;
-          });
-
-          leadsSnapshot.forEach(doc => {
-            const l = doc.data();
-            if (l.assignedSalesId && leadCounts[l.assignedSalesId] !== undefined) {
-              leadCounts[l.assignedSalesId] += 1;
-            }
-          });
-
+        if (!matchedCs) {
+          const counts = { ...(rotatorConfig.assignmentCounts || {}) };
           let minCount = Infinity;
-          let bestCs = activeCs[0];
-          
-          activeCs.forEach(cs => {
-            if (leadCounts[cs.id] < minCount) {
-              minCount = leadCounts[cs.id];
+          let bestCs = eligiblePool[0];
+          for (const cs of eligiblePool) {
+            const c = Number(counts[cs.id] || 0);
+            if (c < minCount) {
+              minCount = c;
               bestCs = cs;
             }
-          });
-
-          assignedSalesId = bestCs.id;
-          inputtedBySalesId = bestCs.id;
-          inputtedBySalesName = bestCs.name;
+          }
+          matchedCs = bestCs;
+          counts[bestCs.id] = Number(counts[bestCs.id] || 0) + 1;
+          await LeadService.saveRotatorConfig(db, {
+            assignmentCounts: counts,
+            lastAssignedSalesId: bestCs.id,
+            lastAssignedSalesName: bestCs.name,
+          }).catch(() => {});
         }
+
+        assignedSalesId = matchedCs.id;
+        inputtedBySalesId = matchedCs.id;
+        inputtedBySalesName = matchedCs.name;
       }
-    } catch (teamErr) {
-      console.error("Gagal melakukan auto-rotation CS:", teamErr);
+    } catch (teamErr: any) {
+      console.warn(JSON.stringify({ webhook: "berdu", event: "ROTATOR_FALLBACK", message: teamErr?.message || "Unknown" }));
     }
 
     // 3. Bangun objek Lead baru sesuai spesifikasi aplikasi BEST
@@ -2606,40 +3572,39 @@ app.post("/api/webhooks/berdu", async (req, res) => {
     // Simpan ke Firestore
     await setDoc(doc(db, "leads", leadId), newLead);
 
-    // Buat Log Aktivitas Pengguna
+    // Buat Log Aktivitas Pengguna (zero raw PII)
     const logId = "log-berdu-" + Date.now();
-    const newLog = {
+    await setDoc(doc(db, "user_activity_logs", logId), {
       id: logId,
       userId: inputtedBySalesId,
       userName: inputtedBySalesName,
       action: "Otomatisasi Masuk (Berdu LP)",
       timestamp: nowIso,
-      details: `Prospek baru '${name}' masuk dari Landing Page Berdu, otomatis ditugaskan ke CS '${inputtedBySalesName}'.`
-    };
-    await setDoc(doc(db, "user_activity_logs", logId), newLog);
+      details: `Prospek baru (${leadId}) masuk dari Landing Page Berdu, ditugaskan ke CS '${inputtedBySalesName}'.`
+    }).catch(() => {});
 
-    console.log("Lead Berdu berhasil disimpan:", newLead);
+    console.log(JSON.stringify({ webhook: "berdu", action: "CREATED_LEAD", leadId }));
 
-    // 4. SMART PROXY FORWARDING KE PING CRM
-    // Meneruskan payload asli secara real-time ke Webhook URL Ping CRM
-    const pingCrmUrl = "https://chat.ping.co.id/webhook/eccd7569-d0ce-42bd-96f8-7705c9a48311";
+    // 4. OPTIONAL FORWARDING KE PING CRM (only when explicitly configured via env var)
+    const pingCrmForwardUrl = (process.env.BERDU_FORWARD_PING_CRM_URL || "").trim();
     let pingForwarded = false;
-    let pingResponseStatus = null;
+    let pingResponseStatus: number | null = null;
 
-    try {
-      console.log(`Menghubungkan ke Ping CRM... Mem-forward webhook Berdu ke: ${pingCrmUrl}`);
-      const pingResponse = await fetch(pingCrmUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
-      pingForwarded = true;
-      pingResponseStatus = pingResponse.status;
-      console.log(`Sukses forward ke Ping CRM. Status: ${pingResponse.status}`);
-    } catch (pingErr: any) {
-      console.error("Gagal melakukan forward webhook ke Ping CRM:", pingErr.message);
+    if (pingCrmForwardUrl && pingCrmForwardUrl.startsWith("https://")) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 5000);
+        const pingResponse = await fetch(pingCrmForwardUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        }).finally(() => clearTimeout(t));
+        pingForwarded = true;
+        pingResponseStatus = pingResponse.status;
+      } catch (pingErr: any) {
+        console.warn(JSON.stringify({ webhook: "berdu", event: "PING_FORWARD_ERROR", message: pingErr?.message || "Error" }));
+      }
     }
 
     res.status(200).json({
@@ -2649,19 +3614,13 @@ app.post("/api/webhooks/berdu", async (req, res) => {
       assignedSales: inputtedBySalesName,
       pingForwarded: pingForwarded,
       pingStatus: pingResponseStatus,
-      leadDetails: {
-        nama: name,
-        nomorWa: phone,
-        proyek: projectName
-      }
     });
 
   } catch (error: any) {
-    console.error("Gagal memproses webhook Berdu:", error);
+    console.error(JSON.stringify({ webhook: "berdu", event: "ERROR", message: error?.message || "Unknown" }));
     res.status(500).json({
       success: false,
       error: "Internal Server Error",
-      details: error.message
     });
   }
 });

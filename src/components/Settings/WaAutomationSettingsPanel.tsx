@@ -15,10 +15,13 @@ import {
   AlertTriangle,
   Info,
   MessageSquareText,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { TeamMember } from "../../types";
+import { crmApiFetch } from "../../lib/authFetch";
 
 type FuStageKey = "1" | "2" | "3" | "4" | "5";
 
@@ -202,6 +205,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
   const [metaReportPreview, setMetaReportPreview] = useState<string>("");
   const [runningCronNow, setRunningCronNow] = useState(false);
   const [copiedCronUrl, setCopiedCronUrl] = useState(false);
+  const [showCronSecret, setShowCronSecret] = useState(false);
   const [selectedTestSalesId, setSelectedTestSalesId] = useState<string>("");
   const [showFuScriptsEditor, setShowFuScriptsEditor] = useState<boolean>(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
@@ -235,13 +239,14 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
 
     const loadInitial = async () => {
       try {
-        const res = await fetch("/api/automation/config");
+        const res = await crmApiFetch("/api/automation/config");
         if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
           const data = await res.json();
           if (mounted && data?.config) {
             setConfig((prev) => ({
               ...prev,
               ...data.config,
+              cronSecret: data.config.cronSecret || prev.cronSecret,
               fuSchedules: { ...DEFAULT_STATE.fuSchedules, ...(data.config.fuSchedules || {}) },
               fuStageScripts: { ...DEFAULT_FU_STAGE_SCRIPTS, ...(data.config.fuStageScripts || {}) },
             }));
@@ -308,7 +313,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
     setConfig(merged);
 
     try {
-      const res = await fetch("/api/automation/config", {
+      const res = await crmApiFetch("/api/automation/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -348,7 +353,11 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
       if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
         const data = await res.json();
         if (data?.config) {
-          setConfig((prev) => ({ ...prev, ...data.config }));
+          setConfig((prev) => ({
+            ...prev,
+            ...data.config,
+            cronSecret: data.config.cronSecret || prev.cronSecret,
+          }));
         }
         isDirtyRef.current = false;
         setHasUnsavedChanges(false);
@@ -399,7 +408,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
     setTestingAutoReply(true);
     setSaveFeedback(null);
     try {
-      const res = await fetch("/api/automation/test-auto-reply", {
+      const res = await crmApiFetch("/api/automation/test-auto-reply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -434,7 +443,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
     setTestingFu(true);
     setSaveFeedback(null);
     try {
-      const res = await fetch("/api/automation/test-fu-reminder", {
+      const res = await crmApiFetch("/api/automation/test-fu-reminder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ salesId: selectedTestSalesId || undefined }),
@@ -455,7 +464,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
     setTestingRecap(true);
     setSaveFeedback(null);
     try {
-      const res = await fetch("/api/automation/test-daily-recap", {
+      const res = await crmApiFetch("/api/automation/test-daily-recap", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ salesId: selectedTestSalesId || undefined }),
@@ -476,7 +485,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
     setTestingMetaReport(true);
     setSaveFeedback(null);
     try {
-      const res = await fetch("/api/automation/test-meta-ads-report", {
+      const res = await crmApiFetch("/api/automation/test-meta-ads-report", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -504,7 +513,14 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
     setRunningCronNow(true);
     setSaveFeedback(null);
     try {
-      const res = await fetch(`/api/automation/run-cron?key=${encodeURIComponent(config.cronSecret)}`);
+      const res = await crmApiFetch("/api/automation/run-cron", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Cron-Secret": config.cronSecret,
+        },
+        body: JSON.stringify({}),
+      });
       const data = await res.json();
       if (res.ok && data?.success) {
         const fuSum = data.followUpReminder?.summary || "";
@@ -1412,11 +1428,20 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           </div>
           <div className="flex items-center gap-2">
             <input
-              type="text"
+              type={showCronSecret ? "text" : "password"}
               readOnly
               value={cronUrl}
+              aria-label="Cron URL"
               className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] font-mono text-emerald-300 outline-none select-all"
             />
+            <button
+              type="button"
+              onClick={() => setShowCronSecret((v) => !v)}
+              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 cursor-pointer shrink-0"
+              title={showCronSecret ? "Sembunyikan kunci cron" : "Tampilkan kunci cron"}
+            >
+              {showCronSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+            </button>
             <button
               type="button"
               onClick={handleCopyCronUrl}

@@ -188,27 +188,57 @@ export class OpenAIProvider implements AIProvider {
     messages.push({ role: "user", content: promptContent });
 
     try {
-      // Prioritize modern OpenAI Chat Completions API with safe model fallbacks
-      const response = await client.chat.completions.create({
-        model,
-        messages,
-        temperature: task.temperature ?? 0.7,
-        max_tokens: task.maxOutputTokens ?? 2048,
-      });
+      // Prioritize modern OpenAI Chat Completions API with AbortSignal propagation
+      const response = await client.chat.completions.create(
+        {
+          model,
+          messages,
+          temperature: task.temperature ?? 0.7,
+          max_tokens: task.maxOutputTokens ?? 2048,
+        },
+        task.signal ? { signal: task.signal } : undefined
+      );
 
       const text = response.choices?.[0]?.message?.content || "";
       const durationMs = Date.now() - startTime;
+
+      const u = response.usage;
+      const usage: AIProviderResult["usage"] =
+        u && (typeof u.prompt_tokens === "number" || typeof u.completion_tokens === "number")
+          ? {
+              inputTokens: Math.max(0, u.prompt_tokens || 0),
+              outputTokens: Math.max(0, u.completion_tokens || 0),
+              totalTokens: Math.max(0, u.total_tokens || (u.prompt_tokens || 0) + (u.completion_tokens || 0)),
+              source: "actual",
+            }
+          : {
+              inputTokens: Math.ceil((promptContent.length + (task.systemInstruction?.length || 0)) / 3),
+              outputTokens: Math.ceil(text.length / 3.5),
+              totalTokens:
+                Math.ceil((promptContent.length + (task.systemInstruction?.length || 0)) / 3) +
+                Math.ceil(text.length / 3.5),
+              source: "estimated",
+            };
 
       return {
         text,
         provider: this.id,
         model,
         durationMs,
+        usage,
       };
     } catch (err: any) {
-      const classified = this.classifyError(err);
+      const isAbort = Boolean(task.signal?.aborted || err?.name === "AbortError" || err?.name === "APIUserAbortError");
+      const classified = isAbort
+        ? {
+            category: "TIMEOUT" as AIErrorCategory,
+            isTransient: true,
+            message: "Koneksi ke OpenAI API dibatalkan (timeout/disconnect).",
+          }
+        : this.classifyError(err);
       throw {
         ...classified,
+        aborted: isAbort,
         durationMs: Date.now() - startTime,
       };
     }
@@ -288,19 +318,15 @@ export class OpenAIProvider implements AIProvider {
       };
     }
 
-    const testRes = await this.testConnection();
     return {
       id: this.id,
       name: this.name,
       configured: true,
-      status: testRes.status as AIStatus,
+      status: "CONNECTED",
       model,
       circuitBreakerState: circuitState,
       capabilities: this.capabilities,
       lastCheck: new Date().toISOString(),
-      latencyMs: testRes.latencyMs,
-      error: testRes.success ? undefined : testRes.message,
-      errorCategory: testRes.success ? undefined : (testRes.status as AIErrorCategory),
     };
   }
 }

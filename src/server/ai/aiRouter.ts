@@ -141,11 +141,28 @@ export class AIProviderRouter {
 
   public async executeTask(task: AITask): Promise<AIProviderResult> {
     this.metrics.totalRequests++;
-    const ordered = this.getOrderedProviders();
+    const orderedAll = this.getOrderedProviders();
+    const ordered = task.allowFallback === false ? orderedAll.slice(0, 1) : orderedAll;
     const attempts: AIProviderResult["attempts"] = [];
     let primaryFailure: AIProviderResult["primaryFailure"] = undefined;
 
     for (let index = 0; index < ordered.length; index++) {
+      if (task.signal?.aborted) {
+        this.metrics.totalFailures++;
+        throw {
+          category: "TIMEOUT" as AIErrorCategory,
+          provider: ordered[index].id,
+          message: "Permintaan AI dibatalkan karena melewati batas waktu eksekusi.",
+          aborted: true,
+          primaryFailure,
+          attempts,
+        };
+      }
+
+      if (index > 0 && task.deadlineMs && task.deadlineMs - Date.now() < 5000) {
+        break;
+      }
+
       const provider = ordered[index];
       const isPrimary = index === 0;
       const circuitBreaker = this.circuitBreakers[provider.id];
@@ -234,15 +251,17 @@ export class AIProviderRouter {
           this.metrics.lastFailoverReason = primaryFailure?.message || "Primary provider unavailable";
         }
 
-        // Observability Log
+        // Observability Log (zero prompt/PII)
         console.log(
           JSON.stringify({
             aiLog: true,
             provider: provider.id,
+            model: result.model,
             operation: task.operation || "GENERAL_CHAT",
             status: "success",
             latencyMs,
             fallbackUsed: !isPrimary,
+            cached: Boolean(result.cached),
           })
         );
 
@@ -257,6 +276,8 @@ export class AIProviderRouter {
           provider: provider.id,
           model: result.model,
           durationMs: latencyMs,
+          usage: result.usage,
+          cached: result.cached,
           fallbackUsed: !isPrimary,
           primaryFailure,
           attempts,
@@ -266,6 +287,7 @@ export class AIProviderRouter {
         const category: AIErrorCategory = err.category || provider.classifyError(err).category;
         const isTransient: boolean = err.isTransient ?? true;
         const errorMessage = err.message || "Unknown provider failure";
+        const aborted = Boolean(err?.aborted || task.signal?.aborted);
 
         // Record circuit breaker failure
         circuitBreaker.recordFailure(isTransient);
@@ -279,6 +301,7 @@ export class AIProviderRouter {
             status: "failed",
             latencyMs,
             errorCategory: category,
+            aborted,
           })
         );
 
@@ -295,6 +318,18 @@ export class AIProviderRouter {
             provider: provider.id,
             errorCategory: category,
             message: errorMessage,
+          };
+        }
+
+        if (aborted) {
+          this.metrics.totalFailures++;
+          throw {
+            category: "TIMEOUT" as AIErrorCategory,
+            provider: provider.id,
+            message: errorMessage,
+            aborted: true,
+            primaryFailure,
+            attempts,
           };
         }
 

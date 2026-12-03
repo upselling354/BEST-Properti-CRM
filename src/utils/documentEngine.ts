@@ -29,7 +29,68 @@ export function generateDocNumber(template: DocumentTemplate, existingCount: num
 }
 
 /**
- * Replace placeholders in HTML template string with actual consumer & project data
+ * Escape untrusted characters before inserting dynamic values into HTML markup
+ */
+export function escapeHtml(value: unknown): string {
+  const str = value !== undefined && value !== null ? String(value) : "";
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Strip dangerous tags, inline event handlers, and unsafe URI schemes from document HTML
+ */
+export function sanitizeDocumentHtml(html: string): string {
+  if (!html) return "";
+
+  const stripWithRegex = (raw: string): string =>
+    raw
+      .replace(/<\s*(script|iframe|object|embed|form|base|meta|link)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+      .replace(/<\s*(script|iframe|object|embed|form|base|meta|link)\b[^>]*\/?>/gi, "")
+      .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/(href|src|action|formaction)\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/gi, "$1=\"#\"");
+
+  if (typeof window !== "undefined" && typeof DOMParser !== "undefined") {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(html, "text/html");
+      const blockedTags = ["script", "iframe", "object", "embed", "form", "base", "meta", "link"];
+      blockedTags.forEach((tag) => {
+        doc.querySelectorAll(tag).forEach((el) => el.remove());
+      });
+
+      doc.querySelectorAll("*").forEach((el) => {
+        for (const attr of Array.from(el.attributes)) {
+          const name = attr.name.toLowerCase();
+          const val = attr.value.trim().toLowerCase();
+          if (name.startsWith("on") || name === "srcdoc") {
+            el.removeAttribute(attr.name);
+            continue;
+          }
+          if (
+            (name === "href" || name === "src" || name === "action" || name === "formaction") &&
+            (val.startsWith("javascript:") || val.startsWith("vbscript:") || val.startsWith("data:text/html"))
+          ) {
+            el.setAttribute(attr.name, "#");
+          }
+        }
+      });
+
+      return doc.body.innerHTML;
+    } catch {
+      return stripWithRegex(html);
+    }
+  }
+
+  return stripWithRegex(html);
+}
+
+/**
+ * Replace placeholders in HTML template string with escaped consumer & project data
  */
 export function renderDocumentContent(
   templateHtml: string,
@@ -37,14 +98,14 @@ export function renderDocumentContent(
 ): string {
   let rendered = templateHtml;
 
-  // Global regex replacement for all keys
+  // Global regex replacement for all keys with HTML-escaped values
   Object.keys(data).forEach((key) => {
-    const val = data[key] !== undefined && data[key] !== null ? String(data[key]) : "";
+    const val = escapeHtml(data[key]);
     const regex = new RegExp(`{{\\s*${key}\\s*}}`, "g");
     rendered = rendered.replace(regex, val);
   });
 
-  return rendered;
+  return sanitizeDocumentHtml(rendered);
 }
 
 /**

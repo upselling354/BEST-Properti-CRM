@@ -46,6 +46,7 @@ import {
   getGeminiStatus, 
   getHuggingFaceStatus, 
   getAiHealth, 
+  testAiProvider,
   triggerFailoverTest, 
   GeminiStatus 
 } from "../lib/geminiClient";
@@ -53,9 +54,11 @@ import { UserRole } from "../types";
 import { motion, AnimatePresence } from "motion/react";
 import { ShieldCheck, Zap } from "lucide-react";
 import { AiProviderSettings } from "./Settings/AiProviderSettings";
+import { AiUsageDashboard } from "./Settings/AiUsageDashboard";
 import { WaAutomationSettingsPanel } from "./Settings/WaAutomationSettingsPanel";
 import { db } from "../firebase";
 import { doc, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
+import { crmApiFetch } from "../lib/authFetch";
 
 export const SettingsView: React.FC = () => {
   const { 
@@ -98,8 +101,29 @@ export const SettingsView: React.FC = () => {
   const handleCheckGeminiConnection = async () => {
     setCheckingGeminiStatus(true);
     try {
-      const status = await getGeminiStatus();
-      setGeminiStatus(status);
+      const testRes: any = await testAiProvider("gemini");
+      if (testRes?.status === "AUTH_ERROR") {
+        const passive = await getGeminiStatus();
+        setGeminiStatus({
+          ...passive,
+          message:
+            testRes?.message ||
+            testRes?.error ||
+            "Aktifkan Sesi AI Admin terlebih dahulu untuk melakukan uji koneksi live.",
+        });
+      } else {
+        setGeminiStatus({
+          provider: "gemini",
+          configured: testRes?.status !== "NOT_CONFIGURED",
+          status: (testRes?.status || (testRes?.success ? "CONNECTED" : "ERROR")) as GeminiStatus["status"],
+          model: testRes?.model,
+          message:
+            testRes?.message ||
+            testRes?.error ||
+            (testRes?.success ? "Koneksi Google Gemini terverifikasi." : "Uji koneksi Gemini gagal."),
+          lastCheck: new Date().toISOString(),
+        });
+      }
     } catch (err: any) {
       setGeminiStatus({
         provider: "gemini",
@@ -116,8 +140,29 @@ export const SettingsView: React.FC = () => {
   const handleCheckHuggingFace = async () => {
     setCheckingHfStatus(true);
     try {
-      const status = await getHuggingFaceStatus();
-      setHfStatus(status);
+      const testRes: any = await testAiProvider("huggingface");
+      if (testRes?.status === "AUTH_ERROR") {
+        const passive = await getHuggingFaceStatus();
+        setHfStatus({
+          ...passive,
+          message:
+            testRes?.message ||
+            testRes?.error ||
+            "Aktifkan Sesi AI Admin terlebih dahulu untuk melakukan uji koneksi live.",
+        });
+      } else {
+        setHfStatus({
+          id: "huggingface",
+          configured: testRes?.status !== "NOT_CONFIGURED",
+          status: testRes?.status || (testRes?.success ? "CONNECTED" : "ERROR"),
+          model: testRes?.model,
+          message:
+            testRes?.message ||
+            testRes?.error ||
+            (testRes?.success ? "Koneksi Hugging Face terverifikasi." : "Uji koneksi Hugging Face gagal."),
+          lastCheck: new Date().toISOString(),
+        });
+      }
     } catch (err: any) {
       setHfStatus({
         id: "huggingface",
@@ -133,12 +178,40 @@ export const SettingsView: React.FC = () => {
   const fetchAllAiStatus = async () => {
     setCheckingOverallHealth(true);
     try {
-      const health = await getAiHealth();
-      setAiHealth(health);
-      if (health?.providers?.gemini) setGeminiStatus(health.providers.gemini);
-      if (health?.providers?.huggingface) setHfStatus(health.providers.huggingface);
+      const [health, gStatus, hStatus] = await Promise.all([
+        getAiHealth(),
+        getGeminiStatus(),
+        getHuggingFaceStatus(),
+      ]);
+      if (health) {
+        const normalizedOverall =
+          health.status === "OK"
+            ? "CONNECTED"
+            : health.overallStatus || health.status || "DEGRADED";
+        setAiHealth({ ...health, overallStatus: normalizedOverall });
+      }
+      if (gStatus && typeof gStatus === "object") {
+        setGeminiStatus(gStatus);
+      } else if (typeof health?.providers?.gemini === "string") {
+        setGeminiStatus({
+          provider: "gemini",
+          configured: health.providers.gemini !== "NOT_CONFIGURED",
+          status: health.providers.gemini as GeminiStatus["status"],
+        });
+      }
+      if (hStatus && typeof hStatus === "object") {
+        setHfStatus(hStatus);
+      } else if (typeof health?.providers?.huggingface === "string") {
+        setHfStatus({
+          id: "huggingface",
+          configured: health.providers.huggingface !== "NOT_CONFIGURED",
+          status: health.providers.huggingface,
+        });
+      }
     } catch {
-      await Promise.all([handleCheckGeminiConnection(), handleCheckHuggingFace()]);
+      const [gStatus, hStatus] = await Promise.all([getGeminiStatus(), getHuggingFaceStatus()]);
+      setGeminiStatus(gStatus);
+      setHfStatus(hStatus);
     } finally {
       setCheckingOverallHealth(false);
     }
@@ -162,7 +235,12 @@ export const SettingsView: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchAllAiStatus();
+    if (activeTab === "integrations") {
+      fetchAllAiStatus();
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
     fetchRotatorConfig();
     fetchFonnteConfig().finally(() => {
       runFullDiagnosticAudit();
@@ -254,7 +332,7 @@ export const SettingsView: React.FC = () => {
   // Safe HTTP Fetch Helper: checks status & content-type, prevents JSON syntax crash on HTML/text 500 errors
   const safeFetchJson = async (url: string, options?: RequestInit): Promise<{ ok: boolean; status: number; data?: any; rawText?: string; error?: string }> => {
     try {
-      const res = await fetch(url, options);
+      const res = await crmApiFetch(url, options);
       const contentType = (res.headers.get("content-type") || "").toLowerCase();
       if (contentType.includes("application/json")) {
         try {
@@ -541,7 +619,7 @@ export const SettingsView: React.FC = () => {
 
     // 3. Fallback: try backend API safely
     try {
-      const res = await fetch("/api/chat/fonnte-config");
+      const res = await crmApiFetch("/api/chat/fonnte-config");
       if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
         const data = await res.json();
         if (data && data.configured) {
@@ -588,7 +666,7 @@ export const SettingsView: React.FC = () => {
 
     // 1. Try server backend first
     try {
-      const res = await fetch("/api/chat/test-connection", {
+      const res = await crmApiFetch("/api/chat/test-connection", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token: resolvedToken })
@@ -689,7 +767,7 @@ export const SettingsView: React.FC = () => {
 
       // 3. Inform server backend safely if available
       try {
-        const res = await fetch("/api/chat/fonnte-config", {
+        const res = await crmApiFetch("/api/chat/fonnte-config", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ token: cleanToken })
@@ -1164,8 +1242,11 @@ export const SettingsView: React.FC = () => {
       </div>
 
       {activeTab === "ai-config" ? (
-        /* ======================== TAB: AI CONFIGURATION & MULTI PROVIDERS ======================== */
-        <AiProviderSettings userRole={currentUser?.role} userId={currentUser?.id} />
+        /* ======================== TAB: AI CONFIGURATION, GOVERNANCE & MULTI PROVIDERS ======================== */
+        <div className="space-y-6">
+          <AiUsageDashboard />
+          <AiProviderSettings userRole={currentUser?.role} userId={currentUser?.id} />
+        </div>
       ) : activeTab === "team" ? (
         /* ======================== TAB 2: TEAM & MEMBERS LIST & CREATE ======================== */
         <div className="space-y-6">

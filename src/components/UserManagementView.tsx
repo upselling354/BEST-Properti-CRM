@@ -54,15 +54,7 @@ const DEFAULT_PERMISSIONS: Record<UserRole, string[]> = {
 };
 
 export const UserManagementView: React.FC = () => {
-  const { 
-    teamMembers, 
-    addTeamMember, 
-    updateTeamMember, 
-    deleteTeamMember, 
-    userActivityLogs, 
-    addActivityLog,
-    currentUser 
-  } = useCRM();
+  const { currentUser } = useCRM();
 
   if (currentUser?.role !== "Admin" && currentUser?.role !== "Owner") {
     return (
@@ -83,6 +75,20 @@ export const UserManagementView: React.FC = () => {
       </div>
     );
   }
+
+  return <UserManagementViewInner />;
+};
+
+const UserManagementViewInner: React.FC = () => {
+  const {
+    teamMembers,
+    addTeamMember,
+    updateTeamMember,
+    deleteTeamMember,
+    userActivityLogs,
+    addActivityLog,
+    currentUser
+  } = useCRM();
 
   // Navigation tabs inside User Management
   const [activeTab, setActiveTab] = useState<"users" | "logs">("users");

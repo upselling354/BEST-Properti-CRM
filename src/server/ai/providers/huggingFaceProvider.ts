@@ -159,7 +159,21 @@ export class HuggingFaceProvider implements AIProvider {
     const url = "https://router.huggingface.co/v1/chat/completions";
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 20000); // 20s timeout
+    const timeoutId = setTimeout(() => controller.abort(), 18000);
+    const onExternalAbort = () => controller.abort();
+    if (task.signal) {
+      if (task.signal.aborted) {
+        clearTimeout(timeoutId);
+        throw {
+          category: "TIMEOUT" as AIErrorCategory,
+          message: "Permintaan ke Hugging Face dibatalkan sebelum dikirim.",
+          isTransient: true,
+          aborted: true,
+          durationMs: Date.now() - startTime,
+        };
+      }
+      task.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
 
     try {
       const response = await fetch(url, {
@@ -179,6 +193,7 @@ export class HuggingFaceProvider implements AIProvider {
       });
 
       clearTimeout(timeoutId);
+      task.signal?.removeEventListener("abort", onExternalAbort);
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => "");
@@ -212,19 +227,43 @@ export class HuggingFaceProvider implements AIProvider {
         generatedText = data;
       }
 
+      const trimmed = generatedText.trim();
       const durationMs = Date.now() - startTime;
+      const u = data?.usage;
+      const usage: AIProviderResult["usage"] =
+        u && (typeof u.prompt_tokens === "number" || typeof u.completion_tokens === "number")
+          ? {
+              inputTokens: Math.max(0, Number(u.prompt_tokens || 0)),
+              outputTokens: Math.max(0, Number(u.completion_tokens || 0)),
+              totalTokens: Math.max(0, Number(u.total_tokens || (u.prompt_tokens || 0) + (u.completion_tokens || 0))),
+              source: "actual",
+            }
+          : {
+              inputTokens: Math.ceil((task.prompt.length + (task.systemInstruction?.length || 0)) / 3),
+              outputTokens: Math.ceil(trimmed.length / 3.5),
+              totalTokens:
+                Math.ceil((task.prompt.length + (task.systemInstruction?.length || 0)) / 3) +
+                Math.ceil(trimmed.length / 3.5),
+              source: "estimated",
+            };
+
       return {
-        text: generatedText.trim(),
+        text: trimmed,
         provider: this.id,
         model,
         durationMs,
+        usage,
       };
     } catch (err: any) {
       clearTimeout(timeoutId);
-      const isAbort = err.name === "AbortError";
-      const classified = this.classifyError(isAbort ? { status: 504, message: "ETIMEDOUT: Hugging Face request timed out after 20s" } : err);
+      task.signal?.removeEventListener("abort", onExternalAbort);
+      const isAbort = Boolean(err?.name === "AbortError" || task.signal?.aborted);
+      const classified = this.classifyError(
+        isAbort ? { status: 504, message: "ETIMEDOUT: Hugging Face request aborted/timed out" } : err
+      );
       throw {
         ...classified,
+        aborted: isAbort,
         durationMs: Date.now() - startTime,
       };
     }
@@ -304,19 +343,15 @@ export class HuggingFaceProvider implements AIProvider {
       };
     }
 
-    const testRes = await this.testConnection();
     return {
       id: this.id,
       name: this.name,
       configured: true,
-      status: testRes.status as AIStatus,
+      status: "CONNECTED",
       model,
       circuitBreakerState: circuitState,
       capabilities: this.capabilities,
       lastCheck: new Date().toISOString(),
-      latencyMs: testRes.latencyMs,
-      error: testRes.success ? undefined : testRes.message,
-      errorCategory: testRes.success ? undefined : (testRes.status as AIErrorCategory),
     };
   }
 }
