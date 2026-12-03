@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, Suspense, lazy } from "react";
 import { 
   Plus, 
   Search, 
@@ -37,8 +37,8 @@ import {
 import { useCRM } from "../context/CRMContext";
 import { callGeminiApi, extractErrorMessage } from "../lib/geminiClient";
 import { AiSessionGate } from "./AiSessionGate";
-import { ImportLeadsModal } from "./ImportLeadsModal";
-import { PrintableSalesReportModal } from "./PrintableSalesReportModal";
+const ImportLeadsModal = lazy(() => import("./ImportLeadsModal").then(m => ({ default: m.ImportLeadsModal })));
+const PrintableSalesReportModal = lazy(() => import("./PrintableSalesReportModal").then(m => ({ default: m.PrintableSalesReportModal })));
 import { Lead, LeadStatus, TeamMember } from "../types";
 import { getWibDateString, toWibDateString } from "../utils/metaAdAttribution";
 
@@ -2822,10 +2822,14 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       )}
 
       {/* PORTAL: IMPORT DATA LEADS MODAL */}
-      <ImportLeadsModal 
-        isOpen={showImportModal} 
-        onClose={() => setShowImportModal(false)} 
-      />
+      {showImportModal && (
+        <Suspense fallback={null}>
+          <ImportLeadsModal 
+            isOpen={showImportModal} 
+            onClose={() => setShowImportModal(false)} 
+          />
+        </Suspense>
+      )}
 
       {/* CUSTOM CONFIRMATION MODAL */}
       {deleteConfirmation.isOpen && (
@@ -3230,28 +3234,32 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       )}
 
       {/* Printable Sales Performance & Leads Report Modal (1 Page / Sheet) */}
-      <PrintableSalesReportModal
-        isOpen={showPrintReportModal}
-        onClose={() => setShowPrintReportModal(false)}
-        leads={filteredList}
-        currentSalesName={
-          currentUser?.role === "Sales"
-            ? currentUser.name
-            : (salesFilter !== "All"
-                ? (teamMembers.find(m => m.id === salesFilter)?.name || salesFilter)
-                : currentUser?.name)
-        }
-        startDate={startDate}
-        endDate={endDate}
-        teamMembers={activeTeamMembers}
-        projects={projects}
-        activeFilterSummary={{
-          status: statusFilter,
-          source: sourceFilter,
-          category: categoryFilter,
-          paymentScheme: paymentFilter,
-        }}
-      />
+      {showPrintReportModal && (
+        <Suspense fallback={null}>
+          <PrintableSalesReportModal
+            isOpen={showPrintReportModal}
+            onClose={() => setShowPrintReportModal(false)}
+            leads={filteredList}
+            currentSalesName={
+              currentUser?.role === "Sales"
+                ? currentUser.name
+                : (salesFilter !== "All"
+                    ? (teamMembers.find(m => m.id === salesFilter)?.name || salesFilter)
+                    : currentUser?.name)
+            }
+            startDate={startDate}
+            endDate={endDate}
+            teamMembers={activeTeamMembers}
+            projects={projects}
+            activeFilterSummary={{
+              status: statusFilter,
+              source: sourceFilter,
+              category: categoryFilter,
+              paymentScheme: paymentFilter,
+            }}
+          />
+        </Suspense>
+      )}
 
     </div>
   );

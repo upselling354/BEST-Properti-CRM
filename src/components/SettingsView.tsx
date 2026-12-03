@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense, lazy } from "react";
 import { 
   Settings, 
   HelpCircle, 
@@ -53,9 +53,9 @@ import {
 import { UserRole } from "../types";
 import { motion, AnimatePresence } from "motion/react";
 import { ShieldCheck, Zap } from "lucide-react";
-import { AiProviderSettings } from "./Settings/AiProviderSettings";
-import { AiUsageDashboard } from "./Settings/AiUsageDashboard";
-import { WaAutomationSettingsPanel } from "./Settings/WaAutomationSettingsPanel";
+const AiProviderSettings = lazy(() => import("./Settings/AiProviderSettings").then(m => ({ default: m.AiProviderSettings })));
+const AiUsageDashboard = lazy(() => import("./Settings/AiUsageDashboard").then(m => ({ default: m.AiUsageDashboard })));
+const WaAutomationSettingsPanel = lazy(() => import("./Settings/WaAutomationSettingsPanel").then(m => ({ default: m.WaAutomationSettingsPanel })));
 import { db } from "../firebase";
 import { doc, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 import { crmApiFetch } from "../lib/authFetch";
@@ -1244,8 +1244,10 @@ export const SettingsView: React.FC = () => {
       {activeTab === "ai-config" ? (
         /* ======================== TAB: AI CONFIGURATION, GOVERNANCE & MULTI PROVIDERS ======================== */
         <div className="space-y-6">
-          <AiUsageDashboard />
-          <AiProviderSettings userRole={currentUser?.role} userId={currentUser?.id} />
+          <Suspense fallback={<div className="h-48 rounded-2xl bg-slate-100 dark:bg-slate-800 animate-pulse" />}>
+            <AiUsageDashboard />
+            <AiProviderSettings userRole={currentUser?.role} userId={currentUser?.id} />
+          </Suspense>
         </div>
       ) : activeTab === "team" ? (
         /* ======================== TAB 2: TEAM & MEMBERS LIST & CREATE ======================== */
@@ -2385,11 +2387,13 @@ export const SettingsView: React.FC = () => {
             </div>
 
             {/* Card 1B: Otomatisasi WA Fonnte (Reminder FU 1-5 & Rekap Leads Harian) */}
-            <WaAutomationSettingsPanel
-              effectiveOrigin={effectiveOrigin}
-              fonnteStatus={fonnteStatus}
-              activeTeamMembers={activeTeamMembers}
-            />
+            <Suspense fallback={<div className="h-48 rounded-2xl bg-slate-100 dark:bg-slate-800 animate-pulse" />}>
+              <WaAutomationSettingsPanel
+                effectiveOrigin={effectiveOrigin}
+                fonnteStatus={fonnteStatus}
+                activeTeamMembers={activeTeamMembers}
+              />
+            </Suspense>
 
             {/* Card 2: Meta Ads Conversion API (CAPI) Integration */}
             <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 sm:p-5 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">

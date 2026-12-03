@@ -1,11 +1,11 @@
 import React, { useState, Suspense, lazy } from "react";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
-import { DashboardView } from "./DashboardView";
-import { LoginPage } from "./LoginPage";
 import { useCRM } from "../context/CRMContext";
 
-// Code-split heavy views to ensure initial application load is ultra-fast & lightweight
+// Code-split heavy views (including LoginPage and DashboardView) for ultra-fast initial load
+const LoginPage = lazy(() => import("./LoginPage").then(m => ({ default: m.LoginPage })));
+const DashboardView = lazy(() => import("./DashboardView").then(m => ({ default: m.DashboardView })));
 const LeadsManagementView = lazy(() => import("./LeadsManagementView").then(m => ({ default: m.LeadsManagementView })));
 const KanbanPipelineView = lazy(() => import("./KanbanPipelineView").then(m => ({ default: m.KanbanPipelineView })));
 const ActivityMonitoringView = lazy(() => import("./ActivityMonitoringView").then(m => ({ default: m.ActivityMonitoringView })));
@@ -115,7 +115,11 @@ export const Layout: React.FC = () => {
 
   // Render login screen if user is logged out
   if (!currentUser) {
-    return <LoginPage />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-slate-50 dark:bg-slate-950" />}>
+        <LoginPage />
+      </Suspense>
+    );
   }
 
   return (

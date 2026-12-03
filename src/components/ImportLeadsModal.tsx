@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect } from "react";
-import * as XLSX from "xlsx";
 import { 
   X, 
   Upload, 
@@ -284,8 +283,9 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
   const parseFileData = (fileToParse: File) => {
     const reader = new FileReader();
     
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
+        const XLSX = await import("xlsx");
         const data = e.target?.result;
         let workbook;
         if (fileToParse.name.endsWith(".csv")) {

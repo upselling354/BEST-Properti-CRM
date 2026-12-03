@@ -193,438 +193,6 @@ const cleanUndefined = (obj: any): any => {
   return newObj;
 };
 
-const octoberSeedLeadsRaw = [
-  // 14 Okt 2026 (7 leads real WA vs 10 leads Meta Ads)
-  {
-    id: "lead-oct-14-1",
-    nama: "Aditya Pratama",
-    nomorWa: "081298711001",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Cluster Jasmine",
-    status: "Warm Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 2,
-    catatan: "WA masuk dari iklan Meta jam 09:15. Tanya simulasi cicilan KPR syariah.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-14T09:15:00.000Z",
-    updatedAt: "2026-10-14T10:00:00.000Z",
-    inputtedBySales: false
-  },
-  {
-    id: "lead-oct-14-2",
-    nama: "Ibu Ratna Sari",
-    nomorWa: "081387654321",
-    sumberLeads: "Meta Ads (Instagram)",
-    namaProyek: "Cluster Jasmine",
-    status: "Survey",
-    kategoriLeads: "Database Baru",
-    followUpStage: 3,
-    catatan: "Tertarik rumah tipe 45/90. Janji survey lokasi akhir pekan ini.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-14T10:30:00.000Z",
-    updatedAt: "2026-10-14T11:00:00.000Z",
-    inputtedBySales: false
-  },
-  {
-    id: "lead-oct-14-3",
-    nama: "Bapak Hendra Gunawan",
-    nomorWa: "082199887711",
-    sumberLeads: "Meta Ads (Facebook)",
-    namaProyek: "Cluster Jasmine",
-    status: "Warm Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 2,
-    catatan: "Minta kirimkan brosur lengkap dan denah lokasi.",
-    assignedSalesId: "user-3",
-    assignedSalesName: "Sheli Clarissa",
-    createdAt: "2026-10-14T11:45:00.000Z",
-    updatedAt: "2026-10-14T12:00:00.000Z",
-    inputtedBySales: false
-  },
-  {
-    id: "lead-oct-14-4",
-    nama: "Ibu Maya Anggraini",
-    nomorWa: "085611223344",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Cluster Jasmine",
-    status: "Survey",
-    kategoriLeads: "Database Baru",
-    followUpStage: 3,
-    catatan: "Sudah dihubungi sales, konfirmasi mau lihat show unit tipe mezzanine.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-14T13:20:00.000Z",
-    updatedAt: "2026-10-14T14:00:00.000Z",
-    inputtedBySales: false
-  },
-  {
-    id: "lead-oct-14-5",
-    nama: "Bapak Budi Santoso",
-    nomorWa: "081234567890",
-    sumberLeads: "Meta Ads (Facebook)",
-    namaProyek: "Cluster Jasmine",
-    status: "Hot Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 4,
-    catatan: "Budget cocok, siap booking bila skema pembayaran bertahap disetujui.",
-    assignedSalesId: "user-3",
-    assignedSalesName: "Sheli Clarissa",
-    createdAt: "2026-10-14T14:10:00.000Z",
-    updatedAt: "2026-10-14T15:00:00.000Z",
-    inputtedBySales: false
-  },
-  {
-    id: "lead-oct-14-6",
-    nama: "Hj. Siti Fatimah",
-    nomorWa: "087788990011",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Cluster Jasmine",
-    status: "Booking",
-    kategoriLeads: "Database Baru",
-    followUpStage: 5,
-    catatan: "Transfer booking fee tanda jadi unit C-04 via transfer bank.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-14T15:40:00.000Z",
-    updatedAt: "2026-10-14T16:00:00.000Z",
-    inputtedBySales: false
-  },
-  {
-    id: "lead-oct-14-7",
-    nama: "Dimas Wahyu",
-    nomorWa: "081390112233",
-    sumberLeads: "Meta Ads (Instagram)",
-    namaProyek: "Cluster Jasmine",
-    status: "Closing",
-    kategoriLeads: "Database Baru",
-    followUpStage: 6,
-    catatan: "Akad jual beli unit B-02, DP 20% lunas.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-14T16:15:00.000Z",
-    updatedAt: "2026-10-14T17:00:00.000Z",
-    inputtedBySales: false
-  },
-  // 13 Okt 2026 (6 leads)
-  {
-    id: "lead-oct-13-1",
-    nama: "Rizky Ramadhan",
-    nomorWa: "081299112201",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Cluster Jasmine",
-    status: "Survey",
-    kategoriLeads: "Database Baru",
-    followUpStage: 3,
-    catatan: "Datang survey didampingi istri.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-13T09:30:00.000Z",
-    updatedAt: "2026-10-13T10:00:00.000Z"
-  },
-  {
-    id: "lead-oct-13-2",
-    nama: "Eka Putri",
-    nomorWa: "081399112202",
-    sumberLeads: "Meta Ads (Instagram)",
-    namaProyek: "Cluster Jasmine",
-    status: "Warm Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 2,
-    catatan: "Tanya promo DP 0%.",
-    assignedSalesId: "user-3",
-    assignedSalesName: "Sheli Clarissa",
-    createdAt: "2026-10-13T11:00:00.000Z",
-    updatedAt: "2026-10-13T11:30:00.000Z"
-  },
-  {
-    id: "lead-oct-13-3",
-    nama: "Bambang Irawan",
-    nomorWa: "082199112203",
-    sumberLeads: "Meta Ads (Facebook)",
-    namaProyek: "Cluster Jasmine",
-    status: "Hot Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 4,
-    catatan: "Bandingkan tipe 36 dan tipe 45.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-13T13:45:00.000Z",
-    updatedAt: "2026-10-13T14:00:00.000Z"
-  },
-  {
-    id: "lead-oct-13-4",
-    nama: "Nadia Utami",
-    nomorWa: "085699112204",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Cluster Jasmine",
-    status: "Survey",
-    kategoriLeads: "Database Baru",
-    followUpStage: 3,
-    catatan: "Survey lokasi sukses.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-13T14:30:00.000Z",
-    updatedAt: "2026-10-13T15:00:00.000Z"
-  },
-  {
-    id: "lead-oct-13-5",
-    nama: "Fajar Nugraha",
-    nomorWa: "087799112205",
-    sumberLeads: "Meta Ads (Instagram)",
-    namaProyek: "Cluster Jasmine",
-    status: "Warm Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 2,
-    catatan: "Minta kalkulasi KPR tenor 15 tahun.",
-    assignedSalesId: "user-3",
-    assignedSalesName: "Sheli Clarissa",
-    createdAt: "2026-10-13T15:20:00.000Z",
-    updatedAt: "2026-10-13T16:00:00.000Z"
-  },
-  {
-    id: "lead-oct-13-6",
-    nama: "Wawan Setiawan",
-    nomorWa: "081399112206",
-    sumberLeads: "Meta Ads (Facebook)",
-    namaProyek: "Cluster Jasmine",
-    status: "Booking",
-    kategoriLeads: "Database Baru",
-    followUpStage: 5,
-    catatan: "Pilih kavling pojok A-01, bayar UTJ.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-13T16:40:00.000Z",
-    updatedAt: "2026-10-13T17:00:00.000Z"
-  },
-  // 12 Okt 2026 (9 leads)
-  {
-    id: "lead-oct-12-1",
-    nama: "Anisa Fitri",
-    nomorWa: "081288112201",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Survey",
-    kategoriLeads: "Database Baru",
-    followUpStage: 3,
-    catatan: "Survey lokasi Puri Harmoni.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-12T09:00:00.000Z",
-    updatedAt: "2026-10-12T10:00:00.000Z"
-  },
-  {
-    id: "lead-oct-12-2",
-    nama: "Budi Harsono",
-    nomorWa: "081388112202",
-    sumberLeads: "Meta Ads (Instagram)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Hot Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 4,
-    catatan: "Cek legalitas SHM dan IMB.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-12T10:15:00.000Z",
-    updatedAt: "2026-10-12T11:00:00.000Z"
-  },
-  {
-    id: "lead-oct-12-3",
-    nama: "Citra Kirana",
-    nomorWa: "082188112203",
-    sumberLeads: "Meta Ads (Facebook)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Closing",
-    kategoriLeads: "Database Baru",
-    followUpStage: 6,
-    catatan: "Closing cash bertahap unit D-12.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-12T11:30:00.000Z",
-    updatedAt: "2026-10-12T12:00:00.000Z"
-  },
-  {
-    id: "lead-oct-12-4",
-    nama: "Deni Saputra",
-    nomorWa: "085688112204",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Warm Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 2,
-    catatan: "Tanya akses tol terdekat.",
-    assignedSalesId: "user-3",
-    assignedSalesName: "Sheli Clarissa",
-    createdAt: "2026-10-12T13:00:00.000Z",
-    updatedAt: "2026-10-12T13:30:00.000Z"
-  },
-  {
-    id: "lead-oct-12-5",
-    nama: "Erwin Syahputra",
-    nomorWa: "087788112205",
-    sumberLeads: "Meta Ads (Instagram)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Survey",
-    kategoriLeads: "Database Baru",
-    followUpStage: 3,
-    catatan: "Survey unit contoh.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-12T14:15:00.000Z",
-    updatedAt: "2026-10-12T15:00:00.000Z"
-  },
-  {
-    id: "lead-oct-12-6",
-    nama: "Fitri Handayani",
-    nomorWa: "081388112206",
-    sumberLeads: "Meta Ads (Facebook)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Warm Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 2,
-    catatan: "Follow up respon baik.",
-    assignedSalesId: "user-3",
-    assignedSalesName: "Sheli Clarissa",
-    createdAt: "2026-10-12T15:30:00.000Z",
-    updatedAt: "2026-10-12T16:00:00.000Z"
-  },
-  {
-    id: "lead-oct-12-7",
-    nama: "Gilang Permana",
-    nomorWa: "081288112207",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Hot Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 4,
-    catatan: "Sudah siapkan berkas KPR.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-12T16:00:00.000Z",
-    updatedAt: "2026-10-12T16:30:00.000Z"
-  },
-  {
-    id: "lead-oct-12-8",
-    nama: "Hesti Susilowati",
-    nomorWa: "082188112208",
-    sumberLeads: "Meta Ads (Instagram)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Warm Leads",
-    kategoriLeads: "Database Baru",
-    followUpStage: 2,
-    catatan: "Tanya diskon biaya akad.",
-    assignedSalesId: "user-3",
-    assignedSalesName: "Sheli Clarissa",
-    createdAt: "2026-10-12T16:45:00.000Z",
-    updatedAt: "2026-10-12T17:00:00.000Z"
-  },
-  {
-    id: "lead-oct-12-9",
-    nama: "Iqbal Maulana",
-    nomorWa: "085688112209",
-    sumberLeads: "Meta Ads (Facebook)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Booking",
-    kategoriLeads: "Database Baru",
-    followUpStage: 5,
-    catatan: "Booking unit E-05.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-12T17:15:00.000Z",
-    updatedAt: "2026-10-12T17:45:00.000Z"
-  },
-  // Sample leads for 10 Okt, 8 Okt, 5 Okt, 2 Okt, 1 Okt
-  {
-    id: "lead-oct-10-1",
-    nama: "Joko Widodo S.",
-    nomorWa: "081277112201",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Cluster Jasmine",
-    status: "Survey",
-    kategoriLeads: "Database Baru",
-    followUpStage: 3,
-    catatan: "Survey lokasi Cluster Jasmine.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-10T10:00:00.000Z",
-    updatedAt: "2026-10-10T11:00:00.000Z"
-  },
-  {
-    id: "lead-oct-10-2",
-    nama: "Kartika Sari",
-    nomorWa: "081377112202",
-    sumberLeads: "Meta Ads (Instagram)",
-    namaProyek: "Cluster Jasmine",
-    status: "Closing",
-    kategoriLeads: "Database Baru",
-    followUpStage: 6,
-    catatan: "Closing unit A-09.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-10T14:00:00.000Z",
-    updatedAt: "2026-10-10T15:00:00.000Z"
-  },
-  {
-    id: "lead-oct-08-1",
-    nama: "Lukman Hakim",
-    nomorWa: "082166112201",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Survey",
-    kategoriLeads: "Database Baru",
-    followUpStage: 3,
-    catatan: "Survey show unit.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-08T11:00:00.000Z",
-    updatedAt: "2026-10-08T12:00:00.000Z"
-  },
-  {
-    id: "lead-oct-05-1",
-    nama: "Mega Utami",
-    nomorWa: "085655112201",
-    sumberLeads: "Meta Ads (Facebook)",
-    namaProyek: "Cluster Jasmine",
-    status: "Booking",
-    kategoriLeads: "Database Baru",
-    followUpStage: 5,
-    catatan: "Booking fee unit F-01.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-05T13:00:00.000Z",
-    updatedAt: "2026-10-05T14:00:00.000Z"
-  },
-  {
-    id: "lead-oct-01-1",
-    nama: "Nugroho Santika",
-    nomorWa: "081244112201",
-    sumberLeads: "Meta Ads (WhatsApp Lead)",
-    namaProyek: "Puri Harmoni 3",
-    status: "Closing",
-    kategoriLeads: "Database Baru",
-    followUpStage: 6,
-    catatan: "Closing KPR BSI unit B-07.",
-    assignedSalesId: "user-2",
-    assignedSalesName: "Adit Nugroho",
-    createdAt: "2026-10-01T15:00:00.000Z",
-  }
-];
-
-const octoberSeedLeads: Lead[] = octoberSeedLeadsRaw.map((l) => ({
-  pekerjaan: "Wiraswasta / Karyawan",
-  domisili: "Jakarta & Sekitarnya",
-  typeMinat: "Tipe 45 / Cluster",
-  pembayaran: "KPR" as const,
-  kategoriLeads: "Database Baru" as const,
-  followUpStage: 2,
-  catatan: "Prospek masuk via Meta Ads WhatsApp",
-  assignedSalesId: "user-2",
-  assignedSalesName: "Adit Nugroho",
-  followUpHistory: [],
-  ...l
-})) as Lead[];
-
 const normalizeIsoDate = (val: any, leadId?: string): string => {
   if (val === null || val === undefined || val === "") {
     if (typeof leadId === "string" && leadId.startsWith("lead-178")) {
@@ -769,9 +337,9 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
-        localStorage.setItem("best_crm_user_activity_logs", JSON.stringify(userActivityLogs));
+        localStorage.setItem("best_crm_user_activity_logs", JSON.stringify(userActivityLogs.slice(0, 100)));
       } catch {}
-    }, 400);
+    }, 500);
     return () => clearTimeout(timer);
   }, [userActivityLogs]);
 
@@ -779,6 +347,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const saved = localStorage.getItem("best_crm_current_user");
     return saved ? JSON.parse(saved) : null; // Default to null so users land on login page
   });
+
+  const teamMembersRef = React.useRef(teamMembers);
+  teamMembersRef.current = teamMembers;
+  const currentUserRef = React.useRef(currentUser);
+  currentUserRef.current = currentUser;
 
   const [currentFilterProject, setFilterProject] = useState("All");
   const [isQuotaExceeded, setIsQuotaExceeded] = useState<boolean>(() => {
@@ -966,13 +539,17 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
-  // Persists state updates to LocalStorage debounced to prevent UI lag
+  // Persists state updates to LocalStorage debounced & size-capped to prevent UI lag or quota overflow
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
-        localStorage.setItem("best_crm_leads", JSON.stringify(leads));
-      } catch {}
-    }, 400);
+        localStorage.setItem("best_crm_leads", JSON.stringify(leads.slice(0, 500)));
+      } catch {
+        try {
+          localStorage.setItem("best_crm_leads", JSON.stringify(leads.slice(0, 150)));
+        } catch {}
+      }
+    }, 500);
     return () => clearTimeout(timer);
   }, [leads]);
 
@@ -1264,19 +841,24 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [currentUser?.id, currentUser?.role]);
 
 
-  // Synchronize CRM session with standard Firebase Authentication state changer
+  // Synchronize CRM session with Firebase Auth once (uses refs to avoid re-subscribing on every render)
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
       if (fbUser && fbUser.email) {
-        const found = teamMembers.find(m => m.email.toLowerCase() === fbUser.email!.toLowerCase());
-        if (found && (!currentUser || currentUser.email.toLowerCase() !== found.email.toLowerCase())) {
+        const found = teamMembersRef.current.find(
+          (m) => m.email.toLowerCase() === fbUser.email!.toLowerCase()
+        );
+        const cur = currentUserRef.current;
+        if (found && (!cur || cur.email.toLowerCase() !== found.email.toLowerCase())) {
           setCurrentUser(found);
-          localStorage.setItem("best_crm_current_user", JSON.stringify(found));
+          try {
+            localStorage.setItem("best_crm_current_user", JSON.stringify(found));
+          } catch {}
         }
       }
     });
     return unsubAuth;
-  }, [teamMembers, currentUser]);
+  }, []);
 
   const addActivityLog = (userId: string, userName: string, action: string, details: string) => {
     const newLog: UserActivityLog = {
@@ -2926,9 +2508,22 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
-        localStorage.setItem("best_crm_attendances", JSON.stringify(attendances));
-      } catch {}
-    }, 400);
+        // Keep full selfie blobs only for the latest 15 attendances in localStorage cache to avoid 5MB quota overflow
+        const compactCache = attendances.slice(0, 100).map((att, idx) => {
+          if (idx >= 15 && typeof att.checkInSelfie === "string" && att.checkInSelfie.startsWith("data:image/")) {
+            const { checkInSelfie: _omit, ...rest } = att;
+            return rest;
+          }
+          return att;
+        });
+        localStorage.setItem("best_crm_attendances", JSON.stringify(compactCache));
+      } catch {
+        try {
+          const minimalCache = attendances.slice(0, 25).map(({ checkInSelfie: _omit, ...rest }) => rest);
+          localStorage.setItem("best_crm_attendances", JSON.stringify(minimalCache));
+        } catch {}
+      }
+    }, 500);
     return () => clearTimeout(timer);
   }, [attendances]);
 
@@ -3131,88 +2726,119 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
   };
 
+  const contextValue = React.useMemo<CRMContextType>(
+    () => ({
+      isQuotaExceeded,
+      syncStatus,
+      pendingMutationsCount,
+      failedMutationsCount,
+      syncNow,
+      clearFailed,
+      retryFailed,
+      lastSyncTime,
+      leads,
+      activities,
+      projects,
+      teamMembers,
+      activeTeamMembers,
+      currentUser,
+      currentFilterProject,
+      isDarkMode,
+      notifications,
+      login,
+      logout,
+      switchUserRole,
+      addLead,
+      updateLead,
+      deleteLead,
+      addActivity,
+      addFollowUp,
+      addTeamMember,
+      updateTeamMember,
+      deleteTeamMember,
+      userActivityLogs,
+      addActivityLog,
+      toggleDarkMode,
+      setFilterProject,
+      clearNotifications,
+      readNotification,
+      bulkAddLeads,
+      bulkUpdateLeads,
+      bulkAssignLeads,
+      bulkUpdateLeadsStatus,
+      bulkUpdateLeadsCategory,
+      bulkDeleteLeads,
+      addProject,
+      deleteProject,
+      updateProject,
+      dailyTargets,
+      updateDailyTargets,
+      kpiWeights,
+      updateKpiWeights,
+      attendances,
+      checkIn,
+      checkOut,
+      submitLeaveRecord,
+      attendanceSettings,
+      updateAttendanceSettings,
+      adMetrics,
+      adKpiTargets,
+      addAdMetric,
+      updateAdMetric,
+      deleteAdMetric,
+      updateAdKpiTargets,
+      contentProductions,
+      contentKpiTargets,
+      addContentProduction,
+      updateContentProduction,
+      deleteContentProduction,
+      updateContentKpiTargets,
+      kprs,
+      addKPR,
+      updateKPR,
+      deleteKPR,
+      cleanUpLeadSources,
+      reconcileLeadStatuses,
+      metaPixelId,
+      metaAccessToken,
+      metaConversionLogs,
+      saveMetaSettings,
+      triggerMetaConversion,
+      clearMetaLogs,
+    }),
+    [
+      isQuotaExceeded,
+      syncStatus,
+      pendingMutationsCount,
+      failedMutationsCount,
+      lastSyncTime,
+      leads,
+      activities,
+      projects,
+      teamMembers,
+      activeTeamMembers,
+      currentUser,
+      currentFilterProject,
+      isDarkMode,
+      notifications,
+      userActivityLogs,
+      dailyTargets,
+      kpiWeights,
+      attendances,
+      attendanceSettings,
+      adMetrics,
+      adKpiTargets,
+      contentProductions,
+      contentKpiTargets,
+      kprs,
+      metaPixelId,
+      metaAccessToken,
+      metaConversionLogs,
+    ]
+  );
+
   return (
-    <CRMContext.Provider
-      value={{
-        isQuotaExceeded,
-        syncStatus,
-        pendingMutationsCount,
-        failedMutationsCount,
-        syncNow,
-        clearFailed,
-        retryFailed,
-        lastSyncTime,
-        leads,
-        activities,
-        projects,
-        teamMembers,
-        activeTeamMembers,
-        currentUser,
-        currentFilterProject,
-        isDarkMode,
-        notifications,
-        login,
-        logout,
-        switchUserRole,
-        addLead,
-        updateLead,
-        deleteLead,
-        addActivity,
-        addFollowUp,
-        addTeamMember,
-        updateTeamMember,
-        deleteTeamMember,
-        userActivityLogs,
-        addActivityLog,
-        toggleDarkMode,
-        setFilterProject,
-        clearNotifications,
-        readNotification,
-        bulkAddLeads,
-        bulkUpdateLeads,
-        bulkAssignLeads,
-        bulkUpdateLeadsStatus,
-        bulkUpdateLeadsCategory,
-        bulkDeleteLeads,
-        addProject,
-        deleteProject,
-        updateProject,
-        dailyTargets,
-        updateDailyTargets,
-        kpiWeights,
-        updateKpiWeights,
-        attendances,
-        checkIn,
-        checkOut,
-        submitLeaveRecord,
-        attendanceSettings,
-        updateAttendanceSettings,
-        adMetrics,
-        adKpiTargets,
-        addAdMetric,
-        updateAdMetric,
-        deleteAdMetric,
-        updateAdKpiTargets,
-        contentProductions,
-        contentKpiTargets,
-        addContentProduction,
-        updateContentProduction,
-        deleteContentProduction,
-        updateContentKpiTargets,
-        kprs,
-        addKPR,
-        updateKPR,
-        deleteKPR,
-        cleanUpLeadSources,
-        reconcileLeadStatuses,
-        metaPixelId,
-        metaAccessToken,
-        metaConversionLogs,
-        saveMetaSettings,
-        triggerMetaConversion,
-        clearMetaLogs,
-      }}
-    >
+    <CRMContext.Provider value={contextValue}>
       {children}
     </CRMContext.Provider>
   );

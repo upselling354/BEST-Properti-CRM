@@ -1,5 +1,4 @@
 import React, { useState, useMemo } from "react";
-import * as XLSX from "xlsx";
 import { useCRM } from "../context/CRMContext";
 import { KPRMonitoring, KPRDocumentChecklist, Lead } from "../types";
 import { 
@@ -318,12 +317,13 @@ export const KPRMonitoringView: React.FC = () => {
     return Math.round((completed / values.length) * 100);
   };
 
-  // Export Excel KPR Report using XLSX
-  const handleExportExcel = () => {
+  // Export Excel KPR Report using XLSX (loaded on-demand)
+  const handleExportExcel = async () => {
     if (filteredKprs.length === 0) {
-      alert("Tidak ada data KPR yang dapat diexport berdasarkan filter saat ini.");
       return;
     }
+
+    const XLSX = await import("xlsx");
 
     // 1. Prepare Main Detail Data Array of Objects
     const detailRows = filteredKprs.map((kpr, idx) => {

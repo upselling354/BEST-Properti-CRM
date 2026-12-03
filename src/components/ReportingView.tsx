@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, Suspense, lazy } from "react";
 import { 
   BarChart, 
   Bar, 
@@ -52,9 +52,9 @@ import {
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { Lead, TeamMember, DailyActivity, PropertyProject } from "../types";
-import { PrintableSalesReportModal } from "./PrintableSalesReportModal";
-import { PrintableReconciliationModal } from "./PrintableReconciliationModal";
-import { MetaAdsCodePerformanceSection } from "./MetaAdsCodePerformanceSection";
+const PrintableSalesReportModal = lazy(() => import("./PrintableSalesReportModal").then(m => ({ default: m.PrintableSalesReportModal })));
+const PrintableReconciliationModal = lazy(() => import("./PrintableReconciliationModal").then(m => ({ default: m.PrintableReconciliationModal })));
+const MetaAdsCodePerformanceSection = lazy(() => import("./MetaAdsCodePerformanceSection").then(m => ({ default: m.MetaAdsCodePerformanceSection })));
 import {
   getWibDateString,
   getWibRollingDateRange,
@@ -3472,20 +3472,22 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               {adSubTab === "rekonsiliasi" && (
                 <div className="space-y-6 animate-fade-in">
                   {/* BAGIAN BARU: PERFORMA META ADS BERDASARKAN KODE IKLAN (DINAMIS) */}
-                  <MetaAdsCodePerformanceSection
-                    leads={filteredLeads}
-                    canRunBackfill={["Admin", "Owner", "Manager", "Super Admin"].includes(currentUser?.role || "")}
-                    onExportCsv={handleExportToCSV}
-                    onOpenDrillDown={({ title, subtitle, leadsList }) =>
-                      setDrillDownModal({
-                        isOpen: true,
-                        title,
-                        subtitle,
-                        metricType: "leads",
-                        leadsList,
-                      })
-                    }
-                  />
+                  <Suspense fallback={<div className="h-40 rounded-2xl bg-slate-100 dark:bg-slate-800 animate-pulse" />}>
+                    <MetaAdsCodePerformanceSection
+                      leads={filteredLeads}
+                      canRunBackfill={["Admin", "Owner", "Manager", "Super Admin"].includes(currentUser?.role || "")}
+                      onExportCsv={handleExportToCSV}
+                      onOpenDrillDown={({ title, subtitle, leadsList }) =>
+                        setDrillDownModal({
+                          isOpen: true,
+                          title,
+                          subtitle,
+                          metricType: "leads",
+                          leadsList,
+                        })
+                      }
+                    />
+                  </Suspense>
                   
                   {/* Control Bar: Periode, Filter Sumber, Search & Export */}
                   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-xs space-y-4">
@@ -9714,34 +9716,42 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       )}
 
       {/* PRINTABLE META ADS VS SALES RECONCILIATION AUDIT SHEET */}
-      <PrintableReconciliationModal
-        isOpen={showReconciliationPrintModal}
-        onClose={() => setShowReconciliationPrintModal(false)}
-        reconciliationData={reconciliationData}
-        startDate={reconcileStartDate}
-        endDate={reconcileEndDate}
-        periodType={reconcilePeriod}
-        totals={reconcileTotals}
-      />
+      {showReconciliationPrintModal && (
+        <Suspense fallback={null}>
+          <PrintableReconciliationModal
+            isOpen={showReconciliationPrintModal}
+            onClose={() => setShowReconciliationPrintModal(false)}
+            reconciliationData={reconciliationData}
+            startDate={reconcileStartDate}
+            endDate={reconcileEndDate}
+            periodType={reconcilePeriod}
+            totals={reconcileTotals}
+          />
+        </Suspense>
+      )}
 
       {/* PRINTABLE SALES PERFORMANCE & LEADS REPORT SHEET */}
-      <PrintableSalesReportModal
-        isOpen={showSalesPerformancePrintModal}
-        onClose={() => setShowSalesPerformancePrintModal(false)}
-        leads={leadQualityAnalysis.periodLeads}
-        crossPeriodSurveyLeads={leadQualityAnalysis.allSurveyLeadsInPeriod.filter(l => !leadQualityAnalysis.periodLeads.some(p => p.id === l.id))}
-        crossPeriodRencanaLeads={leadQualityAnalysis.allRencanaLeadsInPeriod.filter(l => !leadQualityAnalysis.periodLeads.some(p => p.id === l.id))}
-        currentSalesName={lqSelectedSales !== "All" ? lqSelectedSales : currentUser?.name}
-        startDate={lqPeriodType === "custom" ? lqStartDate : lqPeriodType === "monthly" ? `${lqSelectedMonth}-01` : undefined}
-        endDate={lqPeriodType === "custom" ? lqEndDate : undefined}
-        teamMembers={teamMembers}
-        projects={projects}
-        activeFilterSummary={{
-          status: "Semua",
-          source: lqSelectedSource !== "All" ? lqSelectedSource : undefined,
-          category: lqSelectedCategory !== "All" ? lqSelectedCategory : undefined,
-        }}
-      />
+      {showSalesPerformancePrintModal && (
+        <Suspense fallback={null}>
+          <PrintableSalesReportModal
+            isOpen={showSalesPerformancePrintModal}
+            onClose={() => setShowSalesPerformancePrintModal(false)}
+            leads={leadQualityAnalysis.periodLeads}
+            crossPeriodSurveyLeads={leadQualityAnalysis.allSurveyLeadsInPeriod.filter(l => !leadQualityAnalysis.periodLeads.some(p => p.id === l.id))}
+            crossPeriodRencanaLeads={leadQualityAnalysis.allRencanaLeadsInPeriod.filter(l => !leadQualityAnalysis.periodLeads.some(p => p.id === l.id))}
+            currentSalesName={lqSelectedSales !== "All" ? lqSelectedSales : currentUser?.name}
+            startDate={lqPeriodType === "custom" ? lqStartDate : lqPeriodType === "monthly" ? `${lqSelectedMonth}-01` : undefined}
+            endDate={lqPeriodType === "custom" ? lqEndDate : undefined}
+            teamMembers={teamMembers}
+            projects={projects}
+            activeFilterSummary={{
+              status: "Semua",
+              source: lqSelectedSource !== "All" ? lqSelectedSource : undefined,
+              category: lqSelectedCategory !== "All" ? lqSelectedCategory : undefined,
+            }}
+          />
+        </Suspense>
+      )}
 
     </div>
   );
