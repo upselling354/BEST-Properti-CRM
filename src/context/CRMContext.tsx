@@ -14,31 +14,41 @@ import { establishAiSessionWithFirebase, logoutAiSession } from "../lib/geminiCl
 import { crmApiFetch } from "../lib/authFetch";
 import { 
   getPendingMutations, 
+  getFailedMutations,
   enqueuePendingMutation, 
   removePendingMutation, 
   flushPendingMutations, 
   getSyncMetrics,
   clearFailedMutations,
   retryFailedMutations,
+  retrySingleMutation,
   recoverInterruptedMutations,
+  deepSanitizeFirestoreData,
+  humanizeSyncError,
+  isValidFirestorePathSegment,
   isQuotaError, 
   isOfflineError, 
   isPermissionError,
+  isFatalValidationError,
   updateMutationStatus,
+  PendingMutation,
   SyncStatus,
   SyncMetrics 
 } from "../utils/syncManager";
 
-export type { SyncStatus, SyncMetrics };
+export type { PendingMutation, SyncStatus, SyncMetrics };
 
 interface CRMContextType {
   isQuotaExceeded: boolean;
   syncStatus: SyncStatus;
   pendingMutationsCount: number;
   failedMutationsCount: number;
+  failedMutations: PendingMutation[];
   syncNow: () => Promise<void>;
   clearFailed: () => void;
   retryFailed: () => Promise<void>;
+  retrySingleFailedMutation: (id: string) => Promise<void>;
+  dismissFailedMutation: (id: string) => void;
   lastSyncTime: string;
   leads: Lead[];
   activities: DailyActivity[];
@@ -194,13 +204,7 @@ interface CRMContextType {
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
 
 const cleanUndefined = (obj: any): any => {
-  const newObj = { ...obj };
-  Object.keys(newObj).forEach(key => {
-    if (newObj[key] === undefined) {
-      delete newObj[key];
-    }
-  });
-  return newObj;
+  return deepSanitizeFirestoreData(obj);
 };
 
 const normalizeIsoDate = (val: any, leadId?: string): string => {
@@ -374,6 +378,9 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [failedMutationsCount, setFailedMutationsCount] = useState<number>(() => {
     return getSyncMetrics().failedCount;
   });
+  const [failedMutations, setFailedMutations] = useState<PendingMutation[]>(() => {
+    return getFailedMutations();
+  });
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
     if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("best_crm_quota_exceeded") === "true") {
@@ -392,6 +399,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const metrics = getSyncMetrics();
     setPendingMutationsCount(metrics.pendingCount);
     setFailedMutationsCount(metrics.failedCount);
+    setFailedMutations(getFailedMutations());
 
     if (isQuotaExceeded) {
       setSyncStatus("QUOTA_EXCEEDED");
@@ -447,14 +455,19 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [notifications, setNotifications] = useState<Array<{ id: string; text: string; time: string; read: boolean; type: string; leadId?: string }>>([]);
 
-  // Safe mutation handler with deterministic ID, deduplication, and lifecycle tracking
+  // Safe mutation handler with deterministic ID, deduplication, deep sanitization, and lifecycle tracking
   const persistMutation = async (
     collectionName: string,
     docId: string,
     action: "set" | "delete",
     payload?: any
   ) => {
-    // 1. Immediately enqueue locally in this browser so data is safe
+    if (!isValidFirestorePathSegment(collectionName) || !isValidFirestorePathSegment(docId)) {
+      console.warn(`[SyncManager] Mengabaikan mutasi dengan path tidak valid: ${collectionName}/${docId}`);
+      return;
+    }
+
+    // 1. Immediately enqueue locally in this browser (deep-sanitized & size-guarded)
     const mutation = enqueuePendingMutation(collectionName, docId, action, payload);
     refreshSyncState();
 
@@ -470,25 +483,29 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (action === "delete") {
         await deleteDoc(docRef);
       } else {
-        await setDoc(docRef, cleanUndefined(payload), { merge: true });
+        const cleanData = mutation.data ?? deepSanitizeFirestoreData(payload || {});
+        await setDoc(docRef, cleanData, { merge: true });
       }
       // Write succeeded: remove from pending queue
       removePendingMutation(mutation.id);
       refreshSyncState();
       setLastSyncTime(new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }));
     } catch (err: any) {
+      const readableError = humanizeSyncError(err);
       if (isQuotaError(err)) {
         setIsQuotaExceeded(true);
         setSyncStatus("QUOTA_EXCEEDED");
+        updateMutationStatus(mutation.id, "pending", readableError);
         console.warn(`[Firestore Quota] Limit kuota harian tercapai saat menyimpan ${collectionName}/${docId}. Data disimpan aman secara lokal.`);
       } else if (isOfflineError(err)) {
         setSyncStatus("OFFLINE");
+        updateMutationStatus(mutation.id, "pending", readableError);
         console.warn(`[Offline] Disimpan ke antrean lokal (${collectionName}/${docId}).`);
-      } else if (isPermissionError(err)) {
-        updateMutationStatus(mutation.id, "failed", err?.message || "Permission denied");
-        console.error(`[Firestore Permission] Izin ditolak saat menyimpan ${collectionName}/${docId}. Mutasi dikarantina.`);
+      } else if (isPermissionError(err) || isFatalValidationError(err)) {
+        updateMutationStatus(mutation.id, "failed", readableError);
+        console.error(`[Firestore Error] Gagal menyimpan ${collectionName}/${docId}:`, err?.message || err);
       } else {
-        updateMutationStatus(mutation.id, "pending", err?.message || "Transient error");
+        updateMutationStatus(mutation.id, "pending", readableError);
         console.warn(`[Sync Pending] Operasi tertunda di antrean lokal:`, err?.message || err);
       }
       refreshSyncState();
@@ -532,6 +549,17 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     retryFailedMutations();
     refreshSyncState();
     await syncNow();
+  };
+
+  const retrySingleFailedMutation = async (id: string) => {
+    retrySingleMutation(id);
+    refreshSyncState();
+    await syncNow();
+  };
+
+  const dismissFailedMutation = (id: string) => {
+    removePendingMutation(id);
+    refreshSyncState();
   };
 
   // Deduplicate leads and clean any stale legacy dummy "lead-7" (Roni Wijaya) from local browser cache
@@ -2753,9 +2781,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncStatus,
       pendingMutationsCount,
       failedMutationsCount,
+      failedMutations,
       syncNow,
       clearFailed,
       retryFailed,
+      retrySingleFailedMutation,
+      dismissFailedMutation,
       lastSyncTime,
       leads,
       activities,
@@ -2832,6 +2863,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncStatus,
       pendingMutationsCount,
       failedMutationsCount,
+      failedMutations,
       lastSyncTime,
       leads,
       activities,

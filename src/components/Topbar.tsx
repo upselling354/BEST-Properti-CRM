@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useCRM } from "../context/CRMContext";
 import { UserRole } from "../types";
+import { getMutationDisplayInfo } from "../utils/syncManager";
 
 interface TopbarProps {
   collapsed: boolean;
@@ -53,9 +54,12 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
     syncStatus,
     pendingMutationsCount,
     failedMutationsCount,
+    failedMutations,
     syncNow,
     clearFailed,
     retryFailed,
+    retrySingleFailedMutation,
+    dismissFailedMutation,
     lastSyncTime,
     updateTeamMember,
     logout,
@@ -165,6 +169,15 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
     setIsSyncing(true);
     try {
       await retryFailed();
+    } finally {
+      setTimeout(() => setIsSyncing(false), 400);
+    }
+  };
+
+  const handleRetrySingleFailed = async (id: string) => {
+    setIsSyncing(true);
+    try {
+      await retrySingleFailedMutation(id);
     } finally {
       setTimeout(() => setIsSyncing(false), 400);
     }
@@ -304,6 +317,64 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
                   </div>
                 </div>
 
+                {failedMutations.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400 flex items-center justify-between">
+                      <span>Detail Item Gagal ({failedMutations.length})</span>
+                      <span className="text-[10px] font-normal text-slate-400">Hanya cache browser ini</span>
+                    </div>
+                    <div className="max-h-44 overflow-y-auto space-y-2 pr-0.5">
+                      {failedMutations.map((mut) => {
+                        const info = getMutationDisplayInfo(mut);
+                        return (
+                          <div
+                            key={mut.id}
+                            className="p-2.5 rounded-lg bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200/80 dark:border-rose-900/50 space-y-1.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                                    {info.collectionLabel}
+                                  </span>
+                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300 font-semibold">
+                                    {info.actionLabel}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] font-semibold text-slate-800 dark:text-slate-200 truncate mt-0.5">
+                                  {info.itemLabel}
+                                </div>
+                              </div>
+                              <span className="text-[9.5px] text-slate-400 shrink-0">{info.formattedTime}</span>
+                            </div>
+                            <p className="text-[10.5px] text-rose-700/90 dark:text-rose-300/90 leading-snug break-words">
+                              Penyebab: {info.errorLabel}
+                            </p>
+                            <div className="flex items-center gap-1.5 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleRetrySingleFailed(mut.id)}
+                                disabled={isSyncing}
+                                className="px-2 py-1 rounded bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1 cursor-pointer"
+                              >
+                                <RefreshCw className="w-2.5 h-2.5" /> Coba Lagi
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => dismissFailedMutation(mut.id)}
+                                className="px-2 py-1 rounded text-[10px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-100/70 dark:hover:bg-rose-900/40 flex items-center gap-1 cursor-pointer"
+                                title="Hapus antrean macet ini dari browser lokal (tidak menghapus data di cloud)"
+                              >
+                                <Trash2 className="w-2.5 h-2.5" /> Abaikan
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="pt-2 flex flex-col gap-2">
                   <button
                     onClick={handleManualSync}
@@ -320,16 +391,16 @@ export const Topbar: React.FC<TopbarProps> = ({ collapsed, setCollapsed, onSelec
                         onClick={handleRetryFailed}
                         disabled={isSyncing}
                         className="flex-1 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg font-medium transition-all flex items-center justify-center gap-1 text-[11px] cursor-pointer"
-                        title="Coba kirim ulang mutasi yang gagal"
+                        title="Coba kirim ulang semua mutasi yang gagal"
                       >
-                        <RefreshCw className="w-3 h-3" /> Coba Lagi Error
+                        <RefreshCw className="w-3 h-3" /> Coba Lagi Semua
                       </button>
                       <button
                         onClick={clearFailed}
                         className="py-1.5 px-3 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg font-medium transition-all flex items-center gap-1 text-[11px] cursor-pointer"
-                        title="Bersihkan riwayat mutasi yang gagal"
+                        title="Bersihkan riwayat antrean gagal di browser lokal"
                       >
-                        <Trash2 className="w-3 h-3" /> Hapus
+                        <Trash2 className="w-3 h-3" /> Hapus Semua
                       </button>
                     </div>
                   )}
