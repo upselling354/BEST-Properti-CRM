@@ -5,7 +5,7 @@ import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import dotenv from "dotenv";
 import fs from "fs";
 import { initializeApp, getApps, getApp } from "firebase/app";
-import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where, setLogLevel } from "firebase/firestore";
+import { getFirestore, collection, doc, setDoc, getDocs, getDoc, query, where, limit, setLogLevel } from "firebase/firestore";
 import { WhatsAppProvider } from "./src/lib/whatsappProvider";
 import { LeadService } from "./src/server/leadService";
 import { normalizePhone, isLikelyRealPhoneNumber } from "./src/server/phoneUtils";
@@ -709,7 +709,8 @@ app.get("/api/chat/debug-webhook", requireCrmOperator(false), async (req, res) =
     try {
       const q = query(
         collection(db, "chat_messages"),
-        where("direction", "==", "inbound")
+        where("direction", "==", "inbound"),
+        limit(50)
       );
       const snap = await getDocs(q);
       if (!snap.empty) {
@@ -3300,24 +3301,20 @@ Penting: Balas HANYA dengan JSON valid tanpa markdown backticks.`;
     let finalNamaProyek = explicitProject;
     if (!finalNamaProyek) {
       try {
-        const projSnapshot = await getDocs(collection(db, "projects"));
-        const firstProj = projSnapshot.docs[0]?.data();
+        const projectsList = await LeadService.getProjects(db);
+        const firstProj = projectsList[0];
         finalNamaProyek = firstProj?.name || "Arcadia Townhouse";
       } catch {
         finalNamaProyek = "Arcadia Townhouse";
       }
     }
 
-    // CS Assignment & Mapping from "team_members"
+    // CS Assignment & Mapping from cached active "team_members"
     let assignedSalesId = "user-2";
     let inputtedBySalesId = "system";
     let inputtedBySalesName = "System (Ping CRM Webhook)";
     try {
-      const teamSnapshot = await getDocs(collection(db, "team_members"));
-      const teamMembers: any[] = [];
-      teamSnapshot.forEach((memberDoc) => {
-        teamMembers.push({ id: memberDoc.id, ...memberDoc.data() });
-      });
+      const teamMembers = await LeadService.getActiveTeamMembers(db);
 
       if (cs_name && typeof cs_name === "string") {
         const matchedCs = teamMembers.find(
@@ -3477,8 +3474,8 @@ app.post("/api/webhooks/berdu", async (req, res) => {
     projectName = projectName.trim();
     if (!projectName) {
       try {
-        const projSnapshot = await getDocs(collection(db, "projects"));
-        const firstProj = projSnapshot.docs[0]?.data();
+        const projectsList = await LeadService.getProjects(db);
+        const firstProj = projectsList[0];
         projectName = firstProj?.name || "Arcadia Townhouse";
       } catch {
         projectName = "Arcadia Townhouse";

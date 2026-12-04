@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useCRM } from "../context/CRMContext";
 import { ContentProduction } from "../types";
 import { 
@@ -55,8 +55,13 @@ export const ContentProductionView: React.FC = () => {
     updateContentKpiTargets,
     teamMembers,
     activeTeamMembers,
-    currentUser
+    currentUser,
+    ensureContentProductionsLoaded
   } = useCRM();
+
+  useEffect(() => {
+    ensureContentProductionsLoaded();
+  }, [ensureContentProductionsLoaded]);
 
   // Component states
   const [activeTab, setActiveTab] = useState<"board" | "list" | "calendar" | "kpi">("board");

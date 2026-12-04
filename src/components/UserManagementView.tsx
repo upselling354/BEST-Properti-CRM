@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { 
   Users, 
   UserPlus, 
@@ -87,8 +87,13 @@ const UserManagementViewInner: React.FC = () => {
     deleteTeamMember,
     userActivityLogs,
     addActivityLog,
-    currentUser
+    currentUser,
+    ensureUserActivityLogsLoaded
   } = useCRM();
+
+  useEffect(() => {
+    ensureUserActivityLogsLoaded();
+  }, [ensureUserActivityLogsLoaded]);
 
   // Navigation tabs inside User Management
   const [activeTab, setActiveTab] = useState<"users" | "logs">("users");

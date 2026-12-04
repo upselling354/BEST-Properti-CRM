@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useCRM } from "../context/CRMContext";
 import { KPRMonitoring, KPRDocumentChecklist, Lead } from "../types";
 import { 
@@ -38,8 +38,13 @@ export const KPRMonitoringView: React.FC = () => {
     deleteKPR, 
     leads, 
     projects,
-    currentUser 
+    currentUser,
+    ensureKprsLoaded 
   } = useCRM();
+
+  useEffect(() => {
+    ensureKprsLoaded();
+  }, [ensureKprsLoaded]);
 
   // View settings
   const [searchQuery, setSearchQuery] = useState("");

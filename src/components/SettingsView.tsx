@@ -73,7 +73,8 @@ export const SettingsView: React.FC = () => {
     metaAccessToken,
     metaConversionLogs,
     saveMetaSettings,
-    clearMetaLogs
+    clearMetaLogs,
+    isQuotaExceeded
   } = useCRM();
 
   // Active navigation tab inside Settings
@@ -246,6 +247,10 @@ export const SettingsView: React.FC = () => {
       runFullDiagnosticAudit();
     });
 
+    if (isQuotaExceeded) {
+      return;
+    }
+
     // Real-time listener for sales_rotator_config so lastSalesNotify & counts update instantly
     const unsubRotator = onSnapshot(
       doc(db, "settings", "sales_rotator_config"),
@@ -271,7 +276,7 @@ export const SettingsView: React.FC = () => {
     return () => {
       unsubRotator();
     };
-  }, []);
+  }, [isQuotaExceeded]);
 
   // Fonnte WhatsApp Gateway Integration State
   const [fonnteToken, setFonnteToken] = useState("");

@@ -174,6 +174,24 @@ export class LeadService {
   }
 
   /**
+   * Load projects list with 10-minute in-memory TTL cache to minimize Firestore reads on webhooks
+   */
+  static async getProjects(db: Firestore): Promise<any[]> {
+    if (cachedProjects && cachedProjects.expiresAt > Date.now()) {
+      return cachedProjects.data;
+    }
+
+    const projDocs = await getDocs(collection(db, "projects"));
+    const projectsList = projDocs.docs.map((d) => ({ id: d.id, ...d.data() }));
+    cachedProjects = {
+      data: projectsList,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    };
+
+    return projectsList;
+  }
+
+  /**
    * Read persisted rotator config & state from Firestore
    */
   static async getRotatorConfig(db: Firestore): Promise<SalesRotatorConfig> {
@@ -630,12 +648,7 @@ export class LeadService {
       let detectedProject = "";
       let detectedUnit = "";
       try {
-        let projectsList = cachedProjects && cachedProjects.expiresAt > Date.now() ? cachedProjects.data : null;
-        if (!projectsList) {
-          const projDocs = await getDocs(collection(db, "projects"));
-          projectsList = projDocs.docs.map(d => d.data());
-          cachedProjects = { data: projectsList, expiresAt: Date.now() + 10 * 60 * 1000 };
-        }
+        const projectsList = await this.getProjects(db);
         if (projectsList.length > 0) {
           const lowerProjText = text.toLowerCase();
           for (const pData of projectsList) {

@@ -22,6 +22,7 @@ import { doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "../../firebase";
 import { TeamMember } from "../../types";
 import { crmApiFetch } from "../../lib/authFetch";
+import { useCRM } from "../../context/CRMContext";
 
 type FuStageKey = "1" | "2" | "3" | "4" | "5";
 
@@ -194,6 +195,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
   fonnteStatus,
   activeTeamMembers,
 }) => {
+  const { isQuotaExceeded } = useCRM();
   const [config, setConfig] = useState<AutomationConfigState>(DEFAULT_STATE);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -261,6 +263,12 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
 
     loadInitial();
 
+    if (isQuotaExceeded) {
+      return () => {
+        mounted = false;
+      };
+    }
+
     const unsub = onSnapshot(
       doc(db, "settings", "wa_automation_config"),
       (snap) => {
@@ -300,7 +308,7 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
       mounted = false;
       unsub();
     };
-  }, []);
+  }, [isQuotaExceeded]);
 
   const handleSaveConfig = async (override?: Partial<AutomationConfigState> & { regenerateSecret?: boolean }) => {
     setSaving(true);

@@ -2,7 +2,15 @@ import React, { createContext, useContext, useState, useEffect } from "react";
 import { Lead, DailyActivity, TeamMember, PropertyProject, UserRole, FollowUpHistory, LeadStatus, UserActivityLog, Attendance, AdMetric, AdKpiTargets, ContentProduction, ContentKpiTargets, KPRMonitoring } from "../types";
 import { initialLeads, initialActivities, initialProjects, initialTeamMembers } from "../dummyData";
 import { collection, doc, getDocs, getDoc, setDoc, deleteDoc, onSnapshot, query, where, limit, orderBy, getCountFromServer } from "firebase/firestore";
-import { db, auth } from "../firebase";
+import {
+  db,
+  auth,
+  isFirestoreQuotaCooldownActive,
+  markFirestoreQuotaExceeded,
+  clearFirestoreQuotaExceeded,
+  resumeFirestoreNetwork,
+  waitForFirestoreConnectionCheck,
+} from "../firebase";
 import { 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
@@ -199,6 +207,12 @@ interface CRMContextType {
   saveMetaSettings: (pixelId: string, accessToken: string) => void;
   triggerMetaConversion: (lead: Lead, previousStatus?: LeadStatus) => Promise<void>;
   clearMetaLogs: () => void;
+  ensureActivitiesLoaded: (force?: boolean) => Promise<void>;
+  ensureUserActivityLogsLoaded: (force?: boolean) => Promise<void>;
+  ensureAttendancesLoaded: (force?: boolean) => Promise<void>;
+  ensureAdMetricsLoaded: (force?: boolean) => Promise<void>;
+  ensureContentProductionsLoaded: (force?: boolean) => Promise<void>;
+  ensureKprsLoaded: (force?: boolean) => Promise<void>;
 }
 
 const CRMContext = createContext<CRMContextType | undefined>(undefined);
@@ -346,7 +360,16 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => clearTimeout(timer);
   }, [teamMembers]);
 
-  const [userActivityLogs, setUserActivityLogs] = useState<UserActivityLog[]>([]);
+  const [userActivityLogs, setUserActivityLogs] = useState<UserActivityLog[]>(() => {
+    try {
+      const saved = localStorage.getItem("best_crm_user_activity_logs");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch {}
+    return [];
+  });
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -369,7 +392,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [currentFilterProject, setFilterProject] = useState("All");
   const [isQuotaExceeded, setIsQuotaExceeded] = useState<boolean>(() => {
-    return typeof sessionStorage !== "undefined" && sessionStorage.getItem("best_crm_quota_exceeded") === "true";
+    return isFirestoreQuotaCooldownActive();
   });
 
   const [pendingMutationsCount, setPendingMutationsCount] = useState<number>(() => {
@@ -383,7 +406,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => {
-    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem("best_crm_quota_exceeded") === "true") {
+    if (isFirestoreQuotaCooldownActive()) {
       return "QUOTA_EXCEEDED";
     }
     const metrics = getSyncMetrics();
@@ -493,6 +516,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (err: any) {
       const readableError = humanizeSyncError(err);
       if (isQuotaError(err)) {
+        markFirestoreQuotaExceeded();
         setIsQuotaExceeded(true);
         setSyncStatus("QUOTA_EXCEEDED");
         updateMutationStatus(mutation.id, "pending", readableError);
@@ -519,7 +543,11 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
+    clearFirestoreQuotaExceeded();
+    await resumeFirestoreNetwork();
+
     const res = await flushPendingMutations(db, () => {
+      markFirestoreQuotaExceeded();
       setIsQuotaExceeded(true);
       setSyncStatus("QUOTA_EXCEEDED");
     });
@@ -527,6 +555,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshSyncState();
 
     if (res.quotaExceeded) {
+      markFirestoreQuotaExceeded();
       setIsQuotaExceeded(true);
       setSyncStatus("QUOTA_EXCEEDED");
       return;
@@ -534,7 +563,6 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (isQuotaExceeded) {
       setIsQuotaExceeded(false);
-      sessionStorage.removeItem("best_crm_quota_exceeded");
     }
 
     setLastSyncTime(new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }));
@@ -627,43 +655,189 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [isDarkMode]);
 
+  const inFlightLoadersRef = React.useRef<Record<string, Promise<void> | undefined>>({});
+  const isQuotaExceededRef = React.useRef(isQuotaExceeded);
+  isQuotaExceededRef.current = isQuotaExceeded;
+
+  const runCachedLoader = React.useCallback(
+    async (
+      cacheKey: string,
+      ttlMs: number,
+      force: boolean,
+      loaderFn: () => Promise<void>
+    ): Promise<void> => {
+      if (!currentUserRef.current || isQuotaExceededRef.current) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+
+      const tsStorageKey = `best_crm_cache_ts_${cacheKey}`;
+      if (!force) {
+        try {
+          const lastTs = Number(localStorage.getItem(tsStorageKey) || "0");
+          if (lastTs > 0 && Date.now() - lastTs < ttlMs) {
+            return;
+          }
+        } catch {}
+      }
+
+      const existingPromise = inFlightLoadersRef.current[cacheKey];
+      if (existingPromise) {
+        return existingPromise;
+      }
+
+      const promise = (async () => {
+        try {
+          const connCheck = await waitForFirestoreConnectionCheck();
+          if (connCheck.quotaExceeded || isFirestoreQuotaCooldownActive()) {
+            markFirestoreQuotaExceeded();
+            setIsQuotaExceeded(true);
+            setSyncStatus("QUOTA_EXCEEDED");
+            return;
+          }
+
+          await loaderFn();
+
+          try {
+            localStorage.setItem(tsStorageKey, String(Date.now()));
+          } catch {}
+        } catch (err: any) {
+          if (isQuotaError(err)) {
+            markFirestoreQuotaExceeded();
+            setIsQuotaExceeded(true);
+            setSyncStatus("QUOTA_EXCEEDED");
+            console.warn(`[Firestore Quota] Limit kuota harian tercapai saat memuat ${cacheKey}. Menggunakan cache lokal aman.`);
+          } else if (isOfflineError(err)) {
+            setSyncStatus("OFFLINE");
+          } else {
+            console.warn(`[Firestore Notice] Gagal memuat ${cacheKey}:`, err?.message || err);
+          }
+        } finally {
+          delete inFlightLoadersRef.current[cacheKey];
+        }
+      })();
+
+      inFlightLoadersRef.current[cacheKey] = promise;
+      return promise;
+    },
+    []
+  );
+
+  const ensureActivitiesLoaded = React.useCallback(
+    async (force: boolean = false) => {
+      const activeUser = currentUserRef.current;
+      if (!activeUser) return;
+      const cacheKey = activeUser.role === "Sales" ? `activities_${activeUser.id}` : "activities_all";
+      await runCachedLoader(cacheKey, 10 * 60 * 1000, force, async () => {
+        const activitiesQuery =
+          activeUser.role === "Sales"
+            ? query(collection(db, "activities"), where("salesId", "==", activeUser.id), orderBy("tanggal", "desc"), limit(120))
+            : query(collection(db, "activities"), orderBy("tanggal", "desc"), limit(300));
+        const snapshot = await getDocs(activitiesQuery);
+        const loadedActivities = snapshot.docs.map((d) => d.data() as DailyActivity);
+        if (loadedActivities.length > 0) {
+          loadedActivities.sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
+          setActivities(loadedActivities);
+        } else {
+          setActivities((prev) => (prev.length > 0 ? prev : initialActivities));
+        }
+      });
+    },
+    [runCachedLoader]
+  );
+
+  const ensureUserActivityLogsLoaded = React.useCallback(
+    async (force: boolean = false) => {
+      await runCachedLoader("user_activity_logs", 5 * 60 * 1000, force, async () => {
+        const snapshot = await getDocs(
+          query(collection(db, "user_activity_logs"), orderBy("timestamp", "desc"), limit(100))
+        );
+        const loadedLogs = snapshot.docs.map((d) => d.data() as UserActivityLog);
+        loadedLogs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+        setUserActivityLogs(loadedLogs);
+      });
+    },
+    [runCachedLoader]
+  );
+
+  const ensureAttendancesLoaded = React.useCallback(
+    async (force: boolean = false) => {
+      const activeUser = currentUserRef.current;
+      if (!activeUser) return;
+      const cacheKey = activeUser.role === "Sales" ? `attendances_${activeUser.id}` : "attendances_all";
+      await runCachedLoader(cacheKey, 5 * 60 * 1000, force, async () => {
+        const attendanceQuery =
+          activeUser.role === "Sales"
+            ? query(collection(db, "attendances"), where("salesId", "==", activeUser.id), orderBy("tanggal", "desc"), limit(60))
+            : query(collection(db, "attendances"), orderBy("tanggal", "desc"), limit(150));
+        const snapshot = await getDocs(attendanceQuery);
+        const loadedAtts = snapshot.docs.map((d) => d.data() as Attendance);
+        loadedAtts.sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
+        setAttendances(loadedAtts);
+      });
+    },
+    [runCachedLoader]
+  );
+
+  const ensureAdMetricsLoaded = React.useCallback(
+    async (force: boolean = false) => {
+      await runCachedLoader("ad_metrics", 15 * 60 * 1000, force, async () => {
+        const snapshot = await getDocs(
+          query(collection(db, "ad_metrics"), orderBy("date", "desc"), limit(365))
+        );
+        const loaded = snapshot.docs.map((d) => d.data() as AdMetric);
+        loaded.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        setAdMetrics(loaded);
+      });
+    },
+    [runCachedLoader]
+  );
+
+  const ensureContentProductionsLoaded = React.useCallback(
+    async (force: boolean = false) => {
+      await runCachedLoader("content_productions", 15 * 60 * 1000, force, async () => {
+        const snapshot = await getDocs(
+          query(collection(db, "content_productions"), orderBy("targetDate", "desc"), limit(300))
+        );
+        const loaded = snapshot.docs.map((d) => d.data() as ContentProduction);
+        loaded.sort((a, b) => new Date(b.targetDate).getTime() - new Date(a.targetDate).getTime());
+        setContentProductions(loaded);
+      });
+    },
+    [runCachedLoader]
+  );
+
+  const ensureKprsLoaded = React.useCallback(
+    async (force: boolean = false) => {
+      await runCachedLoader("kpr_monitorings", 15 * 60 * 1000, force, async () => {
+        const snapshot = await getDocs(
+          query(collection(db, "kpr_monitorings"), orderBy("updatedAt", "desc"), limit(300))
+        );
+        const loaded = snapshot.docs.map((d) => d.data() as KPRMonitoring);
+        loaded.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
+        setKprs(loaded);
+      });
+    },
+    [runCachedLoader]
+  );
+
   // Sync state data with Firebase Firestore:
-  // - Only attaches listeners when currentUser is authenticated (0 reads on login page)
-  // - Uses role-scoped queries (Sales only reads assigned leads)
-  // - Applies strict limits to prevent reading entire historical collections
-  // - Distinguishes actual quota errors from transient stream timeouts
+  // - Keeps ONLY core `leads` collection on a live real-time onSnapshot stream (1 stream vs 9!)
+  // - Loads reference collections (`projects`, `team_members`, `settings`) via TTL-cached getDocs
+  // - Defers secondary modules (`attendances`, `ad_metrics`, `activities`, `logs`, `content`, `kpr`) to lazy on-demand loaders
   useEffect(() => {
-    if (!currentUser) {
+    if (!currentUser || isQuotaExceeded) {
       return;
     }
 
     let isSubscribed = true;
-
-    // References for active real-time unsubscribers
     let unsubLeads: (() => void) | undefined;
-    let unsubActivities: (() => void) | undefined;
-    let unsubProjects: (() => void) | undefined;
-    let unsubTeam: (() => void) | undefined;
-    let unsubLogs: (() => void) | undefined;
-    let unsubAttendance: (() => void) | undefined;
-    let unsubAdMetrics: (() => void) | undefined;
-    let unsubContentProductions: (() => void) | undefined;
-    let unsubKPRs: (() => void) | undefined;
 
     const cleanupListeners = () => {
       if (unsubLeads) { unsubLeads(); unsubLeads = undefined; }
-      if (unsubActivities) { unsubActivities(); unsubActivities = undefined; }
-      if (unsubProjects) { unsubProjects(); unsubProjects = undefined; }
-      if (unsubTeam) { unsubTeam(); unsubTeam = undefined; }
-      if (unsubLogs) { unsubLogs(); unsubLogs = undefined; }
-      if (unsubAttendance) { unsubAttendance(); unsubAttendance = undefined; }
-      if (unsubAdMetrics) { unsubAdMetrics(); unsubAdMetrics = undefined; }
-      if (unsubContentProductions) { unsubContentProductions(); unsubContentProductions = undefined; }
-      if (unsubKPRs) { unsubKPRs(); unsubKPRs = undefined; }
     };
 
     const handleSyncError = (tag: string, error: any) => {
       if (isQuotaError(error)) {
+        markFirestoreQuotaExceeded();
         setIsQuotaExceeded(true);
         setSyncStatus("QUOTA_EXCEEDED");
         console.warn(`[Firestore Quota] Limit kuota harian tercapai untuk ${tag}. Beralih ke Mode Penyimpanan Lokal aman.`);
@@ -672,21 +846,28 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setSyncStatus("OFFLINE");
         console.warn(`[Firestore Offline] Koneksi jaringan terputus untuk ${tag}. Menggunakan cache lokal.`);
       } else {
-        // Normal transient stream disconnection / sleep recovery: do NOT mark quota exceeded
         console.log(`[Firestore Notice] Info koneksi ${tag}:`, error?.message || error);
       }
     };
 
     const initializeAndSubscribe = async () => {
-      // 1. Efficient initial auto-seed check (uses single doc get or limit(1) to avoid reading whole collections)
+      const connCheck = await waitForFirestoreConnectionCheck();
+      if (!isSubscribed) return;
+      if (connCheck.quotaExceeded || isFirestoreQuotaCooldownActive()) {
+        setIsQuotaExceeded(true);
+        setSyncStatus("QUOTA_EXCEEDED");
+        return;
+      }
+
+      // 1. Efficient initial auto-seed check (runs once per browser)
       if (localStorage.getItem("best_crm_initialized") !== "true") {
         try {
           const initDocRef = doc(db, "system_config", "init_state");
           const initDocSnap = await getDoc(initDocRef);
-          
+
           if (!initDocSnap.exists()) {
             console.log("Database baru terdeteksi. Memeriksa auto-seeding data awal secara hemat...");
-            
+
             const leadsSnap = await getDocs(query(collection(db, "leads"), limit(1)));
             if (leadsSnap.empty) {
               for (const item of initialLeads) {
@@ -694,7 +875,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 await setDoc(doc(db, "leads", item.id), item);
               }
             }
-            
+
             const activitiesSnap = await getDocs(query(collection(db, "activities"), limit(1)));
             if (activitiesSnap.empty) {
               for (const item of initialActivities) {
@@ -728,145 +909,112 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (!isSubscribed) return;
 
-      // 2. Scoped Real-time Queries with Role-Filtering & Limits
+      // 2. Single Core Real-Time Stream: `leads` (Role-Scoped & Bounded)
       try {
-        // Leads: Real-time query ordered by newest first (desc) so current updates appear immediately
-        const leadsQuery = currentUser.role === "Sales"
-          ? query(collection(db, "leads"), where("assignedSalesId", "==", currentUser.id), orderBy("createdAt", "desc"), limit(500))
-          : query(collection(db, "leads"), orderBy("createdAt", "desc"), limit(2000));
+        const leadsQuery =
+          currentUser.role === "Sales"
+            ? query(collection(db, "leads"), where("assignedSalesId", "==", currentUser.id), orderBy("createdAt", "desc"), limit(500))
+            : query(collection(db, "leads"), orderBy("createdAt", "desc"), limit(1500));
 
-        unsubLeads = onSnapshot(leadsQuery, (snapshot) => {
-          const seen = new Set<string>();
-          const loadedLeads: Lead[] = [];
-          for (const d of snapshot.docs) {
-            const raw = d.data() as Lead;
-            if (raw && raw.id && raw.id !== "lead-7" && !seen.has(raw.id)) {
-              const normalizedCreatedAt = normalizeIsoDate(raw.createdAt, raw.id);
-              const l: Lead = {
-                ...raw,
-                createdAt: normalizedCreatedAt,
-                updatedAt: raw.updatedAt ? normalizeIsoDate(raw.updatedAt, raw.id) : normalizedCreatedAt,
-                ...(raw.lastFollowUpDate ? { lastFollowUpDate: normalizeIsoDate(raw.lastFollowUpDate, raw.id) } : {}),
-                ...(Array.isArray(raw.followUpHistory)
-                  ? {
-                      followUpHistory: raw.followUpHistory.map((h) =>
-                        h && h.date ? { ...h, date: normalizeIsoDate(h.date, raw.id) } : h
-                      )
-                    }
-                  : {}),
-              };
-              seen.add(l.id);
-              loadedLeads.push(l);
+        unsubLeads = onSnapshot(
+          leadsQuery,
+          (snapshot) => {
+            const seen = new Set<string>();
+            const loadedLeads: Lead[] = [];
+            for (const d of snapshot.docs) {
+              const raw = d.data() as Lead;
+              if (raw && raw.id && raw.id !== "lead-7" && !seen.has(raw.id)) {
+                const normalizedCreatedAt = normalizeIsoDate(raw.createdAt, raw.id);
+                const l: Lead = {
+                  ...raw,
+                  createdAt: normalizedCreatedAt,
+                  updatedAt: raw.updatedAt ? normalizeIsoDate(raw.updatedAt, raw.id) : normalizedCreatedAt,
+                  ...(raw.lastFollowUpDate ? { lastFollowUpDate: normalizeIsoDate(raw.lastFollowUpDate, raw.id) } : {}),
+                  ...(Array.isArray(raw.followUpHistory)
+                    ? {
+                        followUpHistory: raw.followUpHistory.map((h) =>
+                          h && h.date ? { ...h, date: normalizeIsoDate(h.date, raw.id) } : h
+                        ),
+                      }
+                    : {}),
+                };
+                seen.add(l.id);
+                loadedLeads.push(l);
+              }
             }
+            loadedLeads.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+            setLeads(loadedLeads);
+          },
+          (error) => handleSyncError("data leads", error)
+        );
+
+        // 3. TTL-Cached Reference Collections (`projects` & `team_members`) — no permanent live streams needed
+        const nowTs = Date.now();
+        const projectsCacheTs = Number(localStorage.getItem("best_crm_cache_ts_projects") || "0");
+        const teamCacheTs = Number(localStorage.getItem("best_crm_cache_ts_team_members") || "0");
+        const settingsCacheTs = Number(localStorage.getItem("best_crm_cache_ts_settings") || "0");
+
+        if (!projectsCacheTs || nowTs - projectsCacheTs >= 15 * 60 * 1000) {
+          const projSnap = await getDocs(query(collection(db, "projects"), limit(50)));
+          if (isSubscribed) {
+            const loadedProjects = projSnap.docs.map((d) => d.data() as PropertyProject);
+            if (loadedProjects.length > 0) {
+              setProjects(loadedProjects);
+            } else {
+              setProjects((prev) => (prev.length > 0 ? prev : initialProjects));
+            }
+            try { localStorage.setItem("best_crm_cache_ts_projects", String(Date.now())); } catch {}
           }
-          // Guarantee strictly descending chronological order (never re-inject dummy seed leads)
-          loadedLeads.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-          setLeads(loadedLeads);
-        }, (error) => handleSyncError("data leads", error));
-
-        // Activities: Scoped with limit, ordered newest first
-        const activitiesQuery = currentUser.role === "Sales"
-          ? query(collection(db, "activities"), where("salesId", "==", currentUser.id), orderBy("tanggal", "desc"), limit(200))
-          : query(collection(db, "activities"), orderBy("tanggal", "desc"), limit(500));
-
-        unsubActivities = onSnapshot(activitiesQuery, (snapshot) => {
-          const loadedActivities = snapshot.docs.map(d => d.data() as DailyActivity);
-          if (loadedActivities.length > 0) {
-            loadedActivities.sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
-            setActivities(loadedActivities);
-          } else {
-            setActivities(prev => prev.length > 0 ? prev : initialActivities);
-          }
-        }, (error) => handleSyncError("data activities", error));
-
-        // Projects: limit(50)
-        unsubProjects = onSnapshot(query(collection(db, "projects"), limit(50)), (snapshot) => {
-          const loadedProjects = snapshot.docs.map(d => d.data() as PropertyProject);
-          if (loadedProjects.length > 0) {
-            setProjects(loadedProjects);
-          } else {
-            setProjects(prev => prev.length > 0 ? prev : initialProjects);
-          }
-        }, (error) => handleSyncError("data projects", error));
-
-        // Team members: limit(50)
-        unsubTeam = onSnapshot(query(collection(db, "team_members"), limit(50)), (snapshot) => {
-          const loadedTeam = snapshot.docs.map(d => d.data() as TeamMember);
-          if (loadedTeam.length > 0) {
-            setTeamMembers(loadedTeam);
-          } else {
-            setTeamMembers(prev => prev.length > 0 ? prev : initialTeamMembers);
-          }
-        }, (error) => handleSyncError("data team_members", error));
-
-        // Activity logs: ordered newest first, limit(200)
-        unsubLogs = onSnapshot(query(collection(db, "user_activity_logs"), orderBy("timestamp", "desc"), limit(200)), (snapshot) => {
-          const loadedLogs = snapshot.docs.map(d => d.data() as UserActivityLog);
-          loadedLogs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-          setUserActivityLogs(loadedLogs);
-        }, (error) => handleSyncError("data user_activity_logs", error));
-
-        // Attendance: Scoped if Sales, ordered newest first, limit(500)
-        const attendanceQuery = currentUser.role === "Sales"
-          ? query(collection(db, "attendances"), where("salesId", "==", currentUser.id), orderBy("tanggal", "desc"), limit(200))
-          : query(collection(db, "attendances"), orderBy("tanggal", "desc"), limit(500));
-
-        unsubAttendance = onSnapshot(attendanceQuery, (snapshot) => {
-          const loadedAtts = snapshot.docs.map(d => d.data() as Attendance);
-          loadedAtts.sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
-          setAttendances(loadedAtts);
-        }, (error) => handleSyncError("data attendances", error));
-
-        // Ad Metrics: ordered newest first, limit(1000)
-        unsubAdMetrics = onSnapshot(query(collection(db, "ad_metrics"), orderBy("date", "desc"), limit(1000)), (snapshot) => {
-          const loaded = snapshot.docs.map(d => d.data() as AdMetric);
-          loaded.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-          setAdMetrics(loaded);
-        }, (error) => handleSyncError("data ad_metrics", error));
-
-        // Content Productions: ordered newest first, limit(500)
-        unsubContentProductions = onSnapshot(query(collection(db, "content_productions"), orderBy("targetDate", "desc"), limit(500)), (snapshot) => {
-          const loaded = snapshot.docs.map(d => d.data() as ContentProduction);
-          loaded.sort((a, b) => new Date(b.targetDate).getTime() - new Date(a.targetDate).getTime());
-          setContentProductions(loaded);
-        }, (error) => handleSyncError("data content_productions", error));
-
-        // KPRs: ordered newest first, limit(500)
-        unsubKPRs = onSnapshot(query(collection(db, "kpr_monitorings"), orderBy("updatedAt", "desc"), limit(500)), (snapshot) => {
-          const loaded = snapshot.docs.map(d => d.data() as KPRMonitoring);
-          loaded.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
-          setKprs(loaded);
-        }, (error) => handleSyncError("data kpr_monitorings", error));
-
-        // One-time load for static settings (eliminated unnecessary live streams)
-        const [targetsSnap, weightsSnap, attConfigSnap, adKpiSnap, contentKpiSnap] = await Promise.all([
-          getDoc(doc(db, "settings", "daily_targets")),
-          getDoc(doc(db, "settings", "kpi_weights")),
-          getDoc(doc(db, "settings", "attendance_config")),
-          getDoc(doc(db, "settings", "ad_kpi_targets")),
-          getDoc(doc(db, "settings", "content_kpi_targets"))
-        ]);
-        if (targetsSnap.exists()) setDailyTargets(targetsSnap.data());
-        if (weightsSnap.exists()) setKpiWeights(weightsSnap.data());
-        if (attConfigSnap.exists()) {
-          const remoteAttCfg = attConfigSnap.data() as any;
-          setAttendanceSettings((prev) => {
-            const merged = {
-              lateThreshold: remoteAttCfg.lateThreshold || prev.lateThreshold || "08:30",
-              coordinatorPhone: typeof remoteAttCfg.coordinatorPhone === "string" ? remoteAttCfg.coordinatorPhone : (prev.coordinatorPhone || ""),
-              notifyViaFonnte: typeof remoteAttCfg.notifyViaFonnte === "boolean" ? remoteAttCfg.notifyViaFonnte : (prev.notifyViaFonnte ?? true),
-              showWaRedirect: typeof remoteAttCfg.showWaRedirect === "boolean" ? remoteAttCfg.showWaRedirect : (prev.showWaRedirect ?? true),
-            };
-            try {
-              localStorage.setItem("best_crm_attendance_settings", JSON.stringify(merged));
-            } catch {}
-            return merged;
-          });
         }
-        if (adKpiSnap.exists()) setAdKpiTargets(adKpiSnap.data() as AdKpiTargets);
-        if (contentKpiSnap.exists()) setContentKpiTargets(contentKpiSnap.data() as ContentKpiTargets);
+
+        if (!teamCacheTs || nowTs - teamCacheTs >= 10 * 60 * 1000) {
+          const teamSnap = await getDocs(query(collection(db, "team_members"), limit(50)));
+          if (isSubscribed) {
+            const loadedTeam = teamSnap.docs.map((d) => d.data() as TeamMember);
+            if (loadedTeam.length > 0) {
+              setTeamMembers(loadedTeam);
+            } else {
+              setTeamMembers((prev) => (prev.length > 0 ? prev : initialTeamMembers));
+            }
+            try { localStorage.setItem("best_crm_cache_ts_team_members", String(Date.now())); } catch {}
+          }
+        }
+
+        // 4. TTL-Cached Static Settings (30 min TTL avoids 5 getDoc reads on every F5 refresh)
+        if (!settingsCacheTs || nowTs - settingsCacheTs >= 30 * 60 * 1000) {
+          const [targetsSnap, weightsSnap, attConfigSnap, adKpiSnap, contentKpiSnap] = await Promise.all([
+            getDoc(doc(db, "settings", "daily_targets")),
+            getDoc(doc(db, "settings", "kpi_weights")),
+            getDoc(doc(db, "settings", "attendance_config")),
+            getDoc(doc(db, "settings", "ad_kpi_targets")),
+            getDoc(doc(db, "settings", "content_kpi_targets")),
+          ]);
+          if (!isSubscribed) return;
+          if (targetsSnap.exists()) setDailyTargets(targetsSnap.data());
+          if (weightsSnap.exists()) setKpiWeights(weightsSnap.data());
+          if (attConfigSnap.exists()) {
+            const remoteAttCfg = attConfigSnap.data() as any;
+            setAttendanceSettings((prev) => {
+              const merged = {
+                lateThreshold: remoteAttCfg.lateThreshold || prev.lateThreshold || "08:30",
+                coordinatorPhone: typeof remoteAttCfg.coordinatorPhone === "string" ? remoteAttCfg.coordinatorPhone : (prev.coordinatorPhone || ""),
+                notifyViaFonnte: typeof remoteAttCfg.notifyViaFonnte === "boolean" ? remoteAttCfg.notifyViaFonnte : (prev.notifyViaFonnte ?? true),
+                showWaRedirect: typeof remoteAttCfg.showWaRedirect === "boolean" ? remoteAttCfg.showWaRedirect : (prev.showWaRedirect ?? true),
+              };
+              try {
+                localStorage.setItem("best_crm_attendance_settings", JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
+          }
+          if (adKpiSnap.exists()) setAdKpiTargets(adKpiSnap.data() as AdKpiTargets);
+          if (contentKpiSnap.exists()) setContentKpiTargets(contentKpiSnap.data() as ContentKpiTargets);
+          try { localStorage.setItem("best_crm_cache_ts_settings", String(Date.now())); } catch {}
+        }
       } catch (settingsErr) {
-        // Settings fall back to defaults and localStorage safely
+        if (isQuotaError(settingsErr)) {
+          handleSyncError("pengaturan sistem", settingsErr);
+        }
       }
     };
 
@@ -876,7 +1024,7 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isSubscribed = false;
       cleanupListeners();
     };
-  }, [currentUser?.id, currentUser?.role]);
+  }, [currentUser?.id, currentUser?.role, isQuotaExceeded]);
 
 
   // Synchronize CRM session with Firebase Auth once (uses refs to avoid re-subscribing on every render)
@@ -2857,6 +3005,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveMetaSettings,
       triggerMetaConversion,
       clearMetaLogs,
+      ensureActivitiesLoaded,
+      ensureUserActivityLogsLoaded,
+      ensureAttendancesLoaded,
+      ensureAdMetricsLoaded,
+      ensureContentProductionsLoaded,
+      ensureKprsLoaded,
     }),
     [
       isQuotaExceeded,
@@ -2887,6 +3041,12 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       metaPixelId,
       metaAccessToken,
       metaConversionLogs,
+      ensureActivitiesLoaded,
+      ensureUserActivityLogsLoaded,
+      ensureAttendancesLoaded,
+      ensureAdMetricsLoaded,
+      ensureContentProductionsLoaded,
+      ensureKprsLoaded,
     ]
   );
 

@@ -39,8 +39,15 @@ export const ActivityMonitoringView: React.FC = () => {
     dailyTargets,
     updateDailyTargets,
     kpiWeights,
-    updateKpiWeights
+    updateKpiWeights,
+    ensureActivitiesLoaded,
+    ensureUserActivityLogsLoaded
   } = useCRM();
+
+  useEffect(() => {
+    ensureActivitiesLoaded();
+    ensureUserActivityLogsLoaded();
+  }, [ensureActivitiesLoaded, ensureUserActivityLogsLoaded]);
 
   // States for KPI table filtering
   const [kpiFilterSalesId, setKpiFilterSalesId] = useState<string>("All");

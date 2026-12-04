@@ -40,8 +40,13 @@ export const AttendanceView: React.FC = () => {
     checkOut, 
     submitLeaveRecord,
     attendanceSettings,
-    updateAttendanceSettings
+    updateAttendanceSettings,
+    ensureAttendancesLoaded
   } = useCRM();
+
+  useEffect(() => {
+    ensureAttendancesLoaded();
+  }, [ensureAttendancesLoaded]);
 
   // Role-based security filtration: Sales agents can ONLY see their own attendance data
   // Also filter out any dummy seed data (att-1, att-2, att-3, att-4, att-5) to ensure all displayed user data is real

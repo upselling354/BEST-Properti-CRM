@@ -490,8 +490,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     updateAdMetric,
     deleteAdMetric,
     updateAdKpiTargets,
-    reconcileLeadStatuses
+    reconcileLeadStatuses,
+    ensureActivitiesLoaded,
+    ensureAdMetricsLoaded
   } = useCRM();
+
+  useEffect(() => {
+    ensureActivitiesLoaded();
+    ensureAdMetricsLoaded();
+  }, [ensureActivitiesLoaded, ensureAdMetricsLoaded]);
 
   // Role-based security filtration: Sales agents can ONLY see their own data
   const leads = currentUser?.role === "Sales"

@@ -35,7 +35,7 @@ import { crmApiFetch } from "../lib/authFetch";
 import { NQ_REASON_PRESETS, SPAM_REASON_PRESETS, resolveLeadQuality } from "../utils/leadQuality";
 
 export const ChatCrmView: React.FC = () => {
-  const { currentUser, leads, addLead, projects, teamMembers, activeTeamMembers, addFollowUp } = useCRM();
+  const { currentUser, leads, addLead, projects, teamMembers, activeTeamMembers, addFollowUp, isQuotaExceeded } = useCRM();
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [qualityToast, setQualityToast] = useState<string | null>(null);
 
@@ -296,6 +296,7 @@ export const ChatCrmView: React.FC = () => {
   // Realtime listener for device connection status
   useEffect(() => {
     fetchDeviceStatus();
+    if (isQuotaExceeded) return;
     const devDocRef = doc(db, "chat_devices", "device-1");
     const unsubscribe = onSnapshot(devDocRef, (docSnap) => {
       if (docSnap.exists()) {
@@ -311,7 +312,7 @@ export const ChatCrmView: React.FC = () => {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [isQuotaExceeded]);
 
   const fetchDeviceStatus = async () => {
     try {
@@ -348,6 +349,7 @@ export const ChatCrmView: React.FC = () => {
 
   // 1. Realtime listener for Chat Conversations
   useEffect(() => {
+    if (isQuotaExceeded) return;
     const convRef = collection(db, "chat_conversations");
     const q = query(convRef, orderBy("updatedAt", "desc"), limit(150));
 
@@ -385,7 +387,7 @@ export const ChatCrmView: React.FC = () => {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [isQuotaExceeded]);
 
   // Seed default sample conversations into Firestore if empty
   const seedInitialConversations = async () => {
@@ -462,6 +464,7 @@ export const ChatCrmView: React.FC = () => {
       setMessages([]);
       return;
     }
+    if (isQuotaExceeded) return;
 
     const msgRef = collection(db, "chat_messages");
     const q = query(msgRef, where("conversationId", "==", selectedConversation.id), orderBy("createdAt", "asc"), limit(100));
@@ -488,7 +491,7 @@ export const ChatCrmView: React.FC = () => {
     }
 
     return () => unsubscribe();
-  }, [selectedConversation?.id]);
+  }, [selectedConversation?.id, isQuotaExceeded]);
 
   // Handle selecting a conversation
   const handleSelectConversation = (conv: ChatConversation) => {
