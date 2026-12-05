@@ -1,4 +1,5 @@
 import { FollowUpHistory, Lead, TeamMember } from "../types";
+import { resolveLeadQuality } from "./leadQuality";
 
 /**
  * Resolve nama penginput database secara konsisten dengan tampilan tabel CRM.
@@ -28,6 +29,17 @@ export function resolveLeadAssignedSalesName(lead: Lead, teamMembers: TeamMember
     matchedMember?.name ||
     (assignedRaw && assignedRaw.toLowerCase() !== "unassigned" ? assignedRaw : "Unassigned")
   );
+}
+
+/**
+ * Resolve label Kualitas Leads yang ringkas & rapi untuk filter/pivot Excel.
+ */
+export function resolveLeadQualityLabel(lead: Lead): string {
+  const q = resolveLeadQuality(lead);
+  if (q === "Spam") return "Spam";
+  if (q === "Suspect") return "Suspect";
+  if (q === "NQ") return "NQ";
+  return "Valid (Progressed)";
 }
 
 function isAutoOrSystemNote(rawNote: string): boolean {

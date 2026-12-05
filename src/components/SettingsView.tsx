@@ -64,6 +64,7 @@ import {
   resolveLatestSalesNote,
   resolveLeadAssignedSalesName,
   resolveLeadInputterName,
+  resolveLeadQualityLabel,
 } from "../utils/leadExportUtils";
 
 export const SettingsView: React.FC = () => {
@@ -1059,6 +1060,7 @@ export const SettingsView: React.FC = () => {
       "Proyek",
       "Tipe Minat",
       "Status",
+      "Kualitas Leads",
       "Kategori",
       "Sumber",
       "Penginput Database",
@@ -1076,6 +1078,7 @@ export const SettingsView: React.FC = () => {
       l.namaProyek,
       l.typeMinat,
       l.status,
+      resolveLeadQualityLabel(l),
       l.kategoriLeads,
       l.sumberLeads,
       resolveLeadInputterName(l, teamMembers),
