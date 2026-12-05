@@ -1225,7 +1225,13 @@ export const CRMProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       statusChanged = true;
       oldStatus = oldLead.status;
     }
-    const finalLead = { ...updatedLead, updatedAt: new Date().toISOString() };
+    const notesChanged = (oldLead?.catatan || "") !== (updatedLead.catatan || "");
+    const nowIso = new Date().toISOString();
+    const finalLead: Lead = {
+      ...updatedLead,
+      updatedAt: nowIso,
+      ...(notesChanged ? { notesUpdatedAt: nowIso } : {}),
+    };
     setLeads((prev) =>
       prev.map((l) => (l.id === updatedLead.id ? finalLead : l))
     );

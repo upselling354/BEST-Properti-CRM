@@ -59,6 +59,12 @@ const WaAutomationSettingsPanel = lazy(() => import("./Settings/WaAutomationSett
 import { db } from "../firebase";
 import { doc, getDoc, setDoc, deleteDoc, onSnapshot } from "firebase/firestore";
 import { crmApiFetch } from "../lib/authFetch";
+import {
+  downloadCsvFile,
+  resolveLatestSalesNote,
+  resolveLeadAssignedSalesName,
+  resolveLeadInputterName,
+} from "../utils/leadExportUtils";
 
 export const SettingsView: React.FC = () => {
   const { 
@@ -1044,34 +1050,41 @@ export const SettingsView: React.FC = () => {
   const exportLeadsToCSV = () => {
     if (leads.length === 0) return;
 
-    // Build headers Row
-    const headers = ["ID", "Nama Prospek", "WhatsApp", "Pekerjaan", "Domisili", "Proyek", "Tipe Minat", "Status", "Kategori", "Sumber", "Tanggal Masuk"];
-    
-    // Build rows contents
+    const headers = [
+      "ID",
+      "Nama Prospek",
+      "WhatsApp",
+      "Pekerjaan",
+      "Domisili",
+      "Proyek",
+      "Tipe Minat",
+      "Status",
+      "Kategori",
+      "Sumber",
+      "Penginput Database",
+      "Sales Assigned",
+      "Catatan Terbaru Sales",
+      "Tanggal Masuk"
+    ];
+
     const rows = leads.map(l => [
       l.id,
-      `"${l.nama.replace(/"/g, '""')}"`,
-      l.nomorWa,
-      `"${l.pekerjaan.replace(/"/g, '""')}"`,
-      `"${l.domisili.replace(/"/g, '""')}"`,
-      `"${l.namaProyek.replace(/"/g, '""')}"`,
-      `"${l.typeMinat.replace(/"/g, '""')}"`,
-      `"${l.status}"`,
-      `"${l.kategoriLeads}"`,
-      `"${l.sumberLeads}"`,
+      l.nama,
+      `+${l.nomorWa}`,
+      l.pekerjaan || "-",
+      l.domisili || "-",
+      l.namaProyek,
+      l.typeMinat,
+      l.status,
+      l.kategoriLeads,
+      l.sumberLeads,
+      resolveLeadInputterName(l, teamMembers),
+      resolveLeadAssignedSalesName(l, teamMembers),
+      resolveLatestSalesNote(l),
       l.createdAt
     ]);
 
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
-
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `best_crm_leads_export_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvFile(headers, rows, `best_crm_leads_export_${new Date().toISOString().split('T')[0]}.csv`);
   };
 
   // Reset to initial dummy spreadsheet databases

@@ -42,6 +42,13 @@ const PrintableSalesReportModal = lazy(() => import("./PrintableSalesReportModal
 import { Lead, LeadQualityCategory, LeadStatus, TeamMember } from "../types";
 import { getWibDateString, toWibDateString } from "../utils/metaAdAttribution";
 import { NQ_REASON_PRESETS, SPAM_REASON_PRESETS, resolveLeadQuality } from "../utils/leadQuality";
+import {
+  downloadCsvFile,
+  resolveLatestSalesNote,
+  resolveLeadAssignedSalesName,
+  resolveLeadInputterName,
+  sanitizeTsvCell,
+} from "../utils/leadExportUtils";
 
 const getLocalDateString = () => {
   const d = new Date();
@@ -313,13 +320,14 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       "Penginput Database",
       "Sales Assigned",
       "Follow Up Stage",
-      "Catatan",
+      "Catatan Terbaru Sales",
       "Tanggal Masuk"
     ];
 
     const rows = filteredList.map(lead => {
-      const inputterName = lead.inputtedBySalesName || teamMembers.find(m => m.id === lead.inputtedBySalesId)?.name || "System";
-      const assignedSalesName = teamMembers.find(m => m.id === lead.assignedSalesId)?.name || "Unassigned";
+      const inputterName = resolveLeadInputterName(lead, teamMembers);
+      const assignedSalesName = resolveLeadAssignedSalesName(lead, teamMembers);
+      const latestNote = resolveLatestSalesNote(lead);
 
       return [
         lead.nama,
@@ -334,21 +342,12 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         inputterName,
         assignedSalesName,
         `Tahap ${lead.followUpStage}`,
-        (lead.catatan || "-").replace(/"/g, '""'),
+        latestNote,
         lead.createdAt ? toWibDateString(lead.createdAt) : "-"
       ];
     });
 
-    const csvContent = "data:text/csv;charset=utf-8," 
-      + [headers.join(","), ...rows.map(e => e.map(val => `"${val}"`).join(","))].join("\n");
-    
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `best_crm_database_leads_${getWibDateString()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvFile(headers, rows, `best_crm_database_leads_${getWibDateString()}.csv`);
     setShowExportDropdown(false);
   };
 
@@ -366,29 +365,30 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       "Penginput Database",
       "Sales Assigned",
       "Tahapan Follow Up",
-      "Catatan",
+      "Catatan Terbaru Sales",
       "Tanggal Masuk"
     ];
 
     const rows = filteredList.map(lead => {
-      const inputterName = lead.inputtedBySalesName || teamMembers.find(m => m.id === lead.inputtedBySalesId)?.name || "System";
-      const assignedSalesName = teamMembers.find(m => m.id === lead.assignedSalesId)?.name || "Unassigned";
+      const inputterName = resolveLeadInputterName(lead, teamMembers);
+      const assignedSalesName = resolveLeadAssignedSalesName(lead, teamMembers);
+      const latestNote = resolveLatestSalesNote(lead);
 
       return [
-        lead.nama,
-        `+${lead.nomorWa}`,
-        lead.pekerjaan || "-",
-        lead.domisili || "-",
-        lead.namaProyek,
-        lead.typeMinat,
-        lead.pembayaran,
-        lead.status,
-        lead.kategoriLeads,
-        inputterName,
-        assignedSalesName,
-        `Tahap ${lead.followUpStage}`,
-        lead.catatan || "-",
-        lead.createdAt ? toWibDateString(lead.createdAt) : "-"
+        sanitizeTsvCell(lead.nama),
+        sanitizeTsvCell(`+${lead.nomorWa}`),
+        sanitizeTsvCell(lead.pekerjaan || "-"),
+        sanitizeTsvCell(lead.domisili || "-"),
+        sanitizeTsvCell(lead.namaProyek),
+        sanitizeTsvCell(lead.typeMinat),
+        sanitizeTsvCell(lead.pembayaran),
+        sanitizeTsvCell(lead.status),
+        sanitizeTsvCell(lead.kategoriLeads),
+        sanitizeTsvCell(inputterName),
+        sanitizeTsvCell(assignedSalesName),
+        sanitizeTsvCell(`Tahap ${lead.followUpStage}`),
+        sanitizeTsvCell(latestNote),
+        sanitizeTsvCell(lead.createdAt ? toWibDateString(lead.createdAt) : "-")
       ];
     });
 
@@ -402,6 +402,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setShowExportDropdown(false);
   };
 
@@ -412,7 +413,23 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
 
   const handleBulkExportSelected = () => {
     const selectedList = leads.filter(l => selectedLeadIds.includes(l.id));
-    const exportHeaders = ["Nama Prospek", "Nomor WhatsApp", "Pekerjaan", "Domisili", "Proyek", "Tipe/Unit", "Skema Pembayaran", "Status", "Kategori", "Catatan", "Tanggal Masuk"];
+    const exportHeaders = [
+      "Nama Prospek",
+      "Nomor WhatsApp",
+      "Pekerjaan",
+      "Domisili",
+      "Proyek",
+      "Tipe/Unit",
+      "Skema Pembayaran",
+      "Status",
+      "Kategori",
+      "Penginput Database",
+      "Sales Assigned",
+      "Tahapan Follow Up",
+      "Catatan Terbaru Sales",
+      "Tanggal Masuk"
+    ];
+
     const rows = selectedList.map(lead => [
       lead.nama,
       `+${lead.nomorWa}`,
@@ -423,20 +440,18 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       lead.pembayaran,
       lead.status,
       lead.kategoriLeads,
-      (lead.catatan || "-").replace(/"/g, '""'),
+      resolveLeadInputterName(lead, teamMembers),
+      resolveLeadAssignedSalesName(lead, teamMembers),
+      `Tahap ${lead.followUpStage}`,
+      resolveLatestSalesNote(lead),
       lead.createdAt ? toWibDateString(lead.createdAt) : "-"
     ]);
-    
-    const csvContent = "data:text/csv;charset=utf-8,\ufeff" 
-      + [exportHeaders.join(","), ...rows.map(e => e.map(val => `"${val}"`).join(","))].join("\n");
-    
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `best_crm_bulk_selected_leads_export_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+
+    downloadCsvFile(
+      exportHeaders,
+      rows,
+      `best_crm_bulk_selected_leads_export_${getWibDateString()}_${Date.now()}.csv`
+    );
     setSelectedLeadIds([]);
   };
 

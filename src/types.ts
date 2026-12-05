@@ -81,6 +81,7 @@ export interface Lead {
   kategoriLeads: "Database Baru" | "Database Lama" | "Walk-In" | "Event";
   followUpStage: number; // 1-14
   catatan: string;
+  notesUpdatedAt?: string;
   assignedSalesId: string;
   createdAt: string;
   updatedAt: string;
