@@ -258,30 +258,38 @@ export const SettingsView: React.FC = () => {
       return;
     }
 
-    // Real-time listener for sales_rotator_config so lastSalesNotify & counts update instantly
-    const unsubRotator = onSnapshot(
-      doc(db, "settings", "sales_rotator_config"),
-      (snap) => {
-        if (!snap.exists()) return;
-        const data = snap.data() as any;
-        if (typeof data.autoRotateEnabled === "boolean") setAutoRotateSales(data.autoRotateEnabled);
-        if (typeof data.notifySalesViaWhatsApp === "boolean") setNotifySalesViaWa(data.notifySalesViaWhatsApp);
-        if (Array.isArray(data.excludedMemberIds)) setExcludedRotatorSalesIds(data.excludedMemberIds);
-        if (data.assignmentCounts && typeof data.assignmentCounts === "object") setRotatorCounts(data.assignmentCounts);
-        if (typeof data.lastAssignedSalesId === "string") setLastRotatedSalesId(data.lastAssignedSalesId);
-        if (typeof data.lastAssignedSalesName === "string") setLastRotatedSalesName(data.lastAssignedSalesName);
-        if (data.totalRotated !== undefined) setTotalRotatedCount(Number(data.totalRotated || 0));
-        if (data.lastSalesNotify && typeof data.lastSalesNotify === "object") {
-          setLastSalesNotify(data.lastSalesNotify);
+    let cancelled = false;
+    let unsubRotator: (() => void) | undefined;
+
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      // Real-time listener for sales_rotator_config so lastSalesNotify & counts update instantly
+      unsubRotator = onSnapshot(
+        doc(db, "settings", "sales_rotator_config"),
+        (snap) => {
+          if (!snap.exists()) return;
+          const data = snap.data() as any;
+          if (typeof data.autoRotateEnabled === "boolean") setAutoRotateSales(data.autoRotateEnabled);
+          if (typeof data.notifySalesViaWhatsApp === "boolean") setNotifySalesViaWa(data.notifySalesViaWhatsApp);
+          if (Array.isArray(data.excludedMemberIds)) setExcludedRotatorSalesIds(data.excludedMemberIds);
+          if (data.assignmentCounts && typeof data.assignmentCounts === "object") setRotatorCounts(data.assignmentCounts);
+          if (typeof data.lastAssignedSalesId === "string") setLastRotatedSalesId(data.lastAssignedSalesId);
+          if (typeof data.lastAssignedSalesName === "string") setLastRotatedSalesName(data.lastAssignedSalesName);
+          if (data.totalRotated !== undefined) setTotalRotatedCount(Number(data.totalRotated || 0));
+          if (data.lastSalesNotify && typeof data.lastSalesNotify === "object") {
+            setLastSalesNotify(data.lastSalesNotify);
+          }
+        },
+        (err) => {
+          console.warn("Firestore rotator snapshot warning:", err);
         }
-      },
-      (err) => {
-        console.warn("Firestore rotator snapshot warning:", err);
-      }
-    );
+      );
+    }, 0);
 
     return () => {
-      unsubRotator();
+      cancelled = true;
+      clearTimeout(timer);
+      if (unsubRotator) unsubRotator();
     };
   }, [isQuotaExceeded]);
 

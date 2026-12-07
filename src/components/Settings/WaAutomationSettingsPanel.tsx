@@ -269,44 +269,49 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
       };
     }
 
-    const unsub = onSnapshot(
-      doc(db, "settings", "wa_automation_config"),
-      (snap) => {
-        if (!snap.exists()) return;
-        const data = snap.data() as Partial<AutomationConfigState>;
-        setConfig((prev) => {
-          // If Admin is currently editing fields, preserve their unsaved draft and only merge live status/log updates
-          if (isDirtyRef.current) {
+    let unsub: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      if (!mounted) return;
+      unsub = onSnapshot(
+        doc(db, "settings", "wa_automation_config"),
+        (snap) => {
+          if (!snap.exists()) return;
+          const data = snap.data() as Partial<AutomationConfigState>;
+          setConfig((prev) => {
+            // If Admin is currently editing fields, preserve their unsaved draft and only merge live status/log updates
+            if (isDirtyRef.current) {
+              return {
+                ...prev,
+                cronSecret: data.cronSecret || prev.cronSecret,
+                lastCronPingAt: data.lastCronPingAt ?? prev.lastCronPingAt,
+                autoReplyLastResult: data.autoReplyLastResult ?? prev.autoReplyLastResult,
+                fuLastRunAt: data.fuLastRunAt ?? prev.fuLastRunAt,
+                fuLastResult: data.fuLastResult ?? prev.fuLastResult,
+                lastDailyRecapDate: data.lastDailyRecapDate ?? prev.lastDailyRecapDate,
+                dailyRecapLastResult: data.dailyRecapLastResult ?? prev.dailyRecapLastResult,
+                lastMetaAdsReportDate: data.lastMetaAdsReportDate ?? prev.lastMetaAdsReportDate,
+                metaAdsReportLastResult: data.metaAdsReportLastResult ?? prev.metaAdsReportLastResult,
+              };
+            }
             return {
               ...prev,
-              cronSecret: data.cronSecret || prev.cronSecret,
-              lastCronPingAt: data.lastCronPingAt ?? prev.lastCronPingAt,
-              autoReplyLastResult: data.autoReplyLastResult ?? prev.autoReplyLastResult,
-              fuLastRunAt: data.fuLastRunAt ?? prev.fuLastRunAt,
-              fuLastResult: data.fuLastResult ?? prev.fuLastResult,
-              lastDailyRecapDate: data.lastDailyRecapDate ?? prev.lastDailyRecapDate,
-              dailyRecapLastResult: data.dailyRecapLastResult ?? prev.dailyRecapLastResult,
-              lastMetaAdsReportDate: data.lastMetaAdsReportDate ?? prev.lastMetaAdsReportDate,
-              metaAdsReportLastResult: data.metaAdsReportLastResult ?? prev.metaAdsReportLastResult,
+              ...data,
+              fuSchedules: { ...DEFAULT_STATE.fuSchedules, ...(data.fuSchedules || {}) },
+              fuStageScripts: { ...DEFAULT_FU_STAGE_SCRIPTS, ...(data.fuStageScripts || {}) },
             };
-          }
-          return {
-            ...prev,
-            ...data,
-            fuSchedules: { ...DEFAULT_STATE.fuSchedules, ...(data.fuSchedules || {}) },
-            fuStageScripts: { ...DEFAULT_FU_STAGE_SCRIPTS, ...(data.fuStageScripts || {}) },
-          };
-        });
-        setLoading(false);
-      },
-      (err) => {
-        console.warn("Firestore wa_automation_config listener notice:", err);
-      }
-    );
+          });
+          setLoading(false);
+        },
+        (err) => {
+          console.warn("Firestore wa_automation_config listener notice:", err);
+        }
+      );
+    }, 0);
 
     return () => {
       mounted = false;
-      unsub();
+      clearTimeout(timer);
+      if (unsub) unsub();
     };
   }, [isQuotaExceeded]);
 

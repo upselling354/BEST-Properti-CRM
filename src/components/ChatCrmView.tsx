@@ -297,21 +297,32 @@ export const ChatCrmView: React.FC = () => {
   useEffect(() => {
     fetchDeviceStatus();
     if (isQuotaExceeded) return;
-    const devDocRef = doc(db, "chat_devices", "device-1");
-    const unsubscribe = onSnapshot(devDocRef, (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        setDeviceStatus(data.status || "CONNECTED");
-        if (data.phone) setDevicePhone(data.phone);
-        if (data.name) setDeviceName(data.name);
-      } else {
-        fetchDeviceStatus();
-      }
-    }, () => {
-      fetchDeviceStatus();
-    });
 
-    return () => unsubscribe();
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      const devDocRef = doc(db, "chat_devices", "device-1");
+      unsubscribe = onSnapshot(devDocRef, (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          setDeviceStatus(data.status || "CONNECTED");
+          if (data.phone) setDevicePhone(data.phone);
+          if (data.name) setDeviceName(data.name);
+        } else {
+          fetchDeviceStatus();
+        }
+      }, () => {
+        fetchDeviceStatus();
+      });
+    }, 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (unsubscribe) unsubscribe();
+    };
   }, [isQuotaExceeded]);
 
   const fetchDeviceStatus = async () => {
@@ -350,43 +361,54 @@ export const ChatCrmView: React.FC = () => {
   // 1. Realtime listener for Chat Conversations
   useEffect(() => {
     if (isQuotaExceeded) return;
-    const convRef = collection(db, "chat_conversations");
-    const q = query(convRef, orderBy("updatedAt", "desc"), limit(150));
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const convList: ChatConversation[] = [];
-      snapshot.forEach((docSnap) => {
-        const raw = docSnap.data() as any;
-        const normalizedUpdatedAt = normalizeChatIso(raw.updatedAt) || normalizeChatIso(raw.lastMessageAt) || normalizeChatIso(raw.createdAt);
-        const normalizedLastAt = normalizeChatIso(raw.lastMessageAt) || normalizedUpdatedAt;
-        const normalizedCreatedAt = normalizeChatIso(raw.createdAt) || normalizedUpdatedAt;
-        convList.push({
-          id: docSnap.id,
-          ...raw,
-          createdAt: normalizedCreatedAt,
-          updatedAt: normalizedUpdatedAt,
-          lastMessageAt: normalizedLastAt,
-        } as ChatConversation);
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      const convRef = collection(db, "chat_conversations");
+      const q = query(convRef, orderBy("updatedAt", "desc"), limit(150));
+
+      unsubscribe = onSnapshot(q, (snapshot) => {
+        const convList: ChatConversation[] = [];
+        snapshot.forEach((docSnap) => {
+          const raw = docSnap.data() as any;
+          const normalizedUpdatedAt = normalizeChatIso(raw.updatedAt) || normalizeChatIso(raw.lastMessageAt) || normalizeChatIso(raw.createdAt);
+          const normalizedLastAt = normalizeChatIso(raw.lastMessageAt) || normalizedUpdatedAt;
+          const normalizedCreatedAt = normalizeChatIso(raw.createdAt) || normalizedUpdatedAt;
+          convList.push({
+            id: docSnap.id,
+            ...raw,
+            createdAt: normalizedCreatedAt,
+            updatedAt: normalizedUpdatedAt,
+            lastMessageAt: normalizedLastAt,
+          } as ChatConversation);
+        });
+
+        convList.sort(
+          (a, b) =>
+            new Date(b.updatedAt || b.lastMessageAt || 0).getTime() -
+            new Date(a.updatedAt || a.lastMessageAt || 0).getTime()
+        );
+
+        setConversations(convList);
+
+        // Auto seed default initial conversations if collection is empty once
+        if (convList.length === 0 && localStorage.getItem("best_crm_chat_seeded") !== "true") {
+          localStorage.setItem("best_crm_chat_seeded", "true");
+          seedInitialConversations();
+        }
+      }, (err) => {
+        console.warn("Firestore conversations snapshot warning:", err);
       });
+    }, 0);
 
-      convList.sort(
-        (a, b) =>
-          new Date(b.updatedAt || b.lastMessageAt || 0).getTime() -
-          new Date(a.updatedAt || a.lastMessageAt || 0).getTime()
-      );
-
-      setConversations(convList);
-
-      // Auto seed default initial conversations if collection is empty once
-      if (convList.length === 0 && localStorage.getItem("best_crm_chat_seeded") !== "true") {
-        localStorage.setItem("best_crm_chat_seeded", "true");
-        seedInitialConversations();
-      }
-    }, (err) => {
-      console.warn("Firestore conversations snapshot warning:", err);
-    });
-
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (unsubscribe) unsubscribe();
+    };
   }, [isQuotaExceeded]);
 
   // Seed default sample conversations into Firestore if empty
@@ -466,31 +488,41 @@ export const ChatCrmView: React.FC = () => {
     }
     if (isQuotaExceeded) return;
 
-    const msgRef = collection(db, "chat_messages");
-    const q = query(msgRef, where("conversationId", "==", selectedConversation.id), orderBy("createdAt", "asc"), limit(100));
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
 
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const msgList: ChatMessage[] = [];
-      snapshot.forEach((docSnap) => {
-        const raw = docSnap.data() as any;
-        msgList.push({
-          id: docSnap.id,
-          ...raw,
-          createdAt: normalizeChatIso(raw.createdAt) || new Date().toISOString(),
-        } as ChatMessage);
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      const msgRef = collection(db, "chat_messages");
+      const q = query(msgRef, where("conversationId", "==", selectedConversation.id), orderBy("createdAt", "asc"), limit(100));
+
+      unsubscribe = onSnapshot(q, (snapshot) => {
+        const msgList: ChatMessage[] = [];
+        snapshot.forEach((docSnap) => {
+          const raw = docSnap.data() as any;
+          msgList.push({
+            id: docSnap.id,
+            ...raw,
+            createdAt: normalizeChatIso(raw.createdAt) || new Date().toISOString(),
+          } as ChatMessage);
+        });
+        msgList.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
+        setMessages(msgList);
+      }, (err) => {
+        console.warn("Firestore messages snapshot warning:", err);
       });
-      msgList.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
-      setMessages(msgList);
-    }, (err) => {
-      console.warn("Firestore messages snapshot warning:", err);
-    });
 
-    // Reset unread count when CS selects conversation
-    if (selectedConversation.unreadCount > 0) {
-      setDoc(doc(db, "chat_conversations", selectedConversation.id), { unreadCount: 0 }, { merge: true }).catch(console.warn);
-    }
+      // Reset unread count when CS selects conversation
+      if (selectedConversation.unreadCount > 0) {
+        setDoc(doc(db, "chat_conversations", selectedConversation.id), { unreadCount: 0 }, { merge: true }).catch(console.warn);
+      }
+    }, 0);
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (unsubscribe) unsubscribe();
+    };
   }, [selectedConversation?.id, isQuotaExceeded]);
 
   // Handle selecting a conversation

@@ -2,12 +2,9 @@ import { initializeApp } from "firebase/app";
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   doc,
   getDocFromServer,
-  disableNetwork,
-  enableNetwork,
   setLogLevel,
 } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
@@ -26,8 +23,9 @@ try {
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
 
-// Use custom firestoreDatabaseId with IndexedDB multi-tab offline persistence
-// and experimentalAutoDetectLongPolling so WebChannel works fast and only falls back when required.
+// Use custom firestoreDatabaseId with memoryLocalCache() + experimentalAutoDetectLongPolling.
+// memoryLocalCache() avoids multi-tab IndexedDB TargetState/WatchChangeAggregator assertions (ca9/b815)
+// while CRMContext localStorage + syncManager keep full offline data & mutation durability.
 const databaseId = firebaseConfig.firestoreDatabaseId || "ai-studio-096089bc-93ee-444d-bfa3-989a1ebee647";
 
 function createFirestoreInstance() {
@@ -36,9 +34,7 @@ function createFirestoreInstance() {
       return initializeFirestore(
         app,
         {
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
-          }),
+          localCache: memoryLocalCache(),
           experimentalAutoDetectLongPolling: true,
         },
         databaseId
@@ -86,18 +82,14 @@ export function isFirestoreQuotaCooldownActive(): boolean {
   return false;
 }
 
+// Application-level quota cooldown gates listeners/reads without calling disableNetwork/enableNetwork
+// mid-stream, which prevents WatchChangeAggregator TargetState (ca9/b815) assertions.
 export async function pauseFirestoreNetwork(): Promise<void> {
-  if (typeof window === "undefined") return;
-  try {
-    await disableNetwork(db);
-  } catch {}
+  return Promise.resolve();
 }
 
 export async function resumeFirestoreNetwork(): Promise<void> {
-  if (typeof window === "undefined") return;
-  try {
-    await enableNetwork(db);
-  } catch {}
+  return Promise.resolve();
 }
 
 export function markFirestoreQuotaExceeded(): void {
@@ -106,7 +98,6 @@ export function markFirestoreQuotaExceeded(): void {
     sessionStorage.setItem(QUOTA_SESSION_KEY, "true");
     localStorage.setItem(QUOTA_COOLDOWN_KEY, String(Date.now() + QUOTA_COOLDOWN_MS));
   } catch {}
-  void pauseFirestoreNetwork();
 }
 
 export function clearFirestoreQuotaExceeded(): void {
@@ -131,7 +122,6 @@ export function waitForFirestoreConnectionCheck(): Promise<{ online: boolean; qu
 
   connectionCheckPromise = (async () => {
     if (isFirestoreQuotaCooldownActive()) {
-      await pauseFirestoreNetwork();
       return { online: false, quotaExceeded: true };
     }
 
