@@ -23,6 +23,20 @@ import { isSpamLead } from "../utils/leadQuality";
 
 export type FuStageKey = "1" | "2" | "3" | "4" | "5";
 
+export type FuLeadDateScope =
+  | "all"
+  | "this_month"
+  | "month"
+  | "custom_range"
+  | "rolling_days";
+
+export interface FuLeadDateWindow {
+  scope: FuLeadDateScope;
+  startMs: number | null;
+  endMs: number | null;
+  label: string;
+}
+
 export interface FuStageSchedule {
   enabled: boolean;
   delayValue: number;
@@ -106,6 +120,12 @@ export interface WaAutomationConfig {
   slaFu1Hours: number;
   slaHotLeadHours: number;
   slaAdminPhone: string;
+  fuLeadDateScope: FuLeadDateScope;
+  fuLeadMonth: string; // YYYY-MM
+  fuLeadStartDate: string; // YYYY-MM-DD
+  fuLeadEndDate: string; // YYYY-MM-DD
+  fuLeadRollingDays: number;
+  fuSurveyIgnoreDateFilter: boolean;
   fuLastRunAt?: string;
   fuLastResult?: FuRunResult | null;
 
@@ -234,6 +254,12 @@ export function createDefaultAutomationConfig(cronSecret?: string): WaAutomation
     slaFu1Hours: 4,
     slaHotLeadHours: 24,
     slaAdminPhone: "",
+    fuLeadDateScope: "all",
+    fuLeadMonth: "",
+    fuLeadStartDate: "",
+    fuLeadEndDate: "",
+    fuLeadRollingDays: 30,
+    fuSurveyIgnoreDateFilter: true,
     fuLastRunAt: "",
     fuLastResult: null,
 
@@ -390,6 +416,147 @@ function sanitizeStageScripts(input: any): Record<FuStageKey, string> {
   return result;
 }
 
+const VALID_FU_DATE_SCOPES = new Set<FuLeadDateScope>([
+  "all",
+  "this_month",
+  "month",
+  "custom_range",
+  "rolling_days",
+]);
+
+function sanitizeFuLeadDateScope(raw: any): FuLeadDateScope {
+  return typeof raw === "string" && VALID_FU_DATE_SCOPES.has(raw as FuLeadDateScope)
+    ? (raw as FuLeadDateScope)
+    : "all";
+}
+
+function sanitizeYearMonth(raw: any): string {
+  if (typeof raw !== "string") return "";
+  const match = raw.trim().match(/^(\d{4})-(0[1-9]|1[0-2])$/);
+  return match ? `${match[1]}-${match[2]}` : "";
+}
+
+function sanitizeIsoDate(raw: any): string {
+  if (typeof raw !== "string") return "";
+  const match = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return "";
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return "";
+  }
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+function sanitizeRollingDays(raw: any, fallback = 30): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(365, Math.round(n));
+}
+
+function wibStartOfDayMs(isoDay: string): number {
+  const [y, m, d] = isoDay.split("-").map(Number);
+  return Date.UTC(y, m - 1, d, 0, 0, 0, 0) - WIB_OFFSET_MS;
+}
+
+function wibEndOfDayMs(isoDay: string): number {
+  const [y, m, d] = isoDay.split("-").map(Number);
+  return Date.UTC(y, m - 1, d, 23, 59, 59, 999) - WIB_OFFSET_MS;
+}
+
+function formatWibDayLabel(isoDay: string): string {
+  const [y, m, d] = isoDay.split("-").map(Number);
+  return `${d} ${INDONESIAN_MONTHS[m - 1] || m} ${y}`;
+}
+
+export function resolveFuLeadDateWindow(
+  config: Pick<
+    WaAutomationConfig,
+    "fuLeadDateScope" | "fuLeadMonth" | "fuLeadStartDate" | "fuLeadEndDate" | "fuLeadRollingDays"
+  >,
+  now: Date = new Date()
+): FuLeadDateWindow {
+  const scope = sanitizeFuLeadDateScope(config.fuLeadDateScope);
+  const wibToday = getWibParts(now).dateStr;
+  const pad = (n: number) => String(n).padStart(2, "0");
+
+  if (scope === "this_month") {
+    const [y, m] = wibToday.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const startDay = `${y}-${pad(m)}-01`;
+    const endDay = `${y}-${pad(m)}-${pad(lastDay)}`;
+    return {
+      scope,
+      startMs: wibStartOfDayMs(startDay),
+      endMs: wibEndOfDayMs(endDay),
+      label: `Bulan Ini (${INDONESIAN_MONTHS[m - 1]} ${y})`,
+    };
+  }
+
+  if (scope === "month") {
+    const ym = sanitizeYearMonth(config.fuLeadMonth) || wibToday.slice(0, 7);
+    const [y, m] = ym.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const startDay = `${y}-${pad(m)}-01`;
+    const endDay = `${y}-${pad(m)}-${pad(lastDay)}`;
+    return {
+      scope,
+      startMs: wibStartOfDayMs(startDay),
+      endMs: wibEndOfDayMs(endDay),
+      label: `Bulan ${INDONESIAN_MONTHS[m - 1]} ${y}`,
+    };
+  }
+
+  if (scope === "custom_range") {
+    let startDay = sanitizeIsoDate(config.fuLeadStartDate);
+    let endDay = sanitizeIsoDate(config.fuLeadEndDate);
+    if (startDay && endDay && startDay > endDay) {
+      const tmp = startDay;
+      startDay = endDay;
+      endDay = tmp;
+    }
+    if (!startDay && !endDay) {
+      return {
+        scope: "all",
+        startMs: null,
+        endMs: null,
+        label: "Semua Periode",
+      };
+    }
+    const startMs = startDay ? wibStartOfDayMs(startDay) : null;
+    const endMs = endDay ? wibEndOfDayMs(endDay) : null;
+    const label =
+      startDay && endDay
+        ? `${formatWibDayLabel(startDay)} s/d ${formatWibDayLabel(endDay)}`
+        : startDay
+          ? `Mulai ${formatWibDayLabel(startDay)}`
+          : `Sampai ${formatWibDayLabel(endDay)}`;
+    return { scope, startMs, endMs, label };
+  }
+
+  if (scope === "rolling_days") {
+    const days = sanitizeRollingDays(config.fuLeadRollingDays, 30);
+    const [y, m, d] = wibToday.split("-").map(Number);
+    const startUtcDate = new Date(Date.UTC(y, m - 1, d - (days - 1)));
+    const startDay = `${startUtcDate.getUTCFullYear()}-${pad(startUtcDate.getUTCMonth() + 1)}-${pad(startUtcDate.getUTCDate())}`;
+    return {
+      scope,
+      startMs: wibStartOfDayMs(startDay),
+      endMs: null,
+      label: `${days} Hari Terakhir`,
+    };
+  }
+
+  return {
+    scope: "all",
+    startMs: null,
+    endMs: null,
+    label: "Semua Periode",
+  };
+}
+
 export class WaAutomationService {
   private static readonly CONFIG_DOC_ID = "wa_automation_config";
   private static readonly CONFIG_CACHE_TTL_MS = 30_000;
@@ -466,6 +633,15 @@ export class WaAutomationService {
             ? Math.min(336, Math.round(Number(data.slaHotLeadHours)))
             : defaults.slaHotLeadHours,
         slaAdminPhone: typeof data.slaAdminPhone === "string" ? data.slaAdminPhone : "",
+        fuLeadDateScope: sanitizeFuLeadDateScope(data.fuLeadDateScope),
+        fuLeadMonth: sanitizeYearMonth(data.fuLeadMonth),
+        fuLeadStartDate: sanitizeIsoDate(data.fuLeadStartDate),
+        fuLeadEndDate: sanitizeIsoDate(data.fuLeadEndDate),
+        fuLeadRollingDays: sanitizeRollingDays(data.fuLeadRollingDays, defaults.fuLeadRollingDays),
+        fuSurveyIgnoreDateFilter:
+          typeof data.fuSurveyIgnoreDateFilter === "boolean"
+            ? data.fuSurveyIgnoreDateFilter
+            : defaults.fuSurveyIgnoreDateFilter,
         fuActiveHoursStart: data.fuActiveHoursStart || defaults.fuActiveHoursStart,
         fuActiveHoursEnd: data.fuActiveHoursEnd || defaults.fuActiveHoursEnd,
         dailyRecapTime: data.dailyRecapTime || defaults.dailyRecapTime,
@@ -572,6 +748,30 @@ export class WaAutomationService {
           : current.slaHotLeadHours,
       slaAdminPhone:
         updates.slaAdminPhone !== undefined ? String(updates.slaAdminPhone).trim() : current.slaAdminPhone,
+      fuLeadDateScope:
+        updates.fuLeadDateScope !== undefined
+          ? sanitizeFuLeadDateScope(updates.fuLeadDateScope)
+          : current.fuLeadDateScope,
+      fuLeadMonth:
+        updates.fuLeadMonth !== undefined
+          ? sanitizeYearMonth(updates.fuLeadMonth)
+          : current.fuLeadMonth,
+      fuLeadStartDate:
+        updates.fuLeadStartDate !== undefined
+          ? sanitizeIsoDate(updates.fuLeadStartDate)
+          : current.fuLeadStartDate,
+      fuLeadEndDate:
+        updates.fuLeadEndDate !== undefined
+          ? sanitizeIsoDate(updates.fuLeadEndDate)
+          : current.fuLeadEndDate,
+      fuLeadRollingDays:
+        updates.fuLeadRollingDays !== undefined
+          ? sanitizeRollingDays(updates.fuLeadRollingDays, current.fuLeadRollingDays)
+          : current.fuLeadRollingDays,
+      fuSurveyIgnoreDateFilter:
+        updates.fuSurveyIgnoreDateFilter !== undefined
+          ? Boolean(updates.fuSurveyIgnoreDateFilter)
+          : current.fuSurveyIgnoreDateFilter,
       dailyRecapEnabled:
         updates.dailyRecapEnabled !== undefined ? Boolean(updates.dailyRecapEnabled) : current.dailyRecapEnabled,
       dailyRecapTime:
@@ -865,9 +1065,11 @@ export class WaAutomationService {
 
   /**
    * Fetch recent real leads cleanly (capped at 300 docs to protect Firestore quota)
+   * Optionally scoped by createdAt WIB date window (single-field query, no composite index needed).
    */
   private static async fetchRecentRealLeads(
-    db: Firestore
+    db: Firestore,
+    dateWindow?: FuLeadDateWindow
   ): Promise<
     Array<
       Lead & {
@@ -877,7 +1079,19 @@ export class WaAutomationService {
       }
     >
   > {
-    const snap = await getDocs(query(collection(db, "leads"), orderBy("createdAt", "desc"), limit(300)));
+    const constraints: any[] = [];
+    // Add 12h UTC safety buffer on Firestore query bounds so manual/imported Z vs WIB timestamps
+    // near midnight boundary are never clipped before the exact in-memory WIB check runs.
+    if (dateWindow && dateWindow.startMs !== null) {
+      constraints.push(where("createdAt", ">=", new Date(dateWindow.startMs - 43_200_000).toISOString()));
+    }
+    if (dateWindow && dateWindow.endMs !== null) {
+      constraints.push(where("createdAt", "<=", new Date(dateWindow.endMs + 43_200_000).toISOString()));
+    }
+    constraints.push(orderBy("createdAt", "desc"));
+    constraints.push(limit(300));
+
+    const snap = await getDocs(query(collection(db, "leads"), ...constraints));
     const result: Array<
       Lead & {
         fuRemindersSent?: Record<string, string>;
@@ -893,9 +1107,68 @@ export class WaAutomationService {
       };
       if (!data || !data.id) continue;
       if (data.isSimulation === true || data.id === "lead-7") continue;
+
+      if (dateWindow && (dateWindow.startMs !== null || dateWindow.endMs !== null)) {
+        const createdMs = parseTimestampMs(data.createdAt);
+        if (!createdMs) continue;
+        if (dateWindow.startMs !== null && createdMs < dateWindow.startMs) continue;
+        if (dateWindow.endMs !== null && createdMs > dateWindow.endMs) continue;
+      }
+
       result.push(data);
     }
     return result;
+  }
+
+  /**
+   * Fetch leads with survey appointments scheduled today or tomorrow (single-field surveyDate query)
+   * so survey reminders remain active even when FU 1-5 is scoped to a historical month/date range.
+   */
+  private static async fetchUpcomingSurveyLeads(
+    db: Firestore,
+    todayWib: string,
+    tomorrowWib: string
+  ): Promise<
+    Array<
+      Lead & {
+        fuRemindersSent?: Record<string, string>;
+        surveyRemindersSent?: Record<string, string>;
+        slaEscalatedStages?: Record<string, string>;
+      }
+    >
+  > {
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, "leads"),
+          where("surveyDate", ">=", todayWib),
+          where("surveyDate", "<=", `${tomorrowWib}\uf8ff`),
+          limit(100)
+        )
+      );
+      const result: Array<
+        Lead & {
+          fuRemindersSent?: Record<string, string>;
+          surveyRemindersSent?: Record<string, string>;
+          slaEscalatedStages?: Record<string, string>;
+        }
+      > = [];
+      for (const d of snap.docs) {
+        const data = { id: d.id, ...d.data() } as Lead & {
+          fuRemindersSent?: Record<string, string>;
+          surveyRemindersSent?: Record<string, string>;
+          slaEscalatedStages?: Record<string, string>;
+        };
+        if (!data || !data.id || data.isSimulation === true || data.id === "lead-7") continue;
+        const surveyDay = extractIsoDay(data.surveyDate);
+        if (surveyDay === todayWib || surveyDay === tomorrowWib) {
+          result.push(data);
+        }
+      }
+      return result;
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -979,9 +1252,19 @@ export class WaAutomationService {
       }
     }
 
-    const [recentLeads, teamMembers] = await Promise.all([
-      this.fetchRecentRealLeads(db),
+    const dateWindow = resolveFuLeadDateWindow(config, now);
+    const hasActiveDateFilter = dateWindow.scope !== "all" && (dateWindow.startMs !== null || dateWindow.endMs !== null);
+    const todayWib = wib.dateStr;
+    const tomorrowWib = getWibParts(new Date(now.getTime() + 86_400_000)).dateStr;
+    const shouldFetchSeparateSurveys =
+      hasActiveDateFilter && config.surveyReminderEnabled && config.fuSurveyIgnoreDateFilter;
+
+    const [recentLeads, teamMembers, upcomingSurveyLeads] = await Promise.all([
+      this.fetchRecentRealLeads(db, hasActiveDateFilter ? dateWindow : undefined),
       LeadService.getActiveTeamMembers(db),
+      shouldFetchSeparateSurveys
+        ? this.fetchUpcomingSurveyLeads(db, todayWib, tomorrowWib)
+        : Promise.resolve([]),
     ]);
 
     const memberById = new Map<string, TeamMember>();
@@ -1039,10 +1322,41 @@ export class WaAutomationService {
     >();
     const slaEscalations: SlaEscalationItem[] = [];
 
-    const todayWib = wib.dateStr;
-    const tomorrowWib = getWibParts(new Date(now.getTime() + 86_400_000)).dateStr;
     const slaFu1Ms = Math.max(1, config.slaFu1Hours || 4) * 3_600_000;
     const slaHotMs = Math.max(1, config.slaHotLeadHours || 24) * 3_600_000;
+    const queuedSurveyKeys = new Set<string>();
+
+    const enqueueSurveyIfDue = (lead: RichLead, member: TeamMember | null, isValidMemberForRun: boolean) => {
+      if (!config.surveyReminderEnabled || !lead.surveyDate || !isValidMemberForRun || !member) return;
+      const surveyDay = extractIsoDay(lead.surveyDate);
+      if (surveyDay !== todayWib && surveyDay !== tomorrowWib) return;
+      const isToday = surveyDay === todayWib;
+      const timingKey = `${surveyDay}_${isToday ? "H0" : "H1"}`;
+      const dedupeKey = `${lead.id}::${timingKey}`;
+      if (queuedSurveyKeys.has(dedupeKey)) return;
+      const alreadySentSurvey = Boolean(
+        !options.isManualTest && lead.surveyRemindersSent && lead.surveyRemindersSent[timingKey]
+      );
+      if (alreadySentSurvey) return;
+      queuedSurveyKeys.add(dedupeKey);
+      const existing = dueBySalesId.get(member.id) || { member, items: [], surveys: [] };
+      existing.surveys.push({
+        lead,
+        surveyDay,
+        timingKey,
+        timingLabel: isToday ? "HARI INI" : "BESOK (H-1)",
+      });
+      dueBySalesId.set(member.id, existing);
+    };
+
+    for (const extraSurveyLead of upcomingSurveyLeads) {
+      if (TERMINAL_LEAD_STATUSES.has(extraSurveyLead.status) || isSpamLead(extraSurveyLead)) continue;
+      const member = resolveMember(extraSurveyLead);
+      const isValidMemberForRun = Boolean(
+        member && member.phone && (!options.targetSalesId || member.id === options.targetSalesId)
+      );
+      enqueueSurveyIfDue(extraSurveyLead, member, isValidMemberForRun);
+    }
 
     for (const lead of recentLeads) {
       if (TERMINAL_LEAD_STATUSES.has(lead.status) || isSpamLead(lead)) continue;
@@ -1053,26 +1367,7 @@ export class WaAutomationService {
       );
 
       // (C) Check Survey Schedule Reminder (H-0 today & H-1 tomorrow)
-      if (config.surveyReminderEnabled && lead.surveyDate && isValidMemberForRun && member) {
-        const surveyDay = extractIsoDay(lead.surveyDate);
-        if (surveyDay === todayWib || surveyDay === tomorrowWib) {
-          const isToday = surveyDay === todayWib;
-          const timingKey = `${surveyDay}_${isToday ? "H0" : "H1"}`;
-          const alreadySentSurvey = Boolean(
-            !options.isManualTest && lead.surveyRemindersSent && lead.surveyRemindersSent[timingKey]
-          );
-          if (!alreadySentSurvey) {
-            const existing = dueBySalesId.get(member.id) || { member, items: [], surveys: [] };
-            existing.surveys.push({
-              lead,
-              surveyDay,
-              timingKey,
-              timingLabel: isToday ? "HARI INI" : "BESOK (H-1)",
-            });
-            dueBySalesId.set(member.id, existing);
-          }
-        }
-      }
+      enqueueSurveyIfDue(lead, member, isValidMemberForRun);
 
       // (A & B) Check FU 1-5 Due Items
       const stageNum = Math.round(Number(lead.followUpStage || 1));
@@ -1191,15 +1486,18 @@ export class WaAutomationService {
             ];
 
       const targetPhone = normalizePhone(fallbackMember.phone);
+      const periodLine = hasActiveDateFilter ? `Filter Leads: ${dateWindow.label}\n` : "";
       const testMsg =
         `⏰ *[TES] REMINDER FOLLOW-UP & SURVEI (BEST CRM)*\n` +
-        `Tanggal: ${wib.displayDate} • ${wib.timeStr} WIB\n\n` +
-        `Halo *${fallbackMember.name}*, saat ini belum ada prospek yang melewati batas waktu FU 1-5.\n` +
+        `Tanggal: ${wib.displayDate} • ${wib.timeStr} WIB\n` +
+        `${periodLine}\n` +
+        `Halo *${fallbackMember.name}*, saat ini belum ada prospek${hasActiveDateFilter ? ` di periode *${dateWindow.label}*` : ""} yang melewati batas waktu FU 1-5.\n` +
         `Berikut contoh tampilan pesan pengingat otomatis (dengan script siap kirim 1-klik):\n\n` +
         `${sampleLines.join("\n\n")}\n\n` +
         `✅ Koneksi Reminder FU otomatis via Fonnte berjalan lancar!`;
 
       const sendRes = await sendFn({ phone: targetPhone, text: testMsg });
+      const periodTag = hasActiveDateFilter ? ` [${dateWindow.label}]` : "";
       const testResult: FuRunResult = {
         success: sendRes.success,
         sentCount: sendRes.success ? 1 : 0,
@@ -1208,8 +1506,8 @@ export class WaAutomationService {
         slaEscalated: 0,
         timestamp: nowIso,
         summary: sendRes.success
-          ? `Tes Reminder FU berhasil terkirim ke ${fallbackMember.name} (+${targetPhone}).`
-          : `Tes Reminder FU ke ${fallbackMember.name} gagal: ${sendRes.error || "Error Fonnte"}`,
+          ? `Tes Reminder FU${periodTag} berhasil terkirim ke ${fallbackMember.name} (+${targetPhone}).`
+          : `Tes Reminder FU${periodTag} ke ${fallbackMember.name} gagal: ${sendRes.error || "Error Fonnte"}`,
         errors: sendRes.success ? [] : [sendRes.error || "Error Fonnte"],
       };
       await setDoc(
@@ -1221,6 +1519,7 @@ export class WaAutomationService {
     }
 
     if (dueBySalesId.size === 0 && slaEscalations.length === 0) {
+      const periodNote = hasActiveDateFilter ? ` (Filter: ${dateWindow.label})` : "";
       const idleRes: FuRunResult = {
         success: true,
         sentCount: 0,
@@ -1228,7 +1527,7 @@ export class WaAutomationService {
         surveyReminded: 0,
         slaEscalated: 0,
         timestamp: nowIso,
-        summary: `Pengecekan ${wib.timeStr} WIB: belum ada prospek baru yang jatuh tempo FU 1-5 atau jadwal survei.`,
+        summary: `Pengecekan ${wib.timeStr} WIB${periodNote}: belum ada prospek baru yang jatuh tempo FU 1-5 atau jadwal survei.`,
       };
       await setDoc(doc(db, "settings", this.CONFIG_DOC_ID), { fuLastRunAt: nowIso }, { merge: true });
       return idleRes;
@@ -1314,12 +1613,14 @@ export class WaAutomationService {
       }
 
       const headerPrefix = options.isManualTest ? "[TES] " : "";
+      const periodLine = hasActiveDateFilter ? `Filter Leads: ${dateWindow.label}\n` : "";
       const scriptHint = config.fuIncludePrefilledScript
         ? "\n💡 _Klik link wa.me untuk langsung buka chat dengan teks FU siap kirim._"
         : "";
       const digestText =
         `⏰ *${headerPrefix}REMINDER FOLLOW-UP & SURVEI (BEST CRM)*\n` +
-        `Tanggal: ${wib.displayDate} • ${wib.timeStr} WIB\n\n` +
+        `Tanggal: ${wib.displayDate} • ${wib.timeStr} WIB\n` +
+        `${periodLine}\n` +
         `Halo *${member.name}*, berikut prioritas prospek yang perlu segera ditindaklanjuti:\n\n` +
         `${sections.join("\n\n━━━━━━━━━━━━━━\n\n")}\n\n` +
         `Mohon segera lakukan follow-up & perbarui tahapan FU di BEST CRM. Semangat closing! 💪${scriptHint}`;
@@ -1451,6 +1752,7 @@ export class WaAutomationService {
     if (leadsReminded > 0) summaryParts.push(`${leadsReminded} prospek jatuh tempo FU 1-5`);
     if (surveyReminded > 0) summaryParts.push(`${surveyReminded} jadwal survei`);
     if (slaEscalated > 0) summaryParts.push(`${slaEscalated} eskalasi SLA ke Admin`);
+    const periodTag = hasActiveDateFilter ? ` [${dateWindow.label}]` : "";
 
     const finalRes: FuRunResult = {
       success: errors.length === 0,
@@ -1461,8 +1763,8 @@ export class WaAutomationService {
       timestamp: nowIso,
       summary:
         sentCount > 0
-          ? `${options.isManualTest ? "[Tes] " : ""}Terkirim ${sentCount} pesan WA (${summaryParts.join(" + ") || "selesai"}).`
-          : `Gagal mengirim reminder FU: ${errors.join("; ")}`,
+          ? `${options.isManualTest ? "[Tes] " : ""}Terkirim ${sentCount} pesan WA${periodTag} (${summaryParts.join(" + ") || "selesai"}).`
+          : `Gagal mengirim reminder FU${periodTag}: ${errors.join("; ")}`,
       errors,
     };
 

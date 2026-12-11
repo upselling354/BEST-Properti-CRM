@@ -17,6 +17,7 @@ import {
   MessageSquareText,
   Eye,
   EyeOff,
+  Calendar,
 } from "lucide-react";
 import { doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "../../firebase";
@@ -25,6 +26,7 @@ import { crmApiFetch } from "../../lib/authFetch";
 import { useCRM } from "../../context/CRMContext";
 
 type FuStageKey = "1" | "2" | "3" | "4" | "5";
+type FuLeadDateScope = "all" | "this_month" | "month" | "custom_range" | "rolling_days";
 
 interface FuStageSchedule {
   enabled: boolean;
@@ -66,6 +68,12 @@ interface AutomationConfigState {
   slaFu1Hours: number;
   slaHotLeadHours: number;
   slaAdminPhone: string;
+  fuLeadDateScope: FuLeadDateScope;
+  fuLeadMonth: string;
+  fuLeadStartDate: string;
+  fuLeadEndDate: string;
+  fuLeadRollingDays: number;
+  fuSurveyIgnoreDateFilter: boolean;
   fuLastRunAt?: string;
   fuLastResult?: {
     success: boolean;
@@ -164,6 +172,12 @@ const DEFAULT_STATE: AutomationConfigState = {
   slaFu1Hours: 4,
   slaHotLeadHours: 24,
   slaAdminPhone: "",
+  fuLeadDateScope: "all",
+  fuLeadMonth: "",
+  fuLeadStartDate: "",
+  fuLeadEndDate: "",
+  fuLeadRollingDays: 30,
+  fuSurveyIgnoreDateFilter: true,
   fuLastRunAt: "",
   fuLastResult: null,
   dailyRecapEnabled: false,
@@ -183,6 +197,50 @@ const DEFAULT_STATE: AutomationConfigState = {
 };
 
 const FU_STAGE_KEYS: FuStageKey[] = ["1", "2", "3", "4", "5"];
+
+const ID_SHORT_MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+  "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+];
+
+function getWibTodayStr(): string {
+  const wib = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth() + 1)}-${pad(wib.getUTCDate())}`;
+}
+
+function getFuDateFilterPreviewText(cfg: AutomationConfigState): string {
+  const todayStr = getWibTodayStr();
+  const fmtDay = (iso: string) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    return `${d} ${ID_SHORT_MONTHS[(m || 1) - 1] || m} ${y}`;
+  };
+  if (cfg.fuLeadDateScope === "this_month") {
+    const [y, m] = todayStr.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return `1 ${ID_SHORT_MONTHS[m - 1]} ${y} s/d ${lastDay} ${ID_SHORT_MONTHS[m - 1]} ${y} (WIB)`;
+  }
+  if (cfg.fuLeadDateScope === "month") {
+    const ym = /^\d{4}-\d{2}$/.test(cfg.fuLeadMonth) ? cfg.fuLeadMonth : todayStr.slice(0, 7);
+    const [y, m] = ym.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return `1 ${ID_SHORT_MONTHS[m - 1]} ${y} s/d ${lastDay} ${ID_SHORT_MONTHS[m - 1]} ${y} (WIB)`;
+  }
+  if (cfg.fuLeadDateScope === "custom_range") {
+    let s = cfg.fuLeadStartDate;
+    let e = cfg.fuLeadEndDate;
+    if (s && e && s > e) [s, e] = [e, s];
+    if (s && e) return `${fmtDay(s)} s/d ${fmtDay(e)} (WIB)`;
+    if (s) return `Mulai ${fmtDay(s)} s/d sekarang (WIB)`;
+    if (e) return `Semua leads hingga ${fmtDay(e)} (WIB)`;
+    return "Pilih minimal tanggal mulai atau tanggal akhir";
+  }
+  if (cfg.fuLeadDateScope === "rolling_days") {
+    const days = Math.max(1, Math.min(365, Number(cfg.fuLeadRollingDays) || 30));
+    return `${days} hari terakhir s/d hari ini (WIB)`;
+  }
+  return "Semua prospek aktif terbaru (tanpa filter tanggal)";
+}
 
 interface WaAutomationSettingsPanelProps {
   effectiveOrigin: string;
@@ -350,6 +408,12 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
           slaFu1Hours: merged.slaFu1Hours,
           slaHotLeadHours: merged.slaHotLeadHours,
           slaAdminPhone: merged.slaAdminPhone,
+          fuLeadDateScope: merged.fuLeadDateScope,
+          fuLeadMonth: merged.fuLeadMonth,
+          fuLeadStartDate: merged.fuLeadStartDate,
+          fuLeadEndDate: merged.fuLeadEndDate,
+          fuLeadRollingDays: merged.fuLeadRollingDays,
+          fuSurveyIgnoreDateFilter: merged.fuSurveyIgnoreDateFilter,
           dailyRecapEnabled: merged.dailyRecapEnabled,
           dailyRecapTime: merged.dailyRecapTime,
           dailyRecapSendToSales: merged.dailyRecapSendToSales,
@@ -459,7 +523,15 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
       const res = await crmApiFetch("/api/automation/test-fu-reminder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ salesId: selectedTestSalesId || undefined }),
+        body: JSON.stringify({
+          salesId: selectedTestSalesId || undefined,
+          fuLeadDateScope: config.fuLeadDateScope,
+          fuLeadMonth: config.fuLeadMonth,
+          fuLeadStartDate: config.fuLeadStartDate,
+          fuLeadEndDate: config.fuLeadEndDate,
+          fuLeadRollingDays: config.fuLeadRollingDays,
+          fuSurveyIgnoreDateFilter: config.fuSurveyIgnoreDateFilter,
+        }),
       });
       const data = await res.json();
       setSaveFeedback({
@@ -1000,6 +1072,150 @@ export const WaAutomationSettingsPanel: React.FC<WaAutomationSettingsPanelProps>
               </div>
             );
           })}
+        </div>
+
+        {/* Filter Periode Leads Masuk (Opsional — Hemat Kuota & Fokus Follow-Up per Bulan/Rentang Tanggal) */}
+        <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                Filter Periode Leads Masuk (Opsional)
+              </span>
+              {config.fuLeadDateScope !== "all" && (
+                <span className="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[9.5px] font-semibold">
+                  Aktif: {getFuDateFilterPreviewText(config)}
+                </span>
+              )}
+            </div>
+            {config.fuLeadDateScope !== "all" && (
+              <button
+                type="button"
+                onClick={() =>
+                  updateDraftConfig((prev) => ({
+                    ...prev,
+                    fuLeadDateScope: "all",
+                  }))
+                }
+                className="text-[10px] font-semibold text-slate-500 hover:text-blue-600 underline cursor-pointer"
+              >
+                Reset ke Semua Periode
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <select
+              value={config.fuLeadDateScope}
+              onChange={(e) => {
+                const nextScope = e.target.value as FuLeadDateScope;
+                const wibToday = getWibTodayStr();
+                updateDraftConfig((prev) => ({
+                  ...prev,
+                  fuLeadDateScope: nextScope,
+                  fuLeadMonth:
+                    nextScope === "month" && !prev.fuLeadMonth
+                      ? wibToday.slice(0, 7)
+                      : prev.fuLeadMonth,
+                  fuLeadStartDate:
+                    nextScope === "custom_range" && !prev.fuLeadStartDate
+                      ? `${wibToday.slice(0, 7)}-01`
+                      : prev.fuLeadStartDate,
+                  fuLeadEndDate:
+                    nextScope === "custom_range" && !prev.fuLeadEndDate
+                      ? wibToday
+                      : prev.fuLeadEndDate,
+                }));
+              }}
+              aria-label="Pilih mode filter periode leads masuk"
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-medium text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
+            >
+              <option value="all">Semua Leads Terbaru (Default — 300 Leads Terakhir)</option>
+              <option value="this_month">Hanya Leads Bulan Ini (WIB)</option>
+              <option value="month">Pilih Bulan Tertentu (Contoh: Nov 2026)</option>
+              <option value="custom_range">Rentang Tanggal Masuk (Dari – Sampai)</option>
+              <option value="rolling_days">N Hari Terakhir (Rolling)</option>
+            </select>
+
+            {config.fuLeadDateScope === "month" && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10.5px] text-slate-500">Bulan:</span>
+                <input
+                  type="month"
+                  value={config.fuLeadMonth || getWibTodayStr().slice(0, 7)}
+                  onChange={(e) =>
+                    updateDraftConfig((prev) => ({ ...prev, fuLeadMonth: e.target.value }))
+                  }
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
+                />
+              </div>
+            )}
+
+            {config.fuLeadDateScope === "custom_range" && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10.5px] text-slate-500">Dari:</span>
+                <input
+                  type="date"
+                  value={config.fuLeadStartDate}
+                  onChange={(e) =>
+                    updateDraftConfig((prev) => ({ ...prev, fuLeadStartDate: e.target.value }))
+                  }
+                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
+                />
+                <span className="text-[10.5px] text-slate-500">s/d</span>
+                <input
+                  type="date"
+                  value={config.fuLeadEndDate}
+                  onChange={(e) =>
+                    updateDraftConfig((prev) => ({ ...prev, fuLeadEndDate: e.target.value }))
+                  }
+                  className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
+                />
+              </div>
+            )}
+
+            {config.fuLeadDateScope === "rolling_days" && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={config.fuLeadRollingDays}
+                  onChange={(e) =>
+                    updateDraftConfig((prev) => ({
+                      ...prev,
+                      fuLeadRollingDays: Math.max(1, Math.min(365, Number(e.target.value) || 30)),
+                    }))
+                  }
+                  className="w-16 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono font-bold text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500"
+                />
+                <span className="text-[10.5px] text-slate-600 dark:text-slate-300">hari terakhir</span>
+              </div>
+            )}
+          </div>
+
+          {config.fuLeadDateScope !== "all" ? (
+            <label className="flex items-center gap-2 cursor-pointer text-[10.5px] text-slate-600 dark:text-slate-300 pt-0.5">
+              <input
+                type="checkbox"
+                checked={config.fuSurveyIgnoreDateFilter}
+                onChange={(e) =>
+                  updateDraftConfig((prev) => ({
+                    ...prev,
+                    fuSurveyIgnoreDateFilter: e.target.checked,
+                  }))
+                }
+                className="rounded text-blue-600 focus:ring-0 cursor-pointer"
+              />
+              <span>
+                <strong>Jadwal Survei H-1 & Hari-H</strong> tetap dicek untuk semua periode (agar janji survei prospek bulan sebelumnya tidak terlewat).
+              </span>
+            </label>
+          ) : (
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              Tips: Gunakan filter bulan atau rentang tanggal jika ingin Sales fokus menindaklanjuti database bulan tertentu (misal: leads bulan November) tanpa tercampur leads periode lain.
+            </p>
+          )}
         </div>
 
         {/* High-Conversion Enhancements: Prefilled Scripts (A) + Survey Reminder (C) + SLA Escalation (D) */}

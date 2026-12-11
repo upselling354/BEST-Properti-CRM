@@ -1486,11 +1486,38 @@ app.all("/api/automation/run-cron", async (req, res) => {
 // POST manual test for Follow-Up 1-5 Reminder WA
 app.post("/api/automation/test-fu-reminder", requireCrmOperator(true), async (req, res) => {
   try {
-    const { salesId } = req.body || {};
+    const {
+      salesId,
+      fuLeadDateScope,
+      fuLeadMonth,
+      fuLeadStartDate,
+      fuLeadEndDate,
+      fuLeadRollingDays,
+      fuSurveyIgnoreDateFilter,
+    } = req.body || {};
+
+    let testConfig = undefined;
+    if (fuLeadDateScope !== undefined) {
+      const savedConfig = await WaAutomationService.getConfig(db);
+      testConfig = {
+        ...savedConfig,
+        fuLeadDateScope,
+        ...(fuLeadMonth !== undefined ? { fuLeadMonth } : {}),
+        ...(fuLeadStartDate !== undefined ? { fuLeadStartDate } : {}),
+        ...(fuLeadEndDate !== undefined ? { fuLeadEndDate } : {}),
+        ...(fuLeadRollingDays !== undefined ? { fuLeadRollingDays } : {}),
+        ...(fuSurveyIgnoreDateFilter !== undefined ? { fuSurveyIgnoreDateFilter: Boolean(fuSurveyIgnoreDateFilter) } : {}),
+      };
+    }
+
     const result = await WaAutomationService.runFollowUpReminders(
       db,
       (opts) => sendMessageWithTokenRetry(opts),
-      { isManualTest: true, targetSalesId: typeof salesId === "string" && salesId ? salesId : undefined }
+      {
+        isManualTest: true,
+        targetSalesId: typeof salesId === "string" && salesId ? salesId : undefined,
+        ...(testConfig ? { config: testConfig } : {}),
+      }
     );
     return res.json(result);
   } catch (err: any) {
