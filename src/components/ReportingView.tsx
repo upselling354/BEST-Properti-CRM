@@ -739,18 +739,17 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     }
   }, [adKpiTargets]);
 
-  // Helper functions for robust date, project, and sales matching
+  // Helper functions for robust date, project, and sales matching (WIB Asia/Jakarta)
   const parseLeadCalendarDate = (dateInput: string | undefined): Date | null => {
     if (!dateInput) return null;
-    const dateStr = String(dateInput).trim();
-    const ymdMatch = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (ymdMatch) {
-      const year = Number(ymdMatch[1]);
-      const month = Number(ymdMatch[2]) - 1;
-      const day = Number(ymdMatch[3]);
-      return new Date(year, month, day, 12, 0, 0); // Noon local time prevents timezone offset shifts
+    const wibYmd = toWibDateString(dateInput);
+    if (wibYmd) {
+      const [year, month, day] = wibYmd.split("-").map(Number);
+      if (year && month && day) {
+        return new Date(year, month - 1, day, 12, 0, 0); // Noon local time after WIB (+7) normalization
+      }
     }
-    const d = new Date(dateStr);
+    const d = new Date(String(dateInput).trim());
     return isNaN(d.getTime()) ? null : d;
   };
 
@@ -796,8 +795,13 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
 
   // Memoized Lead Quality Breakdown & Percentage Analysis
   const leadQualityAnalysis = useMemo(() => {
-    // 1. Filter base leads by project and sales if selected
-    let baseLeads = leads; // leads is already filtered by sales role security
+    // 1. Deduplicate by ID & filter base leads by project, sales, category, source
+    const seenIds = new Set<string>();
+    let baseLeads = leads.filter(l => {
+      if (!l?.id || seenIds.has(l.id)) return false;
+      seenIds.add(l.id);
+      return true;
+    }); // leads is already filtered by sales role security
 
     // Priority: local card filter lqSelectedProject over global top bar filter
     const activeProjectFilter = lqSelectedProject !== "All" ? lqSelectedProject : currentFilterProject;
@@ -843,55 +847,52 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       });
     }
 
-    // 2. Filter by date range (Weekly, Monthly, Custom, or All)
+    // 2. Filter by date range in WIB (Asia/Jakarta, UTC+7)
     const now = new Date();
+    const wibTodayStr = getWibDateString(now);
+    const [wibNowYear, wibNowMonth, wibNowDay] = wibTodayStr.split("-").map(Number);
+    const wibNowNoon = new Date(wibNowYear, wibNowMonth - 1, wibNowDay, 12, 0, 0);
+
+    const formatYmd = (dt: Date) =>
+      `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 
     const isDateInFilterPeriod = (dateInput: string | Date | null | undefined): boolean => {
       if (!dateInput || dateInput === "-") return false;
-      const d = typeof dateInput === "string" ? parseLeadCalendarDate(dateInput) : dateInput;
-      if (!d) return false;
+      const wibYmd =
+        typeof dateInput === "string"
+          ? toWibDateString(dateInput)
+          : getWibDateString(dateInput);
+      if (!wibYmd) return false;
 
       if (lqPeriodType === "monthly") {
         if (!lqSelectedMonth) return true;
-        const [year, month] = lqSelectedMonth.split("-").map(Number);
-        return d.getFullYear() === year && (d.getMonth() + 1) === month;
+        return wibYmd.startsWith(lqSelectedMonth);
       }
 
       if (lqPeriodType === "weekly") {
-        const currentDay = now.getDay();
+        const currentDay = wibNowNoon.getDay();
         const distanceToMonday = currentDay === 0 ? 6 : currentDay - 1;
-        
-        const thisMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - distanceToMonday, 0, 0, 0);
-
-        let weekStart = new Date(thisMonday);
-        let weekEnd = new Date(thisMonday.getFullYear(), thisMonday.getMonth(), thisMonday.getDate() + 6, 23, 59, 59, 999);
+        const weekStart = new Date(wibNowYear, wibNowMonth - 1, wibNowDay - distanceToMonday, 12, 0, 0);
 
         if (lqSelectedWeek === "last-week") {
           weekStart.setDate(weekStart.getDate() - 7);
-          weekEnd.setDate(weekEnd.getDate() - 7);
         } else if (lqSelectedWeek === "2-weeks-ago") {
           weekStart.setDate(weekStart.getDate() - 14);
-          weekEnd.setDate(weekEnd.getDate() - 14);
         } else if (lqSelectedWeek === "3-weeks-ago") {
           weekStart.setDate(weekStart.getDate() - 21);
-          weekEnd.setDate(weekEnd.getDate() - 21);
         }
 
-        return d >= weekStart && d <= weekEnd;
+        const weekEnd = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 6, 12, 0, 0);
+        const startStr = formatYmd(weekStart);
+        const endStr = formatYmd(weekEnd);
+        return wibYmd >= startStr && wibYmd <= endStr;
       }
 
       if (lqPeriodType === "custom") {
-        if (lqStartDate && lqEndDate) {
-          const start = new Date(`${lqStartDate}T00:00:00`);
-          const end = new Date(`${lqEndDate}T23:59:59.999`);
-          return d >= start && d <= end;
-        } else if (lqStartDate) {
-          const start = new Date(`${lqStartDate}T00:00:00`);
-          return d >= start;
-        } else if (lqEndDate) {
-          const end = new Date(`${lqEndDate}T23:59:59.999`);
-          return d <= end;
-        }
+        const start = lqStartDate && lqEndDate && lqStartDate > lqEndDate ? lqEndDate : lqStartDate;
+        const end = lqStartDate && lqEndDate && lqStartDate > lqEndDate ? lqStartDate : lqEndDate;
+        if (start && wibYmd < start) return false;
+        if (end && wibYmd > end) return false;
         return true;
       }
 
@@ -902,6 +903,16 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       if (!lead.createdAt) return true;
       return isDateInFilterPeriod(lead.createdAt);
     });
+
+    // Separate count of returning/re-inquiry leads (created earlier, contacted WA again in this period)
+    const reInquiryLeadsInPeriod =
+      lqPeriodType === "all"
+        ? []
+        : baseLeads.filter(lead => {
+            if (lead.createdAt && isDateInFilterPeriod(lead.createdAt)) return false;
+            return Boolean(lead.lastInboundAt && isDateInFilterPeriod(lead.lastInboundAt));
+          });
+    const reInquiryInPeriodCount = reInquiryLeadsInPeriod.length;
 
     const totalCount = periodLeads.length;
 
@@ -1161,10 +1172,10 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     const refundPct = refundItem ? refundItem.percentage : 0;
     const refundCount = refundItem ? refundItem.count : 0;
 
-    // Monthly historical trends for Cold, Warm, Hot over last 6 months
+    // Monthly historical trends for Cold, Warm, Hot over last 6 months (WIB)
     const monthlyTrends = [];
     for (let i = 5; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const d = new Date(wibNowNoon.getFullYear(), wibNowNoon.getMonth() - i, 1);
       const year = d.getFullYear();
       const month = d.getMonth() + 1;
       const monthName = d.toLocaleDateString("id-ID", { month: "short", year: "2-digit" });
@@ -1194,15 +1205,15 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
       });
     }
 
-    // Weekly trends over last 4 weeks
+    // Weekly trends over last 4 weeks (WIB)
     const weeklyTrends = [];
     for (let i = 3; i >= 0; i--) {
-      const currentDay = now.getDay();
+      const currentDay = wibNowNoon.getDay();
       const distanceToMonday = currentDay === 0 ? 6 : currentDay - 1;
       
-      const wMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - distanceToMonday - (i * 7), 0, 0, 0);
+      const wMonday = new Date(wibNowNoon.getFullYear(), wibNowNoon.getMonth(), wibNowNoon.getDate() - distanceToMonday - (i * 7), 0, 0, 0);
 
-      const wSunday = new Date(wMonday.getFullYear(), wMonday.getDate() + 6, 23, 59, 59, 999);
+      const wSunday = new Date(wMonday.getFullYear(), wMonday.getMonth(), wMonday.getDate() + 6, 23, 59, 59, 999);
 
       const label = i === 0 ? "Minggu Ini" : i === 1 ? "1 Mgg Lalu" : i === 2 ? "2 Mgg Lalu" : "3 Mgg Lalu";
 
@@ -1287,6 +1298,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     return {
       periodLeads,
       totalCount,
+      reInquiryLeadsInPeriod,
+      reInquiryInPeriodCount,
       qualitySummary,
       breakdown,
       coldPct,
@@ -2553,7 +2566,8 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
   const funnelScopedData = useMemo(() => {
     const isDateInFunnelRange = (dStr: string | null | undefined): boolean => {
       if (!dStr || dStr === "-") return false;
-      const cleanDate = dStr.split("T")[0];
+      const cleanDate = toWibDateString(dStr);
+      if (!cleanDate) return false;
       if (funnelPeriodMode === "all") return true;
       if (funnelPeriodMode === "custom") {
         if (funnelStartDate && funnelEndDate) {
@@ -6529,7 +6543,18 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
               {/* Summary Metrics Cards (Responsive Grid Layout with Rencana Survei) */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 {/* Total Leads */}
-                <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 p-3 rounded-xl">
+                <div
+                  onClick={() => {
+                    setDrillDownModal({
+                      isOpen: true,
+                      title: `Daftar Prospek Baru Masuk (${leadQualityAnalysis.totalCount} orang)`,
+                      subtitle: `Prospek yang pertama kali masuk pada periode terfilter berdasarkan zona waktu WIB (${lqPeriodType === "monthly" ? `Bulan ${lqSelectedMonth}` : lqPeriodType === "weekly" ? lqSelectedWeek : lqPeriodType === "custom" ? `${lqStartDate} s/d ${lqEndDate}` : "Semua Data"})`,
+                      metricType: "leads",
+                      leadsList: leadQualityAnalysis.periodLeads
+                    });
+                  }}
+                  className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 p-3 rounded-xl cursor-pointer hover:border-slate-400 dark:hover:border-slate-600 transition-all group"
+                >
                   <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Total Leads</span>
                   <div className="text-xl font-black text-slate-900 dark:text-white mt-1 font-mono">
                     {leadQualityAnalysis.totalCount} <span className="text-xs font-normal text-slate-400">prospek</span>
@@ -6543,6 +6568,26 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                       ? `${lqStartDate} s/d ${lqEndDate}` 
                       : "Keseluruhan Data"}
                   </div>
+                  {leadQualityAnalysis.reInquiryInPeriodCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDrillDownModal({
+                          isOpen: true,
+                          title: `Prospek Lama Chat Ulang / Re-Inquiry (${leadQualityAnalysis.reInquiryInPeriodCount} orang)`,
+                          subtitle: `Prospek lama (masuk sebelum periode ini) yang menghubungi WA kembali di periode terfilter. Total aktivitas: ${leadQualityAnalysis.totalCount} baru + ${leadQualityAnalysis.reInquiryInPeriodCount} re-inquiry = ${leadQualityAnalysis.totalCount + leadQualityAnalysis.reInquiryInPeriodCount} prospek.`,
+                          metricType: "leads",
+                          leadsList: leadQualityAnalysis.reInquiryLeadsInPeriod
+                        });
+                      }}
+                      className="text-[8.5px] text-amber-600 dark:text-amber-400 font-bold mt-1 flex items-center gap-1 hover:underline cursor-pointer"
+                      title="Klik untuk melihat daftar prospek lama yang chat ulang di periode ini"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                      <span>+{leadQualityAnalysis.reInquiryInPeriodCount} re-inquiry (chat ulang) →</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Cold Leads Card */}

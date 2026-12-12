@@ -220,6 +220,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
   const [salesFilter, setSalesFilter] = useState("All");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+  const [dateFilterMode, setDateFilterMode] = useState<"all_activity" | "created_only">("all_activity");
   const [sortBy, setSortBy] = useState<"createdAt-desc" | "createdAt-asc" | "nama-asc" | "nama-desc" | "status-asc" | "pembayaran-asc" | "pembayaran-desc">("createdAt-desc");
   const [showExportDropdown, setShowExportDropdown] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -505,23 +506,34 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
         ? true
         : (salesFilter === "All" || lead.assignedSalesId === salesFilter);
 
-      // 4. Date Range filter (WIB Asia/Jakarta — matches original createdAt OR latest returning lastInboundAt)
+      // 4. Date Range filter (WIB Asia/Jakarta — supports all_activity [createdAt OR lastInboundAt] or created_only [strict createdAt])
       const matchesDateRange = (() => {
         if (!startDate && !endDate) return true;
-        if (!createdWibStr && !lastInboundWibStr) return true;
+        const effectiveStart = startDate && endDate && startDate > endDate ? endDate : startDate;
+        const effectiveEnd = startDate && endDate && startDate > endDate ? startDate : endDate;
 
         const inRange = (dStr: string) => {
           if (!dStr) return false;
-          if (startDate && dStr < startDate) return false;
-          if (endDate && dStr > endDate) return false;
+          if (effectiveStart && dStr < effectiveStart) return false;
+          if (effectiveEnd && dStr > effectiveEnd) return false;
           return true;
         };
+
+        if (dateFilterMode === "created_only") {
+          if (!lead.createdAt) return true;
+          return inRange(createdWibStr);
+        }
+
+        if (!createdWibStr && !lastInboundWibStr) return true;
         return inRange(createdWibStr) || inRange(lastInboundWibStr);
       })();
 
       return matchesSearch && matchesGlobalProj && matchesStatus && matchesQuality && matchesSource && matchesCategory && matchesPayment && matchesSales && matchesDateRange;
     }).sort((a, b) => {
       if (sortBy === "createdAt-desc") {
+        if (dateFilterMode === "created_only") {
+          return (b.createdAt || "").localeCompare(a.createdAt || "");
+        }
         const dateA = a.lastInboundAt && a.lastInboundAt > (a.createdAt || "") ? a.lastInboundAt : (a.createdAt || "");
         const dateB = b.lastInboundAt && b.lastInboundAt > (b.createdAt || "") ? b.lastInboundAt : (b.createdAt || "");
         return dateB.localeCompare(dateA);
@@ -548,7 +560,7 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
       }
       return 0;
     });
-  }, [leads, currentUser, searchTerm, currentFilterProject, statusFilter, qualityFilter, sourceFilter, categoryFilter, paymentFilter, salesFilter, startDate, endDate, sortBy]);
+  }, [leads, currentUser, searchTerm, currentFilterProject, statusFilter, qualityFilter, sourceFilter, categoryFilter, paymentFilter, salesFilter, startDate, endDate, dateFilterMode, sortBy]);
 
   // Smart Pagination computed values
   const totalPages = Math.ceil(filteredList.length / (pageSize >= 9999 ? (filteredList.length || 1) : pageSize)) || 1;
@@ -1127,13 +1139,13 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
           )}
 
           {/* Date range filter */}
-          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
+          <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800/80 text-[11px] text-slate-500 font-medium">
             <Calendar className="w-3 h-3 text-orange-500 shrink-0" />
             <span>Tanggal:</span>
             <input
               type="date"
               value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={(e) => { setStartDate(e.target.value); setCurrentPage(1); }}
               className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer text-[10px] w-24"
               title="Dari Tanggal"
             />
@@ -1141,14 +1153,23 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
             <input
               type="date"
               value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={(e) => { setEndDate(e.target.value); setCurrentPage(1); }}
               className="bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-slate-700 dark:text-slate-300 font-semibold cursor-pointer text-[10px] w-24"
               title="Sampai Tanggal"
             />
-            {(startDate || endDate) && (
+            <select
+              value={dateFilterMode}
+              onChange={(e) => { setDateFilterMode(e.target.value as "all_activity" | "created_only"); setCurrentPage(1); }}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-0.5 focus:outline-none focus:ring-0 text-[10px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer ml-0.5"
+              title="Pilih cakupan filter tanggal: semua aktivitas (masuk baru + chat ulang) atau khusus lead baru masuk agar cocok dengan Total Leads di Laporan"
+            >
+              <option value="all_activity">Masuk + Chat Ulang</option>
+              <option value="created_only">Hanya Lead Baru</option>
+            </select>
+            {(startDate || endDate || dateFilterMode !== "all_activity") && (
               <button
                 type="button"
-                onClick={() => { setStartDate(""); setEndDate(""); }}
+                onClick={() => { setStartDate(""); setEndDate(""); setDateFilterMode("all_activity"); setCurrentPage(1); }}
                 className="text-[10px] font-bold text-red-500 hover:text-red-700 bg-red-50 dark:bg-red-950/40 px-1.5 py-0.5 rounded border border-red-500/10 ml-0.5"
                 title="Reset Tanggal"
               >
@@ -1293,7 +1314,9 @@ export const LeadsManagementView: React.FC<LeadsManagementViewProps> = ({
                         {(() => {
                           const createdDay = lead.createdAt ? toWibDateString(lead.createdAt) || "-" : "-";
                           const inboundDay = lead.lastInboundAt ? toWibDateString(lead.lastInboundAt) : "";
-                          const hasNewerInbound = Boolean(inboundDay && createdDay !== "-" && inboundDay > createdDay);
+                          const hasNewerInbound =
+                            dateFilterMode !== "created_only" &&
+                            Boolean(inboundDay && createdDay !== "-" && inboundDay > createdDay);
                           return (
                             <div>
                               <span className={hasNewerInbound ? "font-bold text-amber-700 dark:text-amber-400" : ""}>
