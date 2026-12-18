@@ -304,6 +304,8 @@ export function mergeMetaAdAttribution(
           detectedAt: h.detectedAt || new Date().toISOString(),
           providerMessageId: h.providerMessageId || "",
           ...(h.messageText ? { messageText: h.messageText } : {}),
+          ...(h.source ? { source: h.source } : {}),
+          ...(h.performedBy ? { performedBy: h.performedBy } : {}),
         }))
     : [];
 
@@ -399,6 +401,120 @@ export function mergeMetaAdAttribution(
     (existing?.metaAdLastSeenAt || "") !== fields.metaAdLastSeenAt;
 
   return { fields, changed, addedHistoryCount };
+}
+
+/**
+ * Normalize a manually entered Meta Ads code to match dynamic tag conventions:
+ * uppercase, stripped of spaces, only A-Z / 0-9 / _ / -, max 64 characters.
+ */
+export function sanitizeManualMetaAdCode(raw: string | null | undefined): string {
+  if (!raw || typeof raw !== "string") return "";
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "")
+    .replace(/[^A-Z0-9_-]/g, "")
+    .slice(0, MAX_META_AD_CODE_LENGTH);
+}
+
+/**
+ * Collect distinct existing Meta Ads codes from loaded leads (sorted by frequency desc).
+ */
+export function getExistingMetaAdCodes(leads: Lead[]): string[] {
+  const counts = new Map<string, number>();
+  for (const lead of leads || []) {
+    const first = (lead?.metaAdCode || "").trim().toUpperCase();
+    const last = (lead?.latestMetaAdCode || "").trim().toUpperCase();
+    if (first) counts.set(first, (counts.get(first) || 0) + 1);
+    if (last && last !== first) counts.set(last, (counts.get(last) || 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([code]) => code);
+}
+
+/**
+ * Determine whether a lead's current first-touch `metaAdCode` originated from manual tagging.
+ */
+export function isLeadMetaAdManual(lead: Lead | null | undefined): boolean {
+  if (!lead) return false;
+  const activeCode = (lead.metaAdCode || "").trim().toUpperCase();
+  if (!activeCode || !Array.isArray(lead.metaAdHistory)) return false;
+  const matching = lead.metaAdHistory.filter(
+    (h) => h && typeof h.code === "string" && h.code.trim().toUpperCase() === activeCode
+  );
+  if (matching.length === 0) return false;
+  const newest = [...matching].sort(
+    (a, b) => parseAnyTimestampMs(b.detectedAt) - parseAnyTimestampMs(a.detectedAt)
+  )[0];
+  return newest.source === "manual" || (newest.providerMessageId || "").startsWith("manual-");
+}
+
+/**
+ * Build a safe updated Lead object when assigning, changing, or clearing a manual Meta Ads code.
+ * Never alters status, createdAt, assignedSalesId, catatan, or sumberLeads.
+ * Returns null if no change is needed (prevents redundant Firestore writes).
+ */
+export function buildManualMetaAdLeadUpdate(
+  lead: Lead,
+  rawCode: string,
+  performedBy?: string,
+  nowIso: string = new Date().toISOString()
+): Lead | null {
+  const cleanCode = sanitizeManualMetaAdCode(rawCode);
+  const currentFirst = (lead.metaAdCode || "").trim().toUpperCase();
+  const currentLast = (lead.latestMetaAdCode || "").trim().toUpperCase();
+
+  // No-op guard
+  if (cleanCode === currentFirst) {
+    return null;
+  }
+
+  const actor = (performedBy || "Tim Marketing").trim() || "Tim Marketing";
+  const prevHistory: MetaAdHistoryEntry[] = Array.isArray(lead.metaAdHistory)
+    ? [...lead.metaAdHistory]
+    : [];
+
+  // Clearing tag: overwrite with empty strings so merge:true in Firestore persists removal cleanly
+  if (!cleanCode) {
+    const remainingAutoHistory = prevHistory.filter(
+      (h) => h && h.source !== "manual" && !(h.providerMessageId || "").startsWith("manual-")
+    );
+    return {
+      ...lead,
+      metaAdCode: "",
+      latestMetaAdCode: "",
+      metaAdFirstSeenAt: "",
+      metaAdLastSeenAt: "",
+      metaAdHistory: remainingAutoHistory,
+    };
+  }
+
+  // Assign or update code
+  const shouldSyncLastTouch = !currentLast || currentLast === currentFirst;
+  const nextEntry: MetaAdHistoryEntry = {
+    code: cleanCode,
+    detectedAt: nowIso,
+    providerMessageId: `manual-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    messageText: `Input manual oleh ${actor}`,
+    source: "manual",
+    performedBy: actor,
+  };
+
+  const fullHistory = [...prevHistory, nextEntry];
+  const boundedHistory =
+    fullHistory.length > MAX_META_AD_HISTORY_ENTRIES
+      ? [fullHistory[0], ...fullHistory.slice(-(MAX_META_AD_HISTORY_ENTRIES - 1))]
+      : fullHistory;
+
+  return {
+    ...lead,
+    metaAdCode: cleanCode,
+    latestMetaAdCode: shouldSyncLastTouch ? cleanCode : currentLast,
+    metaAdFirstSeenAt: lead.metaAdFirstSeenAt || lead.createdAt || nowIso,
+    metaAdLastSeenAt: shouldSyncLastTouch ? nowIso : (lead.metaAdLastSeenAt || nowIso),
+    metaAdHistory: boundedHistory,
+  };
 }
 
 export type MetaAdAttributionMode = "first_touch" | "last_touch";

@@ -60,6 +60,8 @@ export interface MetaAdHistoryEntry {
   detectedAt: string;
   providerMessageId: string;
   messageText?: string;
+  source?: "auto" | "manual";
+  performedBy?: string;
 }
 
 export type LeadQualityCategory = "Suspect" | "Spam" | "NQ";

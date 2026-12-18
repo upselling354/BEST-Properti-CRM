@@ -20,15 +20,27 @@ import {
   RefreshCw,
   Eye,
   Layers,
+  Plus,
+  Search,
+  Trash2,
+  X,
+  Check,
 } from "lucide-react";
 import { Lead } from "../types";
 import {
+  buildManualMetaAdLeadUpdate,
   computeMetaAdCodePerformance,
   formatWibDateDisplay,
+  getExistingMetaAdCodes,
   getWibDateString,
   getWibRollingDateRange,
+  isLeadMetaAdManual,
+  isWibDateInRange,
   MetaAdAttributionMode,
+  parseAnyTimestampMs,
   sanitizeCsvCell,
+  sanitizeManualMetaAdCode,
+  toWibDateString,
 } from "../utils/metaAdAttribution";
 import { crmApiFetch } from "../lib/authFetch";
 
@@ -75,6 +87,9 @@ interface BackfillApiResponse {
 interface MetaAdsCodePerformanceSectionProps {
   leads: Lead[];
   canRunBackfill?: boolean;
+  canManageManualTags?: boolean;
+  currentUserName?: string;
+  onUpdateLead?: (updatedLead: Lead) => void;
   onExportCsv: (rows: Record<string, any>[], filename: string) => void;
   onOpenDrillDown: (payload: {
     title: string;
@@ -84,10 +99,14 @@ interface MetaAdsCodePerformanceSectionProps {
 }
 
 type FilterPreset = "today" | "7d" | "custom" | "all";
+type ManualTagTab = "untagged" | "tagged";
 
 const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSectionProps> = ({
   leads,
   canRunBackfill = false,
+  canManageManualTags = false,
+  currentUserName,
+  onUpdateLead,
   onExportCsv,
   onOpenDrillDown,
 }) => {
@@ -104,13 +123,30 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
   const [backfillError, setBackfillError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  // Manual Meta Ads Code Tagging UI state (operates strictly on already-loaded leads)
+  const [showManualTagPanel, setShowManualTagPanel] = useState(false);
+  const [manualTab, setManualTab] = useState<ManualTagTab>("untagged");
+  const [manualSearch, setManualSearch] = useState("");
+  const [selectedManualLeadIds, setSelectedManualLeadIds] = useState<string[]>([]);
+  const [bulkCodeInput, setBulkCodeInput] = useState("");
+  const [rowCodeDrafts, setRowCodeDrafts] = useState<Record<string, string>>({});
+  const [manualFeedback, setManualFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
   }, []);
 
+  useEffect(() => {
+    if (!manualFeedback) return;
+    const timer = window.setTimeout(() => setManualFeedback(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [manualFeedback]);
+
   const isDateRangeInverted = Boolean(preset !== "all" && startDate && endDate && startDate > endDate);
+  const effectiveStart = preset === "all" ? "" : isDateRangeInverted ? endDate : startDate;
+  const effectiveEnd = preset === "all" ? "" : isDateRangeInverted ? startDate : endDate;
 
   const handleSelectPreset = (next: FilterPreset) => {
     setPreset(next);
@@ -129,15 +165,191 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
   };
 
   const report = useMemo(() => {
-    const effectiveStart = preset === "all" ? "" : isDateRangeInverted ? endDate : startDate;
-    const effectiveEnd = preset === "all" ? "" : isDateRangeInverted ? startDate : endDate;
     return computeMetaAdCodePerformance(leads, {
       startDate: effectiveStart,
       endDate: effectiveEnd,
       attributionMode,
       excludeSimulation: true,
     });
-  }, [leads, preset, startDate, endDate, isDateRangeInverted, attributionMode]);
+  }, [leads, effectiveStart, effectiveEnd, attributionMode]);
+
+  const canUseManualTags = Boolean(canManageManualTags && onUpdateLead);
+
+  const existingCodes = useMemo(
+    () => (canUseManualTags ? getExistingMetaAdCodes(leads) : []),
+    [leads, canUseManualTags]
+  );
+
+  const scopedNonSimLeads = useMemo(() => {
+    if (!canUseManualTags) return [];
+    return (leads || [])
+      .filter((lead) => {
+        if (!lead || !lead.id) return false;
+        if (lead.isSimulation === true || lead.id === "lead-7") return false;
+        if ((lead.sumberLeads || "").toLowerCase().includes("simulasi")) return false;
+        const leadWibDate = toWibDateString(lead.createdAt);
+        return isWibDateInRange(leadWibDate, effectiveStart || undefined, effectiveEnd || undefined);
+      })
+      .sort((a, b) => parseAnyTimestampMs(b.createdAt) - parseAnyTimestampMs(a.createdAt));
+  }, [leads, effectiveStart, effectiveEnd, canUseManualTags]);
+
+  const { untaggedLeads, taggedLeads } = useMemo(() => {
+    const untagged: Lead[] = [];
+    const tagged: Lead[] = [];
+    for (const lead of scopedNonSimLeads) {
+      if ((lead.metaAdCode || "").trim()) {
+        tagged.push(lead);
+      } else {
+        untagged.push(lead);
+      }
+    }
+    return { untaggedLeads: untagged, taggedLeads: tagged };
+  }, [scopedNonSimLeads]);
+
+  const visibleManualLeads = useMemo(() => {
+    const base = manualTab === "untagged" ? untaggedLeads : taggedLeads;
+    const q = manualSearch.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((lead) => {
+      const haystack = [
+        lead.nama,
+        lead.nomorWa,
+        lead.noWhatsapp,
+        lead.namaProyek,
+        lead.sumberLeads,
+        lead.metaAdCode,
+        lead.latestMetaAdCode,
+        lead.status,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [manualTab, untaggedLeads, taggedLeads, manualSearch]);
+
+  const visibleManualLeadIds = useMemo(
+    () => visibleManualLeads.map((l) => l.id),
+    [visibleManualLeads]
+  );
+
+  const selectedVisibleCount = useMemo(
+    () => selectedManualLeadIds.filter((id) => visibleManualLeadIds.includes(id)).length,
+    [selectedManualLeadIds, visibleManualLeadIds]
+  );
+
+  const allVisibleSelected =
+    visibleManualLeads.length > 0 && selectedVisibleCount === visibleManualLeads.length;
+
+  const normalizedBulkCode = sanitizeManualMetaAdCode(bulkCodeInput);
+
+  const handleSwitchManualTab = (tab: ManualTagTab) => {
+    setManualTab(tab);
+    setSelectedManualLeadIds([]);
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedManualLeadIds((prev) => prev.filter((id) => !visibleManualLeadIds.includes(id)));
+    } else {
+      setSelectedManualLeadIds((prev) => Array.from(new Set([...prev, ...visibleManualLeadIds])));
+    }
+  };
+
+  const handleToggleSelectLead = (leadId: string) => {
+    setSelectedManualLeadIds((prev) =>
+      prev.includes(leadId) ? prev.filter((id) => id !== leadId) : [...prev, leadId]
+    );
+  };
+
+  const handleSaveManualRow = (lead: Lead) => {
+    if (!onUpdateLead) return;
+    const rawDraft = rowCodeDrafts[lead.id] ?? lead.metaAdCode ?? "";
+    const cleanCode = sanitizeManualMetaAdCode(rawDraft);
+    if (!cleanCode) {
+      setManualFeedback({
+        ok: false,
+        text: "Masukkan kode iklan yang valid (huruf/angka, tanpa spasi).",
+      });
+      return;
+    }
+    const updated = buildManualMetaAdLeadUpdate(lead, cleanCode, currentUserName);
+    if (!updated) {
+      setManualFeedback({
+        ok: true,
+        text: `Kode [${cleanCode}] sudah terpasang pada ${lead.nama}.`,
+      });
+      return;
+    }
+    onUpdateLead(updated);
+    setRowCodeDrafts((prev) => {
+      const next = { ...prev };
+      delete next[lead.id];
+      return next;
+    });
+    setSelectedManualLeadIds((prev) => prev.filter((id) => id !== lead.id));
+    setManualFeedback({
+      ok: true,
+      text: `Kode [${cleanCode}] disimpan untuk ${lead.nama}.`,
+    });
+  };
+
+  const handleClearManualRow = (lead: Lead) => {
+    if (!onUpdateLead) return;
+    const prevCode = (lead.metaAdCode || "").trim().toUpperCase();
+    const updated = buildManualMetaAdLeadUpdate(lead, "", currentUserName);
+    if (!updated) return;
+    onUpdateLead(updated);
+    setRowCodeDrafts((prev) => {
+      const next = { ...prev };
+      delete next[lead.id];
+      return next;
+    });
+    setSelectedManualLeadIds((prev) => prev.filter((id) => id !== lead.id));
+    setManualFeedback({
+      ok: true,
+      text: `Tag kode [${prevCode}] dihapus dari ${lead.nama}.`,
+    });
+  };
+
+  const handleBulkApplyManualCode = () => {
+    if (!onUpdateLead) return;
+    if (!normalizedBulkCode) {
+      setManualFeedback({
+        ok: false,
+        text: "Isi kode iklan terlebih dahulu sebelum menerapkan massal.",
+      });
+      return;
+    }
+    const targetIds = new Set(
+      selectedManualLeadIds.filter((id) => visibleManualLeadIds.includes(id))
+    );
+    if (targetIds.size === 0) {
+      setManualFeedback({
+        ok: false,
+        text: "Centang minimal 1 prospek terlebih dahulu.",
+      });
+      return;
+    }
+    let updatedCount = 0;
+    for (const lead of visibleManualLeads) {
+      if (!targetIds.has(lead.id)) continue;
+      const updated = buildManualMetaAdLeadUpdate(lead, normalizedBulkCode, currentUserName);
+      if (updated) {
+        onUpdateLead(updated);
+        updatedCount++;
+      }
+    }
+    setSelectedManualLeadIds([]);
+    setBulkCodeInput("");
+    setManualFeedback({
+      ok: true,
+      text:
+        updatedCount > 0
+          ? `Kode [${normalizedBulkCode}] berhasil diterapkan ke ${updatedCount} prospek.`
+          : `Seluruh prospek terpilih sudah menggunakan kode [${normalizedBulkCode}].`,
+    });
+  };
 
   const handleRunBackfill = async (dryRun: boolean) => {
     if (backfillLoading) return;
@@ -232,6 +444,31 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {canUseManualTags && (
+            <button
+              type="button"
+              onClick={() => setShowManualTagPanel((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                showManualTagPanel
+                  ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                  : "border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50"
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tag Kode Manual</span>
+              {untaggedLeads.length > 0 && (
+                <span
+                  className={`ml-0.5 px-1.5 py-0.2 rounded text-[10px] font-black ${
+                    showManualTagPanel
+                      ? "bg-white/20 text-white"
+                      : "bg-indigo-600 text-white"
+                  }`}
+                >
+                  {untaggedLeads.length}
+                </span>
+              )}
+            </button>
+          )}
           {canRunBackfill && (
             <button
               type="button"
@@ -356,6 +593,293 @@ const MetaAdsCodePerformanceSectionInner: React.FC<MetaAdsCodePerformanceSection
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Optional Manual Meta Ad Code Tagging Panel (Marketing / Admin / Manager / Owner) */}
+      {canUseManualTags && showManualTagPanel && (
+        <div className="p-4 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800/60 space-y-3">
+          <datalist id="meta-ad-existing-codes">
+            {existingCodes.map((code) => (
+              <option key={code} value={code} />
+            ))}
+          </datalist>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h5 className="text-xs font-extrabold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5" />
+                Input / Edit Kode Iklan Manual (Langsung ke Data Prospek)
+              </h5>
+              <p className="text-[10.5px] text-indigo-800/80 dark:text-indigo-300/80 mt-0.5">
+                Periode aktif:{" "}
+                <strong className="font-bold">
+                  {preset === "all"
+                    ? "Semua Tanggal"
+                    : `${formatWibDateDisplay(effectiveStart)} – ${formatWibDateDisplay(effectiveEnd)} WIB`}
+                </strong>
+                . Tidak mengubah status, tanggal masuk, sales PIC, maupun catatan penjualan.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowManualTagPanel(false)}
+              className="self-start sm:self-center p-1.5 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-white/70 dark:hover:bg-slate-800 cursor-pointer"
+              title="Tutup panel"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {manualFeedback && (
+            <div
+              className={`px-3 py-2 rounded-lg border text-xs font-semibold flex items-center gap-2 ${
+                manualFeedback.ok
+                  ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                  : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300"
+              }`}
+            >
+              {manualFeedback.ok ? (
+                <CheckCircle className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+              )}
+              <span>{manualFeedback.text}</span>
+            </div>
+          )}
+
+          {/* Tabs & Search */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleSwitchManualTab("untagged")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  manualTab === "untagged"
+                    ? "bg-indigo-600 text-white shadow-xs"
+                    : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                }`}
+              >
+                Belum Bertag ({untaggedLeads.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchManualTab("tagged")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  manualTab === "tagged"
+                    ? "bg-indigo-600 text-white shadow-xs"
+                    : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                }`}
+              >
+                Sudah Bertag ({taggedLeads.length})
+              </button>
+            </div>
+
+            <div className="relative w-full lg:w-72">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={manualSearch}
+                onChange={(e) => setManualSearch(e.target.value)}
+                placeholder="Cari nama, WA, proyek, sumber, kode..."
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400"
+              />
+            </div>
+          </div>
+
+          {/* Bulk Assign Bar */}
+          <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-indigo-200/70 dark:border-slate-800 flex flex-col gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <div className="flex-1 flex flex-col sm:flex-row sm:items-center gap-2">
+                <input
+                  type="text"
+                  list="meta-ad-existing-codes"
+                  value={bulkCodeInput}
+                  onChange={(e) => setBulkCodeInput(e.target.value)}
+                  placeholder="Ketik / pilih kode massal (mis. BRSE, UNJ5)"
+                  className="w-full sm:w-64 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-mono font-bold uppercase text-slate-800 dark:text-slate-100 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400"
+                />
+                {bulkCodeInput.trim() && normalizedBulkCode !== bulkCodeInput.trim() && (
+                  <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                    Disimpan sebagai:{" "}
+                    <strong className="font-mono text-indigo-600 dark:text-indigo-400">
+                      {normalizedBulkCode || "(tidak valid)"}
+                    </strong>
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleBulkApplyManualCode}
+                disabled={selectedVisibleCount === 0 || !normalizedBulkCode}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-45 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Terapkan ke {selectedVisibleCount} Prospek</span>
+              </button>
+            </div>
+            {existingCodes.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-bold uppercase text-slate-400">Kode aktif:</span>
+                {existingCodes.slice(0, 8).map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setBulkCodeInput(code)}
+                    className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 text-[10px] font-mono font-bold cursor-pointer"
+                  >
+                    {code}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Leads Table */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+            {visibleManualLeads.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                {manualTab === "untagged"
+                  ? "Semua prospek pada periode ini sudah memiliki kode iklan (atau tidak cocok dengan pencarian)."
+                  : "Belum ada prospek bertag kode iklan pada periode ini."}
+              </div>
+            ) : (
+              <div className="max-h-80 overflow-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800/95 border-b border-slate-200 dark:border-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <tr>
+                      <th className="py-2 px-3 w-9">
+                        <input
+                          type="checkbox"
+                          checked={allVisibleSelected}
+                          onChange={handleToggleSelectAllVisible}
+                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                          aria-label="Pilih semua prospek"
+                        />
+                      </th>
+                      <th className="py-2 px-2.5">Prospek</th>
+                      <th className="py-2 px-2.5">Proyek & Sumber</th>
+                      <th className="py-2 px-2.5">Status Tag</th>
+                      <th className="py-2 px-2.5 w-64">Input Kode Iklan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {visibleManualLeads.map((lead) => {
+                      const isSelected = selectedManualLeadIds.includes(lead.id);
+                      const draftValue = rowCodeDrafts[lead.id] ?? lead.metaAdCode ?? "";
+                      const firstCode = (lead.metaAdCode || "").trim().toUpperCase();
+                      const lastCode = (lead.latestMetaAdCode || "").trim().toUpperCase();
+                      const isManual = isLeadMetaAdManual(lead);
+                      const wibDate = toWibDateString(lead.createdAt);
+                      const phoneDisplay = lead.nomorWa || lead.noWhatsapp || "-";
+
+                      return (
+                        <tr
+                          key={lead.id}
+                          className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 ${
+                            isSelected ? "bg-indigo-50/40 dark:bg-indigo-950/20" : ""
+                          }`}
+                        >
+                          <td className="py-2 px-3 align-middle">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => handleToggleSelectLead(lead.id)}
+                              className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                              aria-label={`Pilih ${lead.nama}`}
+                            />
+                          </td>
+                          <td className="py-2 px-2.5 align-middle">
+                            <div className="font-bold text-slate-800 dark:text-slate-100 leading-tight">
+                              {lead.nama || "(Tanpa Nama)"}
+                            </div>
+                            <div className="text-[10.5px] text-slate-500 dark:text-slate-400 font-mono">
+                              {phoneDisplay} • {wibDate ? formatWibDateDisplay(wibDate) : "-"}
+                            </div>
+                          </td>
+                          <td className="py-2 px-2.5 align-middle">
+                            <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-tight">
+                              {lead.namaProyek || "-"}
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {lead.sumberLeads || "-"} • {lead.status || "-"}
+                            </div>
+                          </td>
+                          <td className="py-2 px-2.5 align-middle">
+                            {firstCode ? (
+                              <div className="flex flex-col items-start gap-0.5">
+                                <div className="flex items-center gap-1">
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 font-mono font-bold text-[10.5px]">
+                                    {firstCode}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold ${
+                                      isManual
+                                        ? "bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/50"
+                                        : "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/50"
+                                    }`}
+                                  >
+                                    {isManual ? "Manual" : "Otomatis"}
+                                  </span>
+                                </div>
+                                {lastCode && lastCode !== firstCode && (
+                                  <span className="text-[9.5px] text-slate-400 font-mono">
+                                    Last-touch: {lastCode}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[10.5px] text-slate-400 italic">Belum ada tag</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-2.5 align-middle">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                list="meta-ad-existing-codes"
+                                value={draftValue}
+                                onChange={(e) =>
+                                  setRowCodeDrafts((prev) => ({
+                                    ...prev,
+                                    [lead.id]: e.target.value,
+                                  }))
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    handleSaveManualRow(lead);
+                                  }
+                                }}
+                                placeholder="Kode..."
+                                className="w-28 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-[11px] font-mono font-bold uppercase text-slate-800 dark:text-slate-100 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSaveManualRow(lead)}
+                                className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                              >
+                                Simpan
+                              </button>
+                              {firstCode && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleClearManualRow(lead)}
+                                  className="p-1 rounded border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0"
+                                  title={`Hapus tag [${firstCode}]`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

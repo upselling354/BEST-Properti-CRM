@@ -491,6 +491,7 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
     deleteAdMetric,
     updateAdKpiTargets,
     reconcileLeadStatuses,
+    updateLead,
     ensureActivitiesLoaded,
     ensureAdMetricsLoaded
   } = useCRM();
@@ -3511,6 +3512,9 @@ export const ReportingView: React.FC<ReportingViewProps> = ({
                     <MetaAdsCodePerformanceSection
                       leads={filteredLeads}
                       canRunBackfill={["Admin", "Owner", "Manager", "Super Admin"].includes(currentUser?.role || "")}
+                      canManageManualTags={["Admin", "Owner", "Manager", "Super Admin", "Marketing"].includes(currentUser?.role || "")}
+                      currentUserName={currentUser?.name}
+                      onUpdateLead={updateLead}
                       onExportCsv={handleExportToCSV}
                       onOpenDrillDown={({ title, subtitle, leadsList }) =>
                         setDrillDownModal({
